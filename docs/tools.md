@@ -1,6 +1,6 @@
-# WPE Tools 0.5 · CLI 和 MCP
+# WPE Tools 0.6 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **36 个工具**。每个进程独立维护当前文档、画布选择、撤销历史和贴图缓存。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **41 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -44,7 +44,7 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 
 | 入口 | 行为 |
 | --- | --- |
-| `tools` | 列出工具、参数约束和说明，与 MCP 的工具清单相同 |
+| `tools` | 列出 CLI 工具、参数约束和说明。MCP 工具同名，`native_start` 的播放器授权方式不同 |
 | `[--open 输入路径] 工具名 [JSON 参数或 @参数文件] ...` | 输入可选 PKG、解包工作区、项目目录或 `project.json`。同一进程中顺序执行，逐行输出结果 |
 | `run 文件` 或 `run -` | 从文件或标准输入读取调用数组，遇到错误中止。此前已经保存的文件不会回滚 |
 | `session` | 每行接收一个 `{"name":"scene_status","arguments":{}}` 形式的请求，返回带 `result` 或 `error` 的 JSON。出错仍可继续 |
@@ -66,6 +66,7 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 ```
 
 - `--root` 指定可读写目录，省略时使用进程当前目录。相对路径相对于该目录解析。`--read-root` 可重复指定额外的输入目录。请用绝对路径访问附加目录，并让它们与可写目录互不包含。
+- 默认禁止 MCP 启动原生预览。**授权后，客户端可通过播放器执行场景脚本并播放声音。** 仅对可信本地项目和可信客户端启用。需要时由服务启动者在 `args` 末尾追加 `"--player", "D:/Steam/steamapps/common/wallpaper_engine/wallpaper64.exe"`，替换成实际正在运行的播放器路径。每个进程只能指定一次。客户端在工具调用中传入 `player` 会被拒绝，`--read-root` 也不会授权启动播放器。
 - 服务不监听网络端口。客户端初始化后调用 `tools/list` 和 `tools/call`。所有工具返回 JSON 对象，兼容版本还返回 `structuredContent`。工具调用失败时检查 `isError`。[MCP 会话规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) [stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) [工具接口](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 - 同一进程中先调用 `scene_open`，后续查询和编辑使用当前文档。建议先读取 `scene_tree`、`scene_bindings` 及相关属性，保存前核对 `scene_status`。
 
@@ -79,7 +80,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、打开和关闭文档外，均需先打开场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、打开和关闭文档、`native_status` 和 `native_stop` 外，均需先打开场景。
 
 ### 包、场景文档与项目（18 个）
 
@@ -161,6 +162,47 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `cache_set` | limitMiB | 设定 0 至 2048 MiB 的预算，立即淘汰超额图片，返回新状态 |
 | `cache_clear` | 无 | 清除当前会话的图片和头部缓存并返回状态，保留累计计数 |
 
+### 原生播放器预览（5 个）
+
+**仅打开可信本地场景。** `native_start` 会把当前文档连同未保存的修改写入临时项目，交给 Windows 上已经运行的 Wallpaper Engine 播放。场景脚本可执行，声音也可能播放。请先手动启动对应的播放器，并确认 `wpe-capture.exe` 与 `wpe-tools.exe` 在同一目录。只查看静态合成时使用 `scene_preview`。
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `native_start` | CLI 必填 `player`，MCP 禁止 `player`。两者均支持 `width?`、`height?` | 为当前场景创建独立预览窗口，返回 `active`、`windowName`、`source` 和已取帧数 `frame`。重复启动会替换本会话的预览。默认 640 × 360，宽 320 至 1920，高 180 至 1080，均为整数 |
+| `native_status` | 无 | `active` 表示预览是否仍在运行。`stale` 表示活动预览所用场景与当前编辑内容是否不同 |
+| `native_focus` | 无 | 请求将本会话正在播放的预览窗口移到前台，便于直接点击。返回 `active`、`windowName` 和布尔值 `foreground`。未播放时调用会报错 |
+| `native_frame` | timeoutMs?, output?, metadataOnly? | 获取活动窗口的新帧。等待上限为 100 至 30000 整数毫秒，默认 10000。支持内联 PNG、写入新文件或只返回元数据 |
+| `native_stop` | 无 | 关闭本会话的预览窗口并清理临时项目，成功时返回 `active: false`。可重复调用 |
+
+下面的 PowerShell 示例在一次 CLI 会话内打开项目、取一帧并关闭预览。替换播放器和场景的实际路径，并为图片选择尚未使用的文件名。
+
+```powershell
+$player = (Resolve-Path 'D:\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe').Path
+$scene = (Resolve-Path '.\input\scene.pkg').Path
+$calls = @(
+    @{ name = 'scene_open'; arguments = @{ input = $scene } }
+    @{ name = 'native_start'; arguments = @{ player = $player; width = 960; height = 540 } }
+    @{ name = 'native_status' }
+    @{ name = 'native_frame'; arguments = @{ timeoutMs = 15000; output = 'frame.png' } }
+    @{ name = 'native_stop' }
+)
+$calls | ConvertTo-Json -Depth 5 | .\wpe-tools.exe run -
+```
+
+CLI 的 `player` 必须是本地 `wallpaper64.exe` 或 `wallpaper32.exe` 的完整路径。MCP 只使用服务启动时通过 `--player` 指定的播放器，临时项目和 `output` 均受 `--root` 限制。请让可写目录位于输入项目和展开工作区之外。MCP 中已授权播放器并打开场景后，可按以下顺序调用。
+
+```json
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"native_start","arguments":{}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"native_frame","arguments":{"metadataOnly":true}}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"native_stop","arguments":{}}}
+```
+
+需要直接操作壁纸时，在同一个 CLI `session` 或 MCP 会话中，于 `native_start` 成功后发送 `{"name":"native_focus","arguments":{}}`，在操作完成后再调用 `native_stop`。MCP 将这个对象放入 `tools/call` 的 `params`。工具只请求激活原来的窗口，不接收其他窗口名或模拟点击。Windows 可能拒绝切换焦点，返回 `foreground: false` 时请手动切到该窗口。
+
+帧元数据包括取帧序号 `frame`、以 100 纳秒为单位的 `timestamp100ns`、尺寸 `width` 和 `height`、捕获数据校验值 `sourceHash` 和校验结果 `sourceMatch`。`rgbaSha256` 对转换后的 RGBA8 像素计算。`sourceMatch` 校验传输中的帧数据，不能用来判断文档是否有更新。
+
+编辑后，预览继续播放启动时的快照。`native_status` 返回 `stale: true` 时，重新调用 `native_start` 即可刷新。撤销到相同场景内容会清除过期标记。选层、另存和导出不会刷新预览。成功切换或关闭文档会清理旧预览。播放器未运行、平台不支持、窗口已关闭或取帧超时都会返回错误，工具不会用静态图代替原生帧。清理失败时可再次调用 `native_stop`。
+
 ### 预览参数和错误
 
 - `ui_preview` 的 `layout` 可选 `studio` 或 `classic`，`theme` 可选 `dark`、`light`、`system`。默认工作室深色，1280 × 820 逻辑像素。宽 700 至 2560，高 480 至 1600。返回 `resolvedTheme` 及 `devicePixelRatio`。先用 `canvas_select` 选层即可在截图查看选择。此工具只绘制当前工具进程自己的控件，不截取桌面，不改动桌面应用的设置。需要无选框的场景画面请用 `scene_preview`。
@@ -174,7 +216,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 - `scene_set` 只编辑已有字段，`value` 需匹配原有字符串、数值或布尔类型。省略 `id` 时仅能编辑 `/general` 或 `/camera` 下的属性。画布工具可为图层补入缺少的位置、缩放、角度、显隐和不透明度字段。
 - 编辑位置时传入类似 `{"id":16,"path":"/origin","value":"1921 1080 0"}` 的参数。坐标是空格分隔的字符串。编辑绑定显隐时传入 `{"id":16,"path":"/visible","value":false}`。工具定位并替换默认值，不能直接改写 `/visible/script` 等绑定元数据。
-- 新建或改绑用户控件时，先通过 `scene_controls` 检查控件名和类型。可以传入 `{"id":16,"path":"/visible","user":"enabled"}`，也可把 user 指定为 `{"name":"mode","condition":"value == 1"}`。控件必须存在。程序不求值条件、不执行脚本或动画，也不自动推断控件与字段在运行时是否兼容。
+- 新建或改绑用户控件时，先通过 `scene_controls` 检查控件名和类型。可以传入 `{"id":16,"path":"/visible","user":"enabled"}`，也可把 user 指定为 `{"name":"mode","condition":"value == 1"}`。控件必须存在。文档编辑和静态预览不求值条件、不执行脚本或动画，也不自动推断控件与字段在运行时是否兼容。原生预览由播放器执行场景逻辑。
 - 未加载工程描述时，控件引用标为 `noProject`。已加载但缺少对应控件时标为 `missing`。引用存在时标为 `resolved`。资源图中 `local` 表示精确匹配包内路径，`external` 根据常见引擎路径前缀推断，`unresolved` 表示未匹配。图中的路径不会用来打开包外文件。
 - 打开解包工作区或展开项目时，程序根据清单创建临时快照。会话中对场景的修改只写入另存或导出的副本。外部程序修改了源目录中的文件后，需重开目录才能看到变化。
 - 路径不存在、类型不符、改动 ID 或父级、空撤销栈、已有输出文件都会报错。CLI 直接调用或批处理失败时退出码为 1。文档处理上限为 32 MiB，单份依赖 JSON 的解析上限为 16 MiB。

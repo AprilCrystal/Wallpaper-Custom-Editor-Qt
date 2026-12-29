@@ -42,31 +42,37 @@ int run(QStringList args)
                      "wpe-tools [--open <pkg-or-project-or-workspace>] <tool> [<json-arguments>|@file] ...\n"
                      "wpe-tools run <batch.json|->\n"
                      "wpe-tools session     (one JSON {name,arguments} per line)\n"
-                     "wpe-tools mcp [--root <workspace>] [--read-root <directory>] ...\n";
+                     "wpe-tools mcp [--root <workspace>] [--read-root <directory>] ... [--player <absolute-exe-path>]\n"
+                     "Native preview runs trusted scene scripts and can play audio. MCP native_start is disabled\n"
+                     "unless the operator supplies --player for wallpaper64.exe or wallpaper32.exe.\n";
         return args.isEmpty() ? 2 : 0;
     }
     if (args.first() == "mcp") {
         args.removeFirst();
         QString root = QDir::currentPath();
         QStringList readRoots;
+        QString player;
         while (!args.isEmpty()) {
             const auto flag = args.takeFirst();
             if (args.isEmpty())
-                throw Error("Missing directory after " + flag);
+                throw Error("Missing value after " + flag);
             if (flag == "--root")
                 root = args.takeFirst();
             else if (flag == "--read-root")
                 readRoots.append(args.takeFirst());
-            else
+            else if (flag == "--player") {
+                if (!player.isEmpty() || args.first().isEmpty()) throw Error("Specify --player once with a full path");
+                player = args.takeFirst();
+            } else
                 throw Error("Unsupported MCP option: " + flag);
         }
-        Tools tools(root, readRoots);
+        Tools tools(root, readRoots, player);
         return serveMcp(tools);
     }
 
     Tools tools;
     if (args == QStringList{"tools"}) {
-        print({{"tools", Tools::list()}});
+        print({{"tools", tools.list()}});
     } else if (args == QStringList{"session"}) {
         std::string line;
         while (std::getline(std::cin, line)) {

@@ -36,7 +36,7 @@ SCRIPT = "return input.cursorWorldPosition;"
 CAPTION = '云层 "A"\n第二行'
 
 
-def editor_requests(work, files, raw):
+def editor_requests(work, files, raw, mcp):
     # Keep the original scene, preview digests and history assertions independent.
     editor = work / "editor"
     shutil.copytree(files.parent, editor)
@@ -48,6 +48,9 @@ def editor_requests(work, files, raw):
     (editor / "files/scene.json").write_bytes(json.dumps(dict(raw, objects=layers)).encode())
     (work / "library/particles").mkdir(parents=True)
     (work / "library/particles/snow.json").write_bytes(b'{"children":[]}')
+    # Never start a real player or execute the synthetic project in this test.
+    missing = str(work / "wallpaper64.exe")
+    player = {} if mcp else {"player": missing}
     return {
         "open": request("scene_open", input="editor", discard=True),
         "initial": request("canvas_state"),
@@ -93,6 +96,26 @@ def editor_requests(work, files, raw):
         "reject_title": request("project_export", output="invalid", title="  "),
         "after_project": request("scene_status"),
         "after_selection": request("canvas_state"),
+        "native_idle": request("native_status"),
+        "reject_no_player": request("native_start"),
+        "reject_other_exe": request("native_start", player=str(work / "original.pkg")),
+        "reject_relative": request("native_start", player="wallpaper32.exe"),
+        "reject_missing_player": request("native_start", player=missing),
+        "reject_small": request("native_start", width=319, **player),
+        "reject_large": request("native_start", height=1081, **player),
+        "reject_scratch": request("native_start", scratchRoot="..", **player),
+        "reject_focus": request("native_focus"),
+        "reject_window": request("native_focus", windowName="other"),
+        "reject_fast": request("native_frame", timeoutMs=99),
+        "reject_slow": request("native_frame", timeoutMs=30001),
+        "reject_fraction": request("native_frame", timeoutMs=100.5),
+        "reject_frame": request("native_frame", timeoutMs=100, metadataOnly=True),
+        "reject_frame_save": request("native_frame", timeoutMs=100, output="native.png"),
+        "reject_frame_conflict": request("native_frame", output="native.png", metadataOnly=True),
+        "native_stop": request("native_stop"),
+        "native_after": request("native_status"),
+        "after_native": request("scene_status"),
+        "native_selection": request("canvas_state"),
         "save": request("scene_save", output="edited.pkg"),
         "reopen": request("scene_open", input="edited.pkg"),
         "reset": request("canvas_state"),
@@ -103,6 +126,10 @@ def editor_requests(work, files, raw):
         "open_directory": request("scene_open", input="editable"),
         "loose_text": request("scene_get", id=10, path="/text"),
         "repack": request("scene_save", output="loose.pkg"),
+        "close": request("scene_close"),
+        "native_closed": request("native_status"),
+        "native_stopped_again": request("native_stop"),
+        "reopen_final": request("scene_open", input="edited.pkg"),
     }
 
 
@@ -159,6 +186,55 @@ def check_editor(results, work, files, entry):
     assert results["copy"]["files"] == 1
     assert (work / "snow/files/particles/snow.json").read_bytes() == b'{"children":[]}'
     assert not (work / "unsafe").exists()
+
+
+def check_native(results, errors, work, mcp):
+    for key in ("native_idle", "native_after", "native_closed"):
+        assert results[key]["active"] is False and results[key]["stale"] is False
+    assert not results["native_stop"]["active"] and not results["native_stopped_again"]["active"]
+    assert results["after_native"] == results["edited"]
+    assert results["native_selection"] == results["text"]
+    assert not (work / "native.png").exists()
+    assert "width" in errors["reject_small"] and "height" in errors["reject_large"]
+    assert "scratchRoot" in errors["reject_scratch"]
+    assert errors["reject_focus"] and "windowName" in errors["reject_window"]
+    for case in ("reject_fast", "reject_slow", "reject_fraction"):
+        assert "timeoutMs" in errors[case]
+    assert "metadataOnly" in errors["reject_frame_conflict"]
+    if mcp:
+        assert "--player" in errors["reject_no_player"]
+        for case in ("reject_other_exe", "reject_relative", "reject_missing_player"):
+            assert errors[case] == "Unknown or invalid argument: player"
+    else:
+        assert "player" in errors["reject_no_player"]
+        assert "full local player path" in errors["reject_other_exe"]
+        assert "full local player path" in errors["reject_relative"]
+        assert "wallpaper64.exe" in errors["reject_missing_player"]
+
+
+def check_catalog(advertised, calls, server=None):
+    tools = {t["name"]: t for t in advertised}
+    assert len(advertised) == len(tools) == 41
+    assert set(tools) == {c["name"] for c in calls}
+    cli = tools.pop("native_start")["inputSchema"]
+    assert cli["required"] == ["player"] and not cli["additionalProperties"]
+    assert set(cli["properties"]) == {"width", "height", "player"}
+    focus = tools["native_focus"]["inputSchema"]
+    assert not focus["properties"] and not focus["required"] and not focus["additionalProperties"]
+    frame = tools["native_frame"]["inputSchema"]["properties"]
+    assert set(frame) == {"timeoutMs", "metadataOnly", "output"}
+    for spec, bounds in [(cli["properties"]["width"], (320, 1920, 640)),
+                         (cli["properties"]["height"], (180, 1080, 360)),
+                         (frame["timeoutMs"], (100, 30000, 10000))]:
+        assert spec["type"] == "integer"
+        assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
+    if server is not None:
+        remote = {t["name"]: t for t in server}
+        assert len(server) == len(remote) == 41
+        mcp = remote.pop("native_start")["inputSchema"]
+        assert remote == tools
+        assert not mcp["required"] and not mcp["additionalProperties"]
+        assert mcp["properties"] == {key: cli["properties"][key] for key in ("width", "height")}
 
 
 def exercise(exe, root, mcp):
@@ -221,10 +297,10 @@ def exercise(exe, root, mcp):
         request("ui_preview", width=10),
         request("scene_status"),
     ]
-    editor = editor_requests(work, files, raw)
+    editor = editor_requests(work, files, raw, mcp)
     calls.extend(editor.values())
     advertised = run(exe, "tools")[0]["tools"]
-    assert {t["name"] for t in advertised} == {c["name"] for c in calls}
+    check_catalog(advertised, calls)
     before = Path.cwd()
     try:
         os.chdir(work)
@@ -236,6 +312,7 @@ def exercise(exe, root, mcp):
                           rpc(3, "ping"), rpc(4, "unknown")]
             limited = [request("pkg_list", input="../outside.pkg"),
                        request("scene_preview", output="../outside.png"),
+                       request("native_frame", output="../outside-native.png", timeoutMs=100),
                        request("scene_save", output="../outside.pkg"),
                        request("project_export", output="../outside-project"),
                        request("asset_list", id=12, root=".."),
@@ -247,17 +324,19 @@ def exercise(exe, root, mcp):
             assert [r["id"] for r in replies] == list(range(len(operations) - 1))
             assert replies[0]["error"]["code"] == -32002
             assert replies[1]["result"]["protocolVersion"] == "2025-11-25"
-            assert replies[2]["result"]["tools"] == advertised
+            check_catalog(advertised, calls, replies[2]["result"]["tools"])
             assert replies[3]["result"] == {} and replies[4]["error"]["code"] == -32601
             assert all(r["result"]["isError"] for r in replies[-len(limited):])
             assert not (root / "outside.pkg").exists()
             assert not (root / "outside-project").exists()
             assert not (root / "outside.png").exists()
+            assert not (root / "outside-native.png").exists()
             assert not (root / "outside-assets").exists()
             assert not (work / "denied-assets").exists()
-            results = []
+            results, errors = [], []
             for r in replies[5:-len(limited)]:
                 body = r["result"]
+                errors.append(body["content"][0]["text"] if body["isError"] else "")
                 val = None if body["isError"] else body["structuredContent"]
                 if val is not None:
                     assert json.loads(body["content"][0]["text"]) == val
@@ -266,14 +345,24 @@ def exercise(exe, root, mcp):
                         assert image["type"] == "image" and image["mimeType"] == "image/png"
                         val["pngBase64"] = image["data"]
                 results.append(val)
+            for flags in (["--player", "wallpaper64.exe"],
+                          ["--player", str(work / "original.pkg")],
+                          ["--player", str(work / "absent" / "wallpaper32.exe")],
+                          ["--player", "one", "--player", "two"]):
+                rejected = subprocess.run([exe, "mcp", "--root", str(work), *flags],
+                                          input=b"", capture_output=True, timeout=10)
+                assert rejected.returncode == 1 and not rejected.stdout and rejected.stderr, flags
         else:
-            results = [r.get("result") for r in run(exe, "session", lines=calls)]
+            replies = run(exe, "session", lines=calls)
+            results = [r.get("result") for r in replies]
+            errors = [r.get("error", "") for r in replies]
             assert run(exe, "--open", "original.pkg", "scene_tree")[0] == results[6]
             assert run(exe, "run", "-", lines=[[calls[4], calls[5]]]) == results[4:6]
             assert run(exe, "--open", "original.pkg", "scene_get", '{"id":7,"path":"/name"}') == [{"value": "云"}]
         assert len(results) == len(calls)
         edits = dict(zip(editor, results[-len(editor):]))
         check_editor(edits, work, files, entry)
+        check_native(edits, dict(zip(editor, errors[-len(editor):])), work, mcp)
         results = results[:-len(editor)]
         assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49, 52, 53]
         assert results[50]["layout"] == "classic" and results[50]["resolvedTheme"] == "light"

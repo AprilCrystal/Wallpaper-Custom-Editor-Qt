@@ -65,7 +65,7 @@ public:
         if (phase != Ready)
             return error(id, -32002, "Initialize the MCP session first");
         if (method == "tools/list")
-            return ok({{"tools", Tools::list()}});
+            return ok({{"tools", tools.list()}});
         if (method != "tools/call")
             return error(id, -32601, "Method not found");
         const auto name = params.value("name").toString();

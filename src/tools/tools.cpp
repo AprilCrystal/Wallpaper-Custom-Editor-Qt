@@ -11,7 +11,7 @@
 namespace wpe {
 using pkg::Error;
 namespace {
-QJsonArray definitions()
+QJsonArray definitions(bool mcp)
 {
     const QJsonObject str{{"type", "string"}};
     const QJsonObject file{{"type", "string"}, {"minLength", 1}};
@@ -103,6 +103,28 @@ QJsonArray definitions()
     add("cache_status", "Read document texture cache usage, hits, misses, evictions and bypasses.");
     add("cache_set", "Set the pixel cache limit in MiB (0 disables retention).", {{"limitMiB", number(2048)}}, {"limitMiB"});
     add("cache_clear", "Drop cached images and headers, retaining cumulative counters.");
+    auto bounded = [](int low, int high, int fallback) {
+        return QJsonObject{{"type", "integer"}, {"minimum", low}, {"maximum", high}, {"default", fallback}};
+    };
+    QJsonObject native{{"width", bounded(320, 1920, 640)}, {"height", bounded(180, 1080, 360)}};
+    QJsonArray required;
+    if (!mcp) {
+        native.insert("player", file);
+        required.append("player");
+    }
+    const QString player = mcp
+        ? "Requires an operator-authorized player at MCP startup (--player)."
+        : "Supply the full local path to wallpaper64.exe or wallpaper32.exe in player.";
+    add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
+                        "Only use trusted local projects. This executes scene scripts and may play audio. " + player,
+        native, required);
+    add("native_status", "Check if this session's native preview is active and if its scene snapshot is stale.");
+    add("native_focus", "Request foreground focus for this session's active native preview so the user can interact "
+                        "with it directly. Windows may deny focus. Check foreground in the response.");
+    add("native_frame", "Capture a frame from this session's active native preview. Default timeout 10000 ms. "
+                        "Return PNG inline, write a new file or use metadataOnly for frame metadata and RGBA SHA-256.",
+        {{"timeoutMs", bounded(100, 30000, 10000)}, {"output", file}, {"metadataOnly", boolean}});
+    add("native_stop", "Close only this session's native preview and release its temporary project.");
     return tools;
 }
 
@@ -155,19 +177,45 @@ bool within(const QString &root, const QString &path)
     return !relative.isEmpty() && !QDir::isAbsolutePath(relative)
         && relative != ".." && !relative.startsWith("../");
 }
+
+QString playerFile(const QString &value)
+{
+    const auto local = QDir::fromNativeSeparators(value);
+    const QFileInfo info(local);
+    const auto name = info.fileName().toLower();
+    if (local.contains(QChar::Null) || !info.isAbsolute() || local.startsWith("//")
+#ifdef Q_OS_WIN
+        || local.size() < 4 || local.at(1) != ':' || local.at(2) != '/' || local.mid(2).contains(':')
+#endif
+        || (name != "wallpaper64.exe" && name != "wallpaper32.exe"))
+        throw Error("Expected a full local player path to wallpaper64.exe or wallpaper32.exe");
+    pkg::checkInputFile(local);
+    const auto canonical = info.canonicalFilePath();
+    if (canonical.isEmpty() || QFileInfo(canonical).fileName().toLower() != name)
+        throw Error("Cannot resolve player path");
+    return canonical;
+}
 } // namespace
 
-Tools::Tools(const QString &root, const QStringList &readRoots)
+Tools::Tools(const QString &root, const QStringList &readRoots, const QString &player)
     : m_root(rootDirectory(root)), m_readRoots{m_root}
 {
     for (const auto &value : readRoots)
         m_readRoots.append(rootDirectory(value));
+    if (!player.isEmpty()) m_player = playerFile(player);
 }
 
-const QJsonArray &Tools::list()
+const QJsonArray &Tools::list() const
 {
-    static const QJsonArray tools = definitions();
-    return tools;
+    static const QJsonArray cli = definitions(false), mcp = definitions(true);
+    return m_root.isEmpty() ? cli : mcp;
+}
+
+QJsonObject Tools::stopNative()
+{
+    auto result = m_native.stop();
+    m_nativeScene = QJsonValue();
+    return result;
 }
 
 QString Tools::path(const QString &value, bool output) const
@@ -213,6 +261,16 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
     const bool discard = args.value("discard").toBool();
+    if (name == "native_status") {
+        auto result = m_native.status();
+        // Compare the actual scene so undoing back to the preview's content
+        // clears stale, and saving or selecting a layer never sets it.
+        result.insert("stale", result.value("active").toBool() && m_doc && m_doc->get({}, "") != m_nativeScene);
+        return result;
+    }
+    if (name == "native_stop") return stopNative();
+    if (name == "native_start" && !m_root.isEmpty() && m_player.isEmpty())
+        throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
     if (name.startsWith("pkg_")) {
         const auto file = input();
         if (name == "pkg_pack") {
@@ -237,6 +295,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (m_doc && m_doc->dirty() && !discard)
             throw Error("Unsaved changes. Save first or explicitly discard.");
         if (name == "scene_close") {
+            stopNative();
             m_renderer.reset();
             m_doc.reset();
             m_selected.reset();
@@ -245,14 +304,24 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
         const auto source = input();
         auto document = std::make_unique<scene::Document>(source, project);
+        auto renderer = std::make_unique<Renderer>(*document);
+        stopNative();
         m_filename = QFileInfo(source).fileName();
-        m_renderer = std::make_unique<Renderer>(*document);
+        m_renderer = std::move(renderer);
         m_doc = std::move(document);
         m_selected.reset();
         return m_doc->status();
     }
     if (!m_doc)
         throw Error("Open a scene first");
+    if (name == "native_focus") return m_native.focus();
+    if (name == "native_start") {
+        const auto player = playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
+        const QSize size(args.value("width").toInt(640), args.value("height").toInt(360));
+        auto result = m_native.start(*m_doc, player, size, m_root);
+        m_nativeScene = m_doc->get({}, "");
+        return result;
+    }
     if (name == "project_export") {
         auto result = m_renderer->exportProject(output(), args.value("format").toString("packed"),
                                                  args.value("title").toString(), args.value("preview").toBool(true));
@@ -294,14 +363,17 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto entry = args.value("entry").toString();
     if (name == "tex_list") return {{"entries", textures.list()}};
     if (name == "tex_info") return textures.info(entry).json();
-    if (name.endsWith("_preview")) {
+    if (name.endsWith("_preview") || name == "native_frame") {
         const int edge = args.value("maxEdge").toInt(1600);
         const int frame = args.value("frame").toInt(), time = args.value("timeMs").toInt();
         const bool metadata = args.value("metadataOnly").toBool();
         if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
         const auto dest = args.contains("output") ? output() : QString();
         Preview preview;
-        if (name == "ui_preview") {
+        if (name == "native_frame") {
+            preview = m_native.frame(args.value("timeoutMs").toInt(10000));
+            if (preview.pixels.isNull()) throw Error("No frame from native preview");
+        } else if (name == "ui_preview") {
             preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),
                 QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected);
@@ -314,10 +386,12 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         }
         auto result = preview.meta;
         const auto &image = preview.pixels;
-        const QByteArrayView rgba(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
+        QCryptographicHash digest(QCryptographicHash::Sha256);
+        for (int y = 0; y < image.height(); ++y)
+            digest.addData(QByteArrayView(reinterpret_cast<const char *>(image.constScanLine(y)), image.width() * 4));
         result.insert("renderWidth", image.width());
         result.insert("renderHeight", image.height());
-        result.insert("rgbaSha256", QString::fromLatin1(QCryptographicHash::hash(rgba, QCryptographicHash::Sha256).toHex()));
+        result.insert("rgbaSha256", QString::fromLatin1(digest.result().toHex()));
         if (!dest.isEmpty()) {
             pkg::writeNewFile(dest, preview.png());
             result.insert("output", args.value("output"));
