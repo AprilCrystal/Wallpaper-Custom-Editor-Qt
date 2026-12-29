@@ -1011,16 +1011,42 @@ private slots:
         QVERIFY((canvas->mapToScene(from)-before).manhattanLength()<4);
         ref=canvas->mapFromScene(805,324);
         const QPoint shift(21,-17);
-        QTest::mousePress(view,Qt::RightButton,{},from);
-        QMouseEvent move(QEvent::MouseMove,from+shift,view->mapToGlobal(from+shift),Qt::NoButton,Qt::RightButton,{});
-        QApplication::sendEvent(view,&move);
-        QTest::mouseRelease(view,Qt::RightButton,{},from+shift);
+        // Start over the selected object, hold through several movements and
+        // return to a position already visited. Only the viewport may change.
+        QTest::mousePress(view,Qt::RightButton,{},ref);
+        for (QPoint offset : {shift,shift*2,shift}) {
+            const auto point=ref+offset;
+            QMouseEvent move(QEvent::MouseMove,point,view->mapToGlobal(point),Qt::NoButton,Qt::RightButton,{});
+            QApplication::sendEvent(view,&move);
+            QCOMPARE(canvas->mapFromScene(805,324)-ref,offset);
+            QVERIFY(!undo->isEnabled());
+        }
+        QTest::mouseRelease(view,Qt::RightButton,{},ref+shift);
         QCOMPARE(canvas->mapFromScene(805,324)-ref,shift);
         QCOMPARE(canvas->sceneLayout().at(3).anchor(),sun);
         QCOMPARE(canvas->sceneLayout().at(6).anchor(),boat);
         QCOMPARE(canvas->group,QList<qint64>{3});
         QVERIFY(!undo->isEnabled());
         QVERIFY(!w.isWindowModified());
+
+        QTreeWidgetItem *second=nullptr;
+        for (QTreeWidgetItemIterator it(tree); *it; ++it)
+            if ((*it)->data(0,Qt::UserRole).toLongLong()==6) { second=*it; break; }
+        QVERIFY(second);
+        tree->scrollToItem(second);
+        const QPoint row=tree->visualItemRect(second).center();
+        QCOMPARE(tree->itemAt(row),second);
+        QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::ControlModifier,row);
+        QCOMPARE(canvas->group,QList<qint64>({3,6}));
+        QCOMPARE(tree->selectedItems().size(),2);
+        QTest::keyClick(canvas,Qt::Key_Up);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(canvas->sceneLayout().at(3).anchor(),sun+QPointF(0,-1));
+        QCOMPARE(canvas->sceneLayout().at(6).anchor(),boat+QPointF(0,-1));
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image(),original);
+        QVERIFY(!undo->isEnabled());
     }
 
     void guideTargets()
