@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WallpaperCustomEditor VERSION 0.1.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,15 +35,22 @@ target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui)
 add_executable(wpe-pkg src/cli/main.cpp)
 target_link_libraries(wpe-pkg PRIVATE wpe_pkg)
 wpe_deploy_runtime(wpe-pkg)
-install(TARGETS wpe-pkg RUNTIME DESTINATION .)
+add_executable(wpe-tools src/tools/main.cpp src/tools/tools.cpp src/tools/mcp.cpp)
+target_compile_definitions(wpe-tools PRIVATE WPE_VERSION="${PROJECT_VERSION}")
+target_link_libraries(wpe-tools PRIVATE wpe_scene)
+wpe_deploy_runtime(wpe-tools)
+install(TARGETS wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md DESTINATION .)
 if(WIN32)
     install(CODE "include(\"$<TARGET_FILE:wpe-pkg>.runtime.cmake\")")
+    install(CODE "include(\"$<TARGET_FILE:wpe-tools>.runtime.cmake\")")
     # MSYS2 stores notices next to the toolchain, outside the DLL directory.
     get_filename_component(qt_prefix "${Qt6Core_DIR}/../../.." ABSOLUTE)
     if(MINGW AND EXISTS "${qt_prefix}/share/licenses/qt6-base")
         foreach(component IN ITEMS qt6-base libgcc libstdc++ winpthreads
-                                   double-conversion libb2 pcre2 zlib zstd)
+                                   double-conversion libb2 pcre2 zlib zstd
+                                   brotli bzip2 freetype gettext-runtime glib2 graphite2
+                                   harfbuzz libiconv libpng md4c)
             install(DIRECTORY "${qt_prefix}/share/licenses/${component}" DESTINATION licenses)
         endforeach()
         install(DIRECTORY "${qt_prefix}/share/icu" DESTINATION licenses
@@ -64,10 +71,15 @@ if(BUILD_TESTING)
     target_link_libraries(tst_scene PRIVATE wpe_scene Qt6::Test)
     wpe_deploy_runtime(tst_scene)
     add_test(NAME scene COMMAND tst_scene)
+    find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME tools COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_tools.py" "$<TARGET_FILE:wpe-tools>")
+    endif()
 endif()
 
 set(CPACK_GENERATOR ZIP)
-set(CPACK_PACKAGE_NAME wpe-pkg)
+set(CPACK_PACKAGE_NAME wpe-tools)
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME "wpe-pkg-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
 include(CPack)

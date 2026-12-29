@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#include "tools.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+
+namespace wpe {
+using pkg::Error;
+namespace {
+QJsonArray definitions()
+{
+    const QJsonObject str{{"type", "string"}};
+    const QJsonObject file{{"type", "string"}, {"minLength", 1}};
+    const QJsonObject boolean{{"type", "boolean"}};
+    const QJsonObject id{{"type", "integer"}, {"minimum", 0},
+                         {"description", "Object ID. Omit for scene scope."}};
+    const QJsonObject pointer{{"type", "string"}, {"description", "JSON Pointer relative to ID or scene root."}};
+    const QJsonObject scalar{{"type", QJsonArray{"string", "boolean", "number"}}};
+    const QJsonObject user{{"type", QJsonArray{"string", "object", "null"}},
+                           {"description", "Control key, {name,condition}, or null to remove a user binding."},
+                           {"properties", QJsonObject{{"name", file}, {"condition", str}}},
+                           {"required", QJsonArray{"name"}}, {"additionalProperties", false}};
+    QJsonArray tools;
+    auto add = [&](QString name, QString desc, QJsonObject props = {}, QJsonArray required = {}) {
+        const QJsonObject schema{{"type", "object"}, {"properties", props}, {"required", required},
+                                 {"additionalProperties", false}};
+        tools.append(QJsonObject{{"name", name}, {"description", desc}, {"inputSchema", schema}});
+    };
+    add("pkg_list", "List a PKG index and its data offset.", {{"input", file}}, {"input"});
+    add("pkg_extract", "Extract one named entry to a new file.",
+        {{"input", file}, {"entry", file}, {"output", file}}, {"input", "entry", "output"});
+    add("pkg_unpack", "Unpack a PKG into a new workspace.", {{"input", file}, {"output", file}}, {"input", "output"});
+    add("pkg_pack", "Pack a workspace into a new PKG.", {{"input", file}, {"output", file}}, {"input", "output"});
+    add("scene_open", "Open a PKG or workspace. Auto-detect project.json, or specify project. Discard only with approval.",
+        {{"input", file}, {"project", file}, {"discard", boolean}}, {"input"});
+    add("scene_status", "Get document versions, counts, dirty state and undo/redo availability.");
+    add("scene_tree", "List ordered nodes with parent/children IDs and roots.");
+    add("scene_resources", "Resolve dependencies of one layer or the entire scene.", {{"id", id}});
+    add("scene_controls", "Read project user controls and their defaults.");
+    add("scene_bindings", "List user, script and animation bindings with resolution status.", {{"id", id}});
+    add("scene_get", "Read the original JSON value, including any binding metadata. Omit path for full object.",
+        {{"id", id}, {"path", pointer}});
+    add("scene_set", "Edit a scalar or its bound default, preserving bindings. Use /origin, /visible or another pointer.",
+        {{"id", id}, {"path", pointer}, {"value", scalar}}, {"path", "value"});
+    add("scene_bind", "Set or clear a user control link, preserving the default and other binding fields.",
+        {{"id", id}, {"path", pointer}, {"user", user}}, {"path", "user"});
+    add("scene_undo", "Undo one document edit.");
+    add("scene_redo", "Redo one undone document edit.");
+    add("scene_save", "Save to a new PKG without overwriting. The external project.json remains separate.",
+        {{"output", file}}, {"output"});
+    add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
+    return tools;
+}
+
+bool matches(const QString &type, const QJsonValue &v)
+{
+    if (type == "string") return v.isString();
+    if (type == "object") return v.isObject();
+    if (type == "integer") return v.toInteger(-1) >= 0;
+    if (type == "boolean") return v.isBool();
+    if (type == "number") return v.isDouble();
+    if (type == "null") return v.isNull();
+    return false;
+}
+
+void validate(const QJsonObject &schema, const QJsonObject &args)
+{
+    for (const auto &required : schema.value("required").toArray()) {
+        if (!args.contains(required.toString()))
+            throw Error("Missing argument: " + required.toString());
+    }
+    const auto properties = schema.value("properties").toObject();
+    for (auto it = args.begin(); it != args.end(); ++it) {
+        const auto spec = properties.value(it.key()).toObject();
+        const auto type = spec.value("type");
+        const auto v = it.value();
+        bool valid = matches(type.toString(), v);
+        for (const auto &option : type.toArray())
+            valid |= matches(option.toString(), v);
+        if (!valid || (v.isString() && v.toString().size() < spec.value("minLength").toInt()))
+            throw Error("Unknown or invalid argument: " + it.key());
+        if (v.isObject())
+            validate(spec, v.toObject());
+    }
+}
+
+QString rootDirectory(const QString &value)
+{
+    const QFileInfo info(value);
+    if (value.isEmpty() || !info.isDir() || info.canonicalFilePath().isEmpty())
+        throw Error("Expected an existing local root directory");
+    return info.canonicalFilePath();
+}
+
+bool within(const QString &root, const QString &path)
+{
+    const QString relative = QDir(root).relativeFilePath(path);
+    return !relative.isEmpty() && !QDir::isAbsolutePath(relative)
+        && relative != ".." && !relative.startsWith("../");
+}
+} // namespace
+
+Tools::Tools(const QString &root, const QStringList &readRoots)
+    : m_root(rootDirectory(root)), m_readRoots{m_root}
+{
+    for (const auto &value : readRoots)
+        m_readRoots.append(rootDirectory(value));
+}
+
+const QJsonArray &Tools::list()
+{
+    static const QJsonArray tools = definitions();
+    return tools;
+}
+
+QString Tools::path(const QString &value, bool output) const
+{
+    if (value.contains(QChar::Null))
+        throw Error("Invalid file path");
+    if (m_root.isEmpty())
+        return value;
+    const auto local = QDir::fromNativeSeparators(value);
+#ifdef Q_OS_WIN
+    if (local.startsWith("//") || local.mid(2).contains(':') ||
+        (local.size() > 1 && local[1] == ':' && !local.mid(2).startsWith('/')))
+        throw Error("Use a local path without alternate streams");
+#endif
+    const auto absolute = QDir::cleanPath(QDir(m_root).absoluteFilePath(local));
+    const QFileInfo info(absolute);
+    const auto checked = output ? info.absolutePath() : absolute;
+    const auto allowed = output ? QStringList{m_root} : m_readRoots;
+    for (const auto &root : allowed) {
+        if (within(root, checked)) {
+            const auto canonical = QFileInfo(checked).canonicalFilePath();
+            if (!canonical.isEmpty() && within(root, canonical))
+                return absolute;
+        }
+    }
+    throw Error("Path outside permitted roots or missing input/parent");
+}
+
+QJsonObject Tools::call(const QString &name, const QJsonObject &args)
+{
+    QJsonObject schema;
+    for (const auto &item : list()) {
+        const auto spec = item.toObject();
+        if (spec.value("name") == name) {
+            schema = spec.value("inputSchema").toObject();
+            break;
+        }
+    }
+    if (schema.isEmpty())
+        throw Error("Unknown tool: " + name);
+    validate(schema, args);
+
+    const auto input = [&] { return path(args.value("input").toString()); };
+    const auto output = [&] { return path(args.value("output").toString(), true); };
+    const bool discard = args.value("discard").toBool();
+    if (name.startsWith("pkg_")) {
+        const auto file = input();
+        if (name == "pkg_pack") {
+            pkg::pack(file, output());
+        } else {
+            pkg::checkInputFile(file);
+            pkg::Archive archive(file);
+            if (name == "pkg_list") {
+                QJsonArray entries;
+                for (const auto &e : archive.entries())
+                    entries.append(QJsonObject{{"path", e.path}, {"offset", qint64(e.offset)}, {"size", qint64(e.size)}});
+                return {{"entries", entries}, {"version", archive.version()}, {"dataStart", archive.dataStart()}};
+            }
+            if (name == "pkg_extract")
+                archive.extract(args.value("entry").toString(), output());
+            else
+                archive.unpack(output());
+        }
+        return {{"output", args.value("output")}};
+    }
+    if (name == "scene_close" || name == "scene_open") {
+        if (m_doc && m_doc->dirty() && !discard)
+            throw Error("Unsaved changes. Save first or explicitly discard.");
+        if (name == "scene_close") {
+            m_doc.reset();
+            return {{"closed", true}};
+        }
+        const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
+        m_doc = std::make_unique<scene::Document>(input(), project);
+        return m_doc->status();
+    }
+    if (!m_doc)
+        throw Error("Open a scene first");
+    scene::ObjectId id;
+    if (args.contains("id"))
+        id = args.value("id").toInteger();
+    const auto pointer = args.value("path").toString();
+    if (name == "scene_tree") return m_doc->tree();
+    if (name == "scene_controls") return {{"controls", m_doc->controls()}};
+    if (name == "scene_resources") return m_doc->resources(id);
+    if (name == "scene_bindings") return {{"bindings", m_doc->bindings(id)}};
+    if (name == "scene_get") return {{"value", m_doc->get(id, pointer)}};
+    if (name == "scene_set") m_doc->set(id, pointer, args.value("value"));
+    if (name == "scene_bind") m_doc->bind(id, pointer, args.value("user"));
+    if (name == "scene_undo") m_doc->undo();
+    if (name == "scene_redo") m_doc->redo();
+    if (name == "scene_save") m_doc->save(output());
+    return m_doc->status();
+}
+} // namespace wpe
