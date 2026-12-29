@@ -177,7 +177,7 @@ Preview Renderer::layer(qint64 id, int edge, int frame, int timeMs)
     return fit(std::move(p), edge);
 }
 
-Preview Renderer::scene(int edge)
+Preview Renderer::scene(int edge, const std::function<void(int)> &progress)
 {
     const auto root = doc.get({}, "").toObject();
     const auto general = root.value("general").toObject();
@@ -201,7 +201,9 @@ Preview Renderer::scene(int edge)
     QHash<qint64, QJsonObject> lookup;
     for (const auto &v : objects) lookup.insert(v.toObject().value("id").toInteger(), v.toObject());
     int drawn = 0, hidden = 0, solids = 0, failed = 0;
+    qsizetype done = 0;
     for (const auto &v : objects) {
+        if (progress) progress(int(100 * done++ / objects.size()));
         const auto obj = v.toObject();
         const auto id = obj.value("id").toInteger();
         try {

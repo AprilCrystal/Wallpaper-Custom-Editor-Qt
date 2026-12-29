@@ -2,6 +2,7 @@
 #pragma once
 #include "scene/document.h"
 #include "texture/texture.h"
+#include <functional>
 
 namespace wpe {
 struct Preview {
@@ -15,7 +16,7 @@ public:
     explicit Renderer(scene::Document &document) : textures(document.assets()), doc(document) {}
     Preview texture(const QString &entry, int edge, int frame = 0, int timeMs = 0);
     Preview layer(qint64 id, int edge, int frame = 0, int timeMs = 0);
-    Preview scene(int edge);
+    Preview scene(int edge, const std::function<void(int)> &progress = {});
     texture::Store textures;
 
 private:
