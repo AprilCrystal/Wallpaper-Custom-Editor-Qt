@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.5.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.6.0 LANGUAGES CXX)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -35,6 +35,18 @@ find_package(lz4 CONFIG REQUIRED)
 set(WPE_FFMPEG "" CACHE FILEPATH "Optional standalone FFmpeg executable for embedded video frames")
 get_filename_component(qt_prefix "${Qt6Core_DIR}/../../.." ABSOLUTE)
 add_custom_target(wpe_media)
+option(WPE_NATIVE_CAPTURE "Build the Windows Graphics Capture reader (requires Visual Studio and Windows SDK)" ${WIN32})
+if(WIN32 AND WPE_NATIVE_CAPTURE)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(reader "${CMAKE_CURRENT_BINARY_DIR}/wpe-capture.exe")
+    add_custom_command(OUTPUT "${reader}"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_capture.py" --output "${reader}"
+        DEPENDS tools/build_capture.py src/native/capture.cpp
+        VERBATIM)
+    add_custom_target(wpe_capture DEPENDS "${reader}")
+    add_dependencies(wpe_media wpe_capture)
+    install(PROGRAMS "${reader}" DESTINATION .)
+endif()
 function(wpe_media_file path folder name)
     if(NOT EXISTS "${path}")
         message(FATAL_ERROR "Missing runtime file: ${path}")
@@ -83,8 +95,11 @@ target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui)
 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
-add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/layout.cpp)
+add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/layout.cpp src/native/preview.cpp)
 target_link_libraries(wpe_preview PUBLIC wpe_scene wpe_texture)
+if(WIN32)
+    target_link_libraries(wpe_preview PRIVATE user32)
+endif()
 
 add_executable(wpe-pkg src/cli/main.cpp)
 target_link_libraries(wpe-pkg PRIVATE wpe_pkg)

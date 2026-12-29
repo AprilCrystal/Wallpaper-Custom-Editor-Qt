@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+
+#include "preview/preview.h"
+#include <atomic>
+
+namespace wpe {
+// Used synchronously by tools or on the GUI's document worker. Only cancel()
+// may be called from another thread. Frame acquisition never edits the model.
+class NativePreview final {
+public:
+    NativePreview();
+    ~NativePreview();
+    NativePreview(const NativePreview &) = delete;
+    NativePreview &operator=(const NativePreview &) = delete;
+    QJsonObject start(scene::Document &doc, const QString &player, QSize size,
+                      const QString &scratchRoot = {}, quintptr surface = 0);
+    QJsonObject status() const;
+    QJsonObject focus();
+    Preview frame(int timeoutMs);
+    QJsonObject stop();
+    void cancel() { cancelled = true; }
+private:
+    struct Session;
+    std::unique_ptr<Session> session;
+    std::atomic_bool cancelled{false};
+};
+} // namespace wpe
