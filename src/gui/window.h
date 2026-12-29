@@ -23,6 +23,7 @@ class QTreeWidgetItem;
 namespace wpe::gui {
 class Canvas;
 class Inspector;
+class EffectPanel;
 class Worker;
 class LiveSurface;
 struct Reply;
@@ -55,6 +56,9 @@ private:
     void load(const QString &path = {}, Command command = {}, Factory create = {});
     void createScene();
     void chooseEffect();
+    void addComponent();
+    void showEffects();
+    void refreshEffects();
     bool discardChanges();
     void change(Command command);
     void updateActions();
@@ -116,6 +120,12 @@ private:
     QHash<qint64, QTreeWidgetItem *> layerItems;
     QJsonObject history;
     Inspector *editor;
+    EffectPanel *effectsPanel;
+    QTabBar *inspectorTabs;
+    QWidget *propertyPage;
+    QAction *componentAction, *stackAction;
+    scene::ObjectId requestedStack;
+    quint64 stackTicket=0;
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot;
     QAction *newAction, *importAction, *effectAction;
     QString assetRoot;

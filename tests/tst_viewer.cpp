@@ -831,6 +831,71 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void componentEdit_data() { nativePreview_data(); }
+
+    void componentEdit()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto player=qEnvironmentVariable("WPE_TEST_PLAYER");
+        const auto library=qEnvironmentVariable("WPE_TEST_ASSETS");
+        const auto path=qEnvironmentVariable("WPE_TEST_NATIVE_INPUT");
+        if (player.isEmpty() || library.isEmpty() || path.isEmpty()) QSKIP("Set player, assets and trusted test scene");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto oldFormat=QSettings::defaultFormat();
+        const auto restore=qScopeGuard([&]{QSettings::setDefaultFormat(oldFormat);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        QSettings().setValue("assetRoot",library);
+        gui::Window w(layout,theme);
+        w.resize(1280,820);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        auto *action=w.findChild<QAction *>("addComponent");
+        QVERIFY(action && action->isEnabled());
+        QTimer::singleShot(100,&w,[&]{
+            auto *d=w.findChild<QDialog *>("componentDialog");
+            QVERIFY(d);
+            QTimer::singleShot(5000,d,&QDialog::reject);
+            auto *list=d->findChild<QListWidget *>("componentList");
+            QVERIFY(list && list->count()>10);
+            QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),QString("audio-bars"));
+            capture(*d,"catalog-"+layout);
+            d->accept();
+        });
+        action->trigger();
+        auto field=[&](const QString &name){return w.findChild<QLineEdit *>("field_"+name);};
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy() && field("Bar Count") && field("Bar Count")->isEnabled(),15000);
+        auto *surface=static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        auto ready=[&]{return w.nativeActive() && surface->property("nativeAligned").toBool() && hasContent(w.image());};
+        w.startNative(player);
+        QTRY_VERIFY_WITH_TIMEOUT(ready(),20000);
+        w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
+        QTRY_VERIFY_WITH_TIMEOUT(surface->editing() && field("Bar Count")->isEnabled(),5000);
+        auto update=[&](const QString &key,const QString &value) {
+            const auto token=surface->target().token;
+            auto *input=field(key);
+            QVERIFY(input && input->isEnabled());
+            input->setText(value);
+            QTest::keyClick(input,Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(ready() && surface->target().token!=token && surface->editing(),20000);
+            QTRY_VERIFY(field(key) && field(key)->isEnabled());
+            QCOMPARE(field(key)->text(),value);
+        };
+        update("Bar Count","24");
+        update("Lower/Upper Bar Bounds","0.45 0.9");
+        QTest::qWait(450);
+        capture(w,"components-"+layout);
+        const auto token=surface->target().token;
+        w.findChild<QAction *>("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && surface->target().token!=token && surface->editing(),20000);
+        QTRY_VERIFY(field("Lower/Upper Bar Bounds") && field("Lower/Upper Bar Bounds")->text()=="0 1");
+        w.stopNative();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive(),15000);
+    }
+
     void nativeInput_data() { nativePreview_data(); }
 
     void nativeInput()

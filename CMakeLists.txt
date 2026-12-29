@@ -121,7 +121,7 @@ target_compile_definitions(wpe-tools PRIVATE WPE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(wpe-tools PRIVATE wpe_widgets)
 add_dependencies(wpe-tools wpe_media)
 wpe_deploy_runtime(wpe-tools)
-add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/livesurface.cpp src/gui/window.cpp src/gui/theme.cpp
+add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/livesurface.cpp src/gui/window.cpp src/gui/theme.cpp src/gui/effectpanel.cpp
     src/gui/inspector.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
 if(WIN32)

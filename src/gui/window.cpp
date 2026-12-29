@@ -5,6 +5,8 @@
 #include "assetdialog.h"
 #include "exportdialog.h"
 #include "createdialog.h"
+#include "effectpanel.h"
+#include "scene/components.h"
 #include "scene/authoring.h"
 #include "scene/effects.h"
 #include "scene/assets.h"
@@ -177,7 +179,38 @@ Window::Window(QString style, QString mode)
     inspector->setObjectName("propertyDock");
     inspector->setTitleBarWidget(new QWidget);
     inspector->setFeatures(QDockWidget::NoDockWidgetFeatures);
-    inspector->setWidget(properties());
+    auto *right=new QWidget;
+    auto *column=new QVBoxLayout(right);
+    column->setContentsMargins(0,0,0,0);
+    column->setSpacing(0);
+    inspectorTabs=new QTabBar;
+    inspectorTabs->setObjectName("propertyTabs");
+    inspectorTabs->addTab("属性");
+    inspectorTabs->addTab("效果");
+    column->addWidget(inspectorTabs);
+    propertyPage=properties();
+    column->addWidget(propertyPage,1);
+    effectsPanel=new EffectPanel;
+    effectsPanel->hide();
+    column->addWidget(effectsPanel,1);
+    inspector->setWidget(right);
+    connect(inspectorTabs,&QTabBar::currentChanged,this,[this](int page) {
+        propertyPage->setVisible(page==0);
+        effectsPanel->setVisible(page==1);
+        if (page==1) {
+            resizeDocks({inspector},{278},Qt::Horizontal);
+            refreshEffects();
+        }
+    });
+    effectsPanel->add=[this]{ chooseEffect(); };
+    effectsPanel->submit=[this](const QString &op,const QJsonObject &args){
+        if (!selected || selected!=requestedStack || !effectsPanel->isEnabled()) return;
+        change([id=*selected,op,args](scene::Document &doc){
+            if (op=="particle_update") scene::updateParticle(doc,id,args.value("parameters").toObject());
+            else if (op=="component_follow") scene::followCursor(doc,id,args.value("enabled").toBool());
+            else scene::editEffect(doc,id,op,args);
+        });
+    };
     inspector->setMinimumWidth(206);
     addDockWidget(Qt::RightDockWidgetArea, inspector);
     resizeDocks({inspector}, {238}, Qt::Horizontal);
@@ -274,6 +307,7 @@ Window::Window(QString style, QString mode)
     menus();
     tools->insertAction(tools->actions().at(1), newAction);
     tools->addAction(importAction);
+    tools->addAction(componentAction);
     tools->addAction(effectAction);
     tools->addAction(saveAction);
     tools->addAction(undoAction);
@@ -421,6 +455,13 @@ void Window::menus()
         if (!file.isEmpty()) importPicture(file);
     });
     importAction->setObjectName("importImage");
+    componentAction=layerMenu->addAction(tr("添加原生组件…"),QKeySequence("Ctrl+Shift+I"),this,&Window::addComponent);
+    componentAction->setIconText("组件…");
+    componentAction->setObjectName("addComponent");
+    componentAction->setToolTip("添加原生粒子、音频条或鼠标跟随组件");
+    stackAction=layerMenu->addAction(tr("编辑效果与遮罩"),QKeySequence("F7"),this,&Window::showEffects);
+    stackAction->setObjectName("editEffects");
+    layers->addAction(stackAction);
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
     effectAction->setToolTip(tr("选中图片图层后添加 Wallpaper Engine 效果"));
@@ -1015,6 +1056,7 @@ QWidget *Window::properties()
 
 void Window::refreshInspector()
 {
+    refreshEffects();
     const auto *layer = nativeMode ? nullptr : canvas->selection();
     editor->setVisible(layer != nullptr);
     propertyTitle->setVisible(!layer);
@@ -1471,8 +1513,7 @@ void Window::updateActions()
     newAction->setEnabled(!m_busy && !nativeMode);
     importAction->setEnabled(ready && !editor->hasDraft());
     const auto *layer = canvas->selection();
-    effectAction->setEnabled(importAction->isEnabled() && selected && layer && !layer->locked &&
-                             layer->id == *selected && plain(layer->object.value("image")).isString());
+
     const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
     const auto caption = nativeMode ? tr("停止预览") : tr("动态预览");
     nativeAction->setEnabled(canPlay);
@@ -1503,6 +1544,12 @@ void Window::updateActions()
     }
     const bool allowHistory = ready || (liveReady && liveSurface->editing());
     const bool editable=allowHistory && layer && selected && !editor->hasDraft() && !m_id && m_entry.isEmpty();
+    effectAction->setEnabled(editable && !layer->locked && layer->id==*selected && plain(layer->object.value("image")).isString());
+    componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
+    stackAction->setEnabled(editable);
+    inspectorTabs->setTabEnabled(1,!editor->hasDraft());
+    effectsPanel->setEnabled(editable && !layer->locked && layer->id==*selected && requestedStack==selected &&
+                             effectsPanel->property("loaded").toBool());
     for (auto it=layerActions.cbegin();it!=layerActions.cend();++it) {
         auto key=it.key();
         it.value()->setEnabled(editable && (!layer->locked || key=="lock" || key=="duplicate")
@@ -1639,6 +1686,49 @@ void Window::importPicture(const QString &path)
     status->setText(tr("正在导入图片…"));
 }
 
+void Window::showEffects()
+{
+    inspectorAction->setChecked(true);
+    inspectorTabs->setCurrentIndex(1);
+    refreshEffects();
+}
+
+void Window::refreshEffects()
+{
+    if (inspectorTabs->currentIndex()!=1 || requestedStack==selected) return;
+    requestedStack=selected;
+    const auto ticket=++stackTicket;
+    effectsPanel->setEnabled(false);
+    effectsPanel->setProperty("loaded",false);
+    if (!selected) { effectsPanel->display({}); return; }
+    QMetaObject::invokeMethod(worker,[this,ticket,id=*selected]{
+        QJsonObject result;
+        try { if (worker->doc) result=scene::effectStack(*worker->doc,id); }
+        catch (const pkg::Error &) {}
+        QMetaObject::invokeMethod(this,[this,ticket,result]{
+            if (ticket!=stackTicket) return;
+            effectsPanel->display(result);
+            effectsPanel->setProperty("loaded",!result.isEmpty());
+            updateActions();
+        });
+    });
+}
+
+void Window::addComponent()
+{
+    if (assetRoot.isEmpty()) findChild<QAction *>("addAssetRoot")->trigger();
+    if (assetRoot.isEmpty()) return;
+    try {
+        const auto root=assetRoot;
+        auto catalog=scene::componentList(root);
+        if (catalog.isEmpty()) {status->setText("未找到可用的原生组件，请检查资产目录");return;}
+        const auto key=chooseComponent(this,catalog);
+        if (key.isEmpty()) return;
+        showEffects();
+        change([root,key](scene::Document &doc){scene::addComponent(doc,root,key);});
+    } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
+}
+
 void Window::chooseEffect()
 {
     if (!effectAction->isEnabled() || !selected) return;
@@ -1647,20 +1737,20 @@ void Window::chooseEffect()
     status->setText(tr("正在读取原生效果…"));
     const auto id = *selected;
     const auto root = assetRoot;
-    runJob([root](scene::Document &) {
-        return QJsonObject{{"effects", scene::effectTemplates(root)}};
-    }, [this, root, id](const QJsonObject &result) {
-        const auto effects = result.value("effects").toArray();
+    try {
+        const auto effects = scene::effectTemplates(root);
         if (effects.isEmpty()) {
             status->setText(tr("未找到兼容效果，请检查资源菜单中的 Wallpaper 资产目录"));
             return;
         }
         status->setText(tr("已读取 %1 个原生效果").arg(effects.size()));
         const auto choice = showEffectDialog(this, m_title, effects);
-        if (choice) change([id, root, option = *choice](scene::Document &doc) {
+        if (!choice) return;
+        showEffects();
+        change([id, root, option = *choice](scene::Document &doc) {
             scene::addEffect(doc, id, root, option.name, option.parameters);
         });
-    });
+    } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
 }
 
 void Window::load(const QString &path, Command command, Factory create)
@@ -1747,6 +1837,10 @@ void Window::load(const QString &path, Command command, Factory create)
 
 void Window::apply(Reply reply)
 {
+    ++stackTicket;
+    requestedStack.reset();
+    effectsPanel->setProperty("loaded",false);
+    if (!selected || !reply.path.isEmpty()) effectsPanel->display({});
     if (!reply.layout.size.isEmpty() || !reply.path.isEmpty()) sceneExtent = reply.layout.size;
     if (!reply.path.isEmpty()) {
         if (m_path.isEmpty()) inspectorAction->setChecked(layoutName == "studio" && width() >= 1140);

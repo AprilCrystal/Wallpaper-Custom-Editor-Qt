@@ -163,7 +163,11 @@ QJsonObject effectStack(const Document &doc, qint64 id)
         result.append(QJsonObject{{"file",e.value("file")},{"name",e.value("name")},{"id",e.value("id")},
                                   {"visible",plain(e.value("visible")).toBool(true)},{"index",result.size()},{"passes",passes}});
     }
-    return {{"id",id},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
+    QJsonArray textures;
+    for (const auto &entry : doc.assets().entries())
+        if (entry.path.startsWith("materials/masks/") && entry.path.endsWith(".tex"))
+            textures.append(entry.path.mid(10,entry.path.size()-14));
+    return {{"id",id},{"image",plain(layer.value("image")).isString()},{"textures",textures},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
             {"canFollow",!layer.contains("parent") && (layer.value("origin").isString() || followsCursor(layer))}};
 }
 
