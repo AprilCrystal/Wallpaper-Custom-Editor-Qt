@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "scene/assets.h"
+#include "scene/effects.h"
 
 #include <QJsonDocument>
 #include <QtTest>
@@ -51,11 +52,117 @@ QJsonObject object()
     const QJsonObject origin{{"value", "2 4 0"}, {"script", "input.cursorWorldPosition"}};
     return {{"id", 17}, {"particle", "particles/test.json"}, {"effects", QJsonArray{fx}}, {"origin", origin}};
 }
+
+// Synthetic declaration metadata only. No installation files or working shaders.
+void syntheticTemplate(const QString &assets, const QByteArray &suffix = {}, bool unsafe = false)
+{
+    const auto root = QDir(assets).filePath("effects/scroll");
+    QVERIFY(QDir().mkpath(root + "/materials/effects"));
+    QVERIFY(QDir().mkpath(root + "/shaders/effects"));
+    const QString material = "materials/effects/scroll.json";
+    const QJsonArray deps{material, "shaders/effects/scroll.vert",
+                          unsafe ? "../outside.frag" : "shaders/effects/scroll.frag"};
+    const auto spec = json({{"name", "Example"}, {"version", 1}, {"dependencies", deps},
+                            {"passes", QJsonArray{QJsonObject{{"material", material}}}}});
+    pkg::writeNewFile(root + "/effect.json", spec);
+    pkg::writeNewFile(root + '/' + material, R"({"passes":[{"shader":"effects/scroll"}]})");
+    pkg::writeNewFile(root + "/shaders/effects/scroll.vert", R"(uniform float x; // {"material":"speedx","label":"X","default":0.2,"range":[-2,2]}
+uniform float y; // {"material":"speedy","default":0.2,"range":[-2,2]})");
+    pkg::writeNewFile(root + "/shaders/effects/scroll.frag", QByteArray(
+        R"(uniform vec2 tiles; // {"material":"repeat","default":"1 1","range":[0.01,10]})") + suffix);
+}
 } // namespace
 
 class AssetTest : public QObject {
     Q_OBJECT
 private slots:
+    void effectTemplateAndHistory()
+    {
+        QTemporaryDir dir;
+        const auto install = dir.filePath("wallpaper_engine");
+        const auto library = install + "/assets";
+        syntheticTemplate(library);
+        const auto items = scene::effectTemplates(install);
+        QCOMPARE(items, scene::effectTemplates(library));
+        QCOMPARE(items.size(), 1);
+        const auto info = items.first().toObject();
+        QCOMPARE(info.value("name").toString(), QString("scroll"));
+        const auto fields = info.value("parameters").toArray();
+        QCOMPARE(fields.size(), 3);
+        const auto x = fields.first().toObject();
+        QCOMPARE(x.value("name").toString(), QString("speedx"));
+        QCOMPARE(x.value("value").toDouble(), 0.2);
+        QCOMPARE(x.value("min").toInt(), -2);
+        QCOMPARE(x.value("max").toInt(), 2);
+        const QJsonObject layer{{"id", 17}, {"image", "models/util/solidlayer.json"}};
+        scene::Document doc(package(dir, layer));
+        const auto before = doc.assets().entries().size();
+        const auto first = scene::addEffect(doc, 17, install, "scroll", {{"speedx", -0.4}, {"repeat", "2 3"}});
+        QCOMPARE(first.value("index").toInt(), 0);
+        QCOMPARE(first.value("addedFiles").toInt(), 4);
+        QCOMPARE(doc.assets().entries().size(), before + 4);
+        const auto effect = doc.get(17, "/effects/0").toObject();
+        QCOMPARE(effect.value("file").toString(), QString("effects/scroll/effect.json"));
+        QVERIFY(effect.value("visible").toBool());
+        const auto pass = effect.value("passes").toArray().first().toObject();
+        QVERIFY(effect.value("id").toInteger() > 17);
+        QVERIFY(pass.value("id").toInteger() > effect.value("id").toInteger());
+        const auto values = pass.value("constantshadervalues").toObject();
+        QCOMPARE(values.value("speedx").toDouble(), -0.4);
+        QCOMPARE(values.value("speedy").toDouble(), 0.2);
+        QCOMPARE(values.value("repeat").toString(), QString("2 3"));
+        const auto second = scene::addEffect(doc, 17, library, "scroll");
+        QCOMPARE(second.value("index").toInt(), 1);
+        QCOMPARE(second.value("addedFiles").toInt(), 0);
+        QVERIFY(second.value("effectId").toInteger() > first.value("passId").toInteger());
+        QCOMPARE(doc.assets().entries().size(), before + 4);
+        doc.undo();
+        QCOMPARE(doc.get(17, "/effects").toArray().size(), 1);
+        QCOMPARE(doc.assets().entries().size(), before + 4);
+        doc.undo();
+        QCOMPARE(doc.get(17, "").toObject(), layer);
+        QCOMPARE(doc.assets().entries().size(), before);
+        QVERIFY(!doc.dirty());
+        doc.redo();
+        const auto target = dir.filePath("saved.pkg");
+        doc.save(target);
+        scene::Document reopened(target);
+        QCOMPARE(reopened.get(17, "/effects/0").toObject(), effect);
+        const auto root = library + "/effects/scroll/";
+        QCOMPARE(reopened.assets().readEntry("effects/scroll/effect.json", 4096), read(root + "effect.json"));
+        for (const auto path : {"materials/effects/scroll.json", "shaders/effects/scroll.vert",
+                                "shaders/effects/scroll.frag"})
+            QCOMPARE(reopened.assets().readEntry(path, 4096), read(root + path));
+    }
+
+    void effectTemplateFailures()
+    {
+        QTemporaryDir dir;
+        const auto library = dir.filePath("library");
+        const auto changed = dir.filePath("changed");
+        const auto unsafe = dir.filePath("unsafe");
+        syntheticTemplate(library);
+        syntheticTemplate(changed, "\n// changed");
+        syntheticTemplate(unsafe, {}, true);
+        scene::Document doc(package(dir, {{"id", 17}, {"image", "models/util/solidlayer.json"}}));
+        const auto initial = doc.status();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, scene::effectTemplates({}));
+        QVERIFY(scene::effectTemplates(unsafe).isEmpty());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, scene::addEffect(doc, 17, unsafe, "scroll"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, scene::addEffect(doc, 17, library, "../scroll"));
+        for (const auto &bad : {QJsonObject{{"unknown", 1}}, QJsonObject{{"speedx", true}},
+                                QJsonObject{{"speedx", 2.01}}, QJsonObject{{"repeat", "1"}},
+                                QJsonObject{{"repeat", "0 2"}}, QJsonObject{{"repeat", "1 nan"}}})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, scene::addEffect(doc, 17, library, "scroll", bad));
+        QCOMPARE(doc.status(), initial);
+        scene::addEffect(doc, 17, library, "scroll");
+        const auto after = doc.status();
+        const auto fragment = doc.assets().readEntry("shaders/effects/scroll.frag", 4096);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, scene::addEffect(doc, 17, changed, "scroll"));
+        QCOMPARE(doc.status(), after);
+        QCOMPARE(doc.assets().readEntry("shaders/effects/scroll.frag", 4096), fragment);
+    }
+
     void packageAndExplicitLibrary()
     {
         QTemporaryDir dir;

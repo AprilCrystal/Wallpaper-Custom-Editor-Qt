@@ -30,6 +30,7 @@ public:
     explicit Window(QString layout = "studio", QString mode = "dark");
     ~Window() override;
     void open(const QString &path);
+    void importPicture(const QString &path);
     bool busy() const { return m_busy; }
     const QImage &image() const { return nativeMode ? liveFrame.pixels : m_preview.pixels; }
     bool nativeActive() const { return nativeMode; }
@@ -48,7 +49,10 @@ protected:
 
 private:
     using Command = std::function<void(scene::Document &)>;
-    void load(const QString &path = {}, Command command = {});
+    using Factory = std::function<std::unique_ptr<scene::Document>()>;
+    void load(const QString &path = {}, Command command = {}, Factory create = {});
+    void createScene();
+    void chooseEffect();
     bool discardChanges();
     void change(Command command);
     void updateActions();
@@ -98,6 +102,7 @@ private:
     QJsonObject history;
     Inspector *editor;
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot;
+    QAction *newAction, *importAction, *effectAction;
     QString assetRoot;
     bool exclusive = false;
     Canvas *canvas;

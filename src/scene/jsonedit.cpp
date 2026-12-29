@@ -161,23 +161,32 @@ Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonVal
     return {start, raw.mid(start, cursor.pos - start), wrapped.mid(1, wrapped.size() - 2)};
 }
 
-Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields)
+static Patch appendToken(const QByteArray &raw, const QStringList &path, char opening, QByteArray extra)
 {
     Cursor cursor(raw);
     for (const auto &key : path)
         cursor.descend(key);
-    if (fields.isEmpty() || raw.at(cursor.pos) != '{')
-        throw Error("Expected new members and a target object");
+    if (extra.isEmpty() || raw.at(cursor.pos) != opening)
+        throw Error("Expected a value and matching JSON container");
     // Leave the original members, whitespace and numeric spellings untouched.
     const auto open = cursor.pos;
     cursor.skipValue();
     auto close = cursor.pos - 1;
     while (close > open + 1 && QByteArrayView(" \t\r\n").contains(raw.at(close - 1)))
         --close;
-    const auto encoded = QJsonDocument(fields).toJson(QJsonDocument::Compact);
-    auto extra = encoded.mid(1, encoded.size() - 2);
     if (close > open + 1)
         extra.prepend(',');
     return {close, {}, extra};
+}
+
+Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields)
+{
+    const auto encoded = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    return appendToken(raw, path, '{', encoded.mid(1, encoded.size() - 2));
+}
+
+Patch appendObject(const QByteArray &raw, const QStringList &path, const QJsonObject &object)
+{
+    return appendToken(raw, path, '[', QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
 } // namespace wpe::scene::json

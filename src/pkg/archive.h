@@ -3,6 +3,7 @@
 
 #include <QFile>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <stdexcept>
 
@@ -24,9 +25,26 @@ struct Entry {
 class Archive {
 public:
     explicit Archive(const QString &fileName);
+    Archive(const QString &version, const QByteArray &initialScene);
     const QString &version() const { return m_version; }
     const QList<Entry> &entries() const { return m_entries; }
     qint64 dataStart() const { return m_dataStart; }
+
+    // A structural command owns its validated tail, including while undone.
+    // The original archive handle and its offsets never change.
+    class Tail {
+    public:
+        void apply(bool forward) const;
+    private:
+        friend class Archive;
+        explicit Tail(Archive &owner) : owner(owner) {}
+        Archive &owner;
+        QList<Entry> entries;
+        QMap<QString, QByteArray> files;
+        quint64 before = 0, after = 0;
+    };
+    Tail prepareAppend(const QMap<QString, QByteArray> &files, qint64 sceneBytes);
+    quint64 assetVersion() const { return m_assetVersion; }
 
     void copyEntry(const QString &path, QIODevice &destination);
     QByteArray readEntry(const QString &path, qint64 limit);
@@ -47,6 +65,8 @@ private:
     QFile m_file;
     QString m_version;
     QList<Entry> m_entries;
+    QMap<QString, QByteArray> m_memory;
+    quint64 m_assetVersion = 0, m_serial = 0;
     qint64 m_dataStart = 0;
 };
 
@@ -54,6 +74,7 @@ private:
 // project). The manifest supplies version and order, never a caller-defined root.
 void pack(const QString &workspace, const QString &newFile);
 void checkInputFile(const QString &file);
+void openAssetInput(QFile &file);
 void writeNewFile(const QString &path, const QByteArray &data);
 
 } // namespace wpe::pkg

@@ -280,6 +280,12 @@ void checkInputFile(const QString &file)
     checkRegularFile(file);
 }
 
+void openAssetInput(QFile &file)
+{
+    checkDirectory(QFileInfo(file).absolutePath());
+    openInput(file);
+}
+
 void writeNewFile(const QString &path, const QByteArray &data)
 {
     publishFile(path, [&](QIODevice &out) { writeBytes(out, data.constData(), data.size()); });
@@ -310,8 +316,68 @@ Archive::Archive(const QString &fileName) : m_file(fileName)
     check(m_dataStart + next == length, "Payload does not match PKG index");
 }
 
+Archive::Archive(const QString &version, const QByteArray &initialScene) : m_version(version)
+{
+    checkVersion(version);
+    check(initialScene.size() <= MaxPayload, "Initial scene exceeds PKG limits");
+    const QString name = QStringLiteral("scene.json");
+    m_dataStart = 16 + 12 + name.size();
+    m_entries.append(Entry{name, 0, quint32(initialScene.size())});
+    m_memory.insert(name, initialScene);
+}
+
+Archive::Tail Archive::prepareAppend(const QMap<QString, QByteArray> &files, qint64 sceneBytes)
+{
+    check(files.size() <= MaxEntries - m_entries.size(), "Too many PKG entries");
+    check(sceneBytes >= 0 && sceneBytes <= MaxPayload, "Invalid scene length");
+    Tail tail(*this);
+    PathTable table;
+    qint64 offset = 0, sceneDelta = 0;
+    for (const auto &entry : std::as_const(m_entries)) {
+        if (!files.isEmpty()) table.add(entry.path);
+        offset += entry.size;
+        if (entry.path == "scene.json") sceneDelta = sceneBytes - entry.size;
+    }
+    // Both the live index (original scene) and the saved index (edited
+    // scene) must fit in the format's 32-bit relative offsets.
+    const qint64 limit = MaxPayload - qMax<qint64>(0, sceneDelta);
+    check(offset <= limit, "PKG payload exceeds 32-bit limit");
+    for (auto it = files.cbegin(); it != files.cend(); ++it) {
+        table.add(it.key());
+        checkProjectEntry(it.key());
+        check(it.value().size() <= limit - offset, "Asset exceeds PKG payload limit: " + it.key());
+        tail.entries.append(Entry{it.key(), quint32(offset), quint32(it.value().size())});
+        offset += it.value().size();
+    }
+    tail.files = files;
+    tail.before = m_assetVersion;
+    tail.after = files.isEmpty() ? tail.before : ++m_serial;
+    return tail;
+}
+
+void Archive::Tail::apply(bool forward) const
+{
+    check(owner.m_assetVersion == (forward ? before : after), "Out of order PKG append");
+    if (forward) {
+        owner.m_entries.append(entries);
+        owner.m_memory.insert(files);
+        owner.m_assetVersion = after;
+    } else {
+        for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
+            owner.m_entries.removeLast();
+            owner.m_memory.remove(it->path);
+        }
+        owner.m_assetVersion = before;
+    }
+}
+
 void Archive::copy(const Entry &entry, QIODevice &destination)
 {
+    const auto it = m_memory.constFind(entry.path);
+    if (it != m_memory.cend()) {
+        writeBytes(destination, it.value().constData(), it.value().size());
+        return;
+    }
     check(m_file.seek(m_dataStart + entry.offset), "Cannot seek to: " + entry.path);
     transfer(m_file, destination, entry.size);
 }
@@ -331,6 +397,8 @@ QByteArray Archive::readEntry(const QString &path, qint64 limit)
         if (entry.path != path)
             continue;
         check(entry.size <= limit, "Entry too large: " + path);
+        const auto it = m_memory.constFind(path);
+        if (it != m_memory.cend()) return it.value();
         QBuffer result;
         result.open(QIODevice::WriteOnly);
         copy(entry, result);
@@ -346,6 +414,8 @@ QByteArray Archive::readRange(const QString &path, qint64 start, qint64 length)
             continue;
         check(start >= 0 && start <= entry.size && length >= 0 && length <= entry.size - start,
               "Read outside entry: " + path);
+        const auto it = m_memory.constFind(path);
+        if (it != m_memory.cend()) return it.value().mid(start, length);
         check(m_file.seek(m_dataStart + entry.offset + start), "Cannot seek to: " + path);
         const auto bytes = m_file.read(length);
         check(bytes.size() == length, "Short read: " + path);

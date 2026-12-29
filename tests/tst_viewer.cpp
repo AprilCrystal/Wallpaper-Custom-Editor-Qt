@@ -6,6 +6,8 @@
 #include <QDialog>
 #include <QMessageBox>
 #include <QScopeGuard>
+#include <QSettings>
+#include <QSpinBox>
 #include <QTimer>
 #include <QPlainTextEdit>
 #include <QStyleHints>
@@ -663,6 +665,119 @@ private slots:
         QTRY_VERIFY(!w.busy());
         QVERIFY(!w.isWindowModified());
         QCOMPARE(w.image(), pristine);
+    }
+
+    void authoring_data() { nativePreview_data(); }
+
+    void authoring()
+    {
+        QFETCH(QString, layout);
+        QFETCH(QString, theme);
+        QTemporaryDir dir;
+        // Only use the geometric fixture to make our own ordinary PNG.
+        // The new document never reads the fixture package or its metadata.
+        scene::Document reference(fixture(dir));
+        Renderer renderer(reference);
+        const auto art = renderer.scene(0).pixels;
+        const auto output = qEnvironmentVariable("WPE_TEST_CAPTURES");
+        if (!output.isEmpty()) {
+            QVERIFY(QDir().mkpath(output));
+            QVERIFY(art.save(QDir(output).filePath("landscape.png")));
+        }
+        const auto imageFile = dir.filePath("暮色湖湾.png");
+        QVERIFY(art.save(imageFile));
+        const auto library = qEnvironmentVariable("WPE_TEST_ASSETS");
+        const auto oldFormat = QSettings::defaultFormat();
+        const auto restore = qScopeGuard([&] { QSettings::setDefaultFormat(oldFormat); });
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+        if (!library.isEmpty()) QSettings().setValue("assetRoot", library);
+        gui::Window w(layout, theme);
+        w.resize(1280, 820);
+        w.show();
+        auto action = [&](const char *key) { return w.findChild<QAction *>(key); };
+        auto *create = action("newScene");
+        auto *add = action("importImage");
+        auto *effect = action("addEffect");
+        QVERIFY(create && add && effect && !add->isEnabled() && !effect->isEnabled());
+        bool created = false;
+        QTimer::singleShot(50, &w, [&] {
+            auto *dialog = w.findChild<QDialog *>("newSceneDialog");
+            if (!dialog) return;
+            QTimer::singleShot(3000, dialog, &QDialog::reject);
+            dialog->findChild<QLineEdit *>("sceneTitle")->setText("暮色湖湾");
+            dialog->findChild<QSpinBox *>("sceneWidth")->setValue(1280);
+            dialog->findChild<QSpinBox *>("sceneHeight")->setValue(720);
+            auto *hex = dialog->findChild<QLineEdit *>("sceneBackground");
+            auto *confirm = dialog->findChild<QPushButton *>("createConfirm");
+            hex->setText("#oops");
+            QVERIFY(!confirm->isEnabled());
+            hex->setText("#20252b");
+            capture(*dialog, "create-" + layout);
+            created = true;
+            confirm->click();
+        });
+        create->trigger();
+        QVERIFY(created);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image().size(), art.size());
+        QCOMPARE(w.image().pixelColor(47, 19), QColor("#20252b"));
+        QVERIFY(add->isEnabled() && !effect->isEnabled());
+        w.importPicture(imageFile);
+        QTRY_VERIFY(!w.busy());
+        auto *layers = w.findChild<QTreeWidget *>("layers");
+        auto *textures = w.findChild<QTreeWidget *>("textures");
+        QCOMPARE(layers->topLevelItemCount(), 1);
+        QCOMPARE(textures->topLevelItemCount(), 1);
+        QCOMPARE(layers->currentItem(), layers->topLevelItem(0));
+        QVERIFY(effect->isEnabled());
+        comparePixels(art, w.image());
+        capture(w, "author-" + layout);
+        action("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(textures->topLevelItemCount(), 0);
+        QCOMPARE(layers->topLevelItemCount(), 0);
+        QVERIFY(!effect->isEnabled());
+        action("redo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(effect->isEnabled());
+        comparePixels(art, w.image());
+        if (library.isEmpty()) return;
+        bool added = false;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &w, [&] {
+            auto *dialog = w.findChild<QDialog *>("effectDialog");
+            if (!dialog) return;
+            poll.stop();
+            QTimer::singleShot(4000, dialog, &QDialog::reject);
+            auto *search = dialog->findChild<QLineEdit *>("effectSearch");
+            auto *confirm = dialog->findChild<QPushButton *>("createConfirm");
+            search->setText("_nothing_");
+            QVERIFY(!confirm->isEnabled());
+            search->setText("scroll");
+            auto *list = dialog->findChild<QListWidget *>("effectList");
+            const auto row = list->currentRow();
+            search->clear();
+            list->setCurrentRow(row);
+            auto *speed = dialog->findChild<QDoubleSpinBox *>("effect_speedx");
+            QVERIFY(speed);
+            speed->setValue(0.3);
+            dialog->findChild<QDoubleSpinBox *>("effect_speedy")->setValue(0);
+            capture(*dialog, "effect-" + layout);
+            added = true;
+            confirm->click();
+        });
+        poll.start(60);
+        effect->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(added && !w.busy(), 10000);
+        comparePixels(art, w.image());
+        const auto file = dir.filePath("saved.pkg");
+        w.savePackage(file);
+        QTRY_VERIFY(!w.busy());
+        scene::Document reopened(file);
+        QCOMPARE(reopened.get(1, "/effects/0/passes/0/constantshadervalues/speedx").toDouble(), 0.3);
+        QCOMPARE(reopened.get(1, "/effects/0/passes/0/constantshadervalues/speedy").toDouble(), 0.);
+        QVERIFY(action("nativeToggleAction")->isEnabled());
     }
 
     void nativePreview_data()

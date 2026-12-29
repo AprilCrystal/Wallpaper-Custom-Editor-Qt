@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.6.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.7.0 LANGUAGES CXX)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -70,8 +70,19 @@ if(WIN32 AND MINGW)
     wpe_media_file("${qt_prefix}/share/qt6/plugins/platforms/qwindows.dll" platforms qwindows.dll)
     wpe_media_file("${qt_prefix}/share/qt6/plugins/platforms/qoffscreen.dll" platforms qoffscreen.dll)
 endif()
+if(WIN32 AND MINGW)
+    # First builds can spend several seconds scanning dependencies under
+    # the post-link lock. Put LZ4 beside consumers before an exe appears.
+    add_custom_target(wpe_lz4_runtime
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:LZ4::lz4_shared>"
+            "$<TARGET_FILE_DIR:wpe-tools>/"
+        VERBATIM)
+endif()
 function(wpe_deploy_runtime target)
     if(WIN32)
+        if(TARGET wpe_lz4_runtime AND NOT target STREQUAL "wpe-pkg" AND NOT target STREQUAL "tst_pkg")
+            add_dependencies(${target} wpe_lz4_runtime)
+        endif()
         get_filename_component(compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CopyRuntime.cmake")
@@ -90,8 +101,9 @@ add_library(wpe_pkg STATIC src/pkg/archive.cpp)
 target_include_directories(wpe_pkg PUBLIC src)
 target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
-add_library(wpe_scene STATIC src/scene/document.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp)
-target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui)
+add_library(wpe_scene STATIC src/scene/document.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
+    src/scene/authoring.cpp src/scene/effects.cpp)
+target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
@@ -110,7 +122,7 @@ target_link_libraries(wpe-tools PRIVATE wpe_widgets)
 add_dependencies(wpe-tools wpe_media)
 wpe_deploy_runtime(wpe-tools)
 add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/window.cpp src/gui/theme.cpp
-    src/gui/inspector.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp)
+    src/gui/inspector.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
 add_executable(WPE WIN32 src/gui/main.cpp)
 target_link_libraries(WPE PRIVATE wpe_widgets)

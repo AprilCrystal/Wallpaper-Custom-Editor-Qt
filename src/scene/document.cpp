@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "document.h"
+#include "authoring.h"
 
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -12,6 +14,16 @@ using pkg::Error;
 namespace {
 constexpr qint64 MaxDocument = 32 * 1024 * 1024;
 const QString SceneFile = QStringLiteral("scene.json");
+
+QString projectTitle(const QString &requested)
+{
+    const auto name = requested.trimmed();
+    if (name.isEmpty() || std::any_of(requested.cbegin(), requested.cend(), [](QChar ch) {
+            return ch.category() == QChar::Other_Control;
+        }))
+        throw Error("Expected a non-blank project title without control characters");
+    return name;
+}
 
 QJsonObject readMetadata(const QString &path)
 {
@@ -111,10 +123,30 @@ Document::Document(const QString &source, const QString &project)
         m_project = readMetadata(meta);
 }
 
+Document::Document(const QString &title, int width, int height, const QString &background)
+    : m_newTitle(projectTitle(title))
+{
+    if (width < 16 || width > 8192 || height < 16 || height > 8192)
+        throw Error("Scene width and height must each be 16 to 8192 pixels");
+    static const QRegularExpression rgb(R"(\A#[0-9a-fA-F]{6}\z)");
+    if (!rgb.match(background).hasMatch())
+        throw Error("Expected a background color in #rrggbb format");
+    m_project = QJsonObject{{"type", "scene"}, {"file", SceneFile}, {"title", m_newTitle}, {"general", QJsonObject{}}};
+    if (QJsonDocument(*m_project).toJson(QJsonDocument::Compact).size() > MaxDocument)
+        throw Error("Project title too long");
+    m_scene = blankScene(width, height, background);
+    m_raw = QJsonDocument(m_scene).toJson(QJsonDocument::Indented);
+    m_archive = std::make_unique<pkg::Archive>("PKGV0024", m_raw);
+    buildTree();
+}
+
 void Document::buildTree()
 {
     if (!m_scene.value("objects").isArray())
         throw Error("scene.json requires an objects array");
+    m_nodes.clear();
+    m_order.clear();
+    m_roots.clear();
     const auto objects = m_scene.value("objects").toArray();
     for (const auto &value : objects) {
         const auto id = integerId(value.toObject().value("id"));
@@ -296,18 +328,25 @@ QJsonArray Document::bindings(ObjectId id) const
 
 class Document::Edit final : public QUndoCommand {
 public:
-    Edit(Document &doc, QList<json::Patch> patches, int layer, const QString &text)
-        : QUndoCommand(text), doc(doc), patches(std::move(patches)), layer(layer) {}
-    void undo() override { doc.apply(patches, false, layer); }
-    void redo() override { doc.apply(patches, true, layer); }
+    Edit(Document &doc, QList<json::Patch> patches, int layer, const QString &text,
+         std::optional<pkg::Archive::Tail> tail)
+        : QUndoCommand(text), doc(doc), patches(std::move(patches)), layer(layer), tail(std::move(tail)) {}
+    void undo() override { doc.apply(patches, false, layer, tail); }
+    void redo() override { doc.apply(patches, true, layer, tail); }
 private:
     Document &doc;
     QList<json::Patch> patches;
     int layer;
+    std::optional<pkg::Archive::Tail> tail;
 };
 
-void Document::apply(const QList<json::Patch> &patches, bool forward, int i)
+void Document::apply(const QList<json::Patch> &patches, bool forward, int i,
+                     const std::optional<pkg::Archive::Tail> &tail)
 {
+    if (tail) {
+        beginResetModel();
+        tail->apply(forward);
+    }
     if (forward) {
         for (const auto &p : patches)
             m_raw.replace(p.offset, p.before.size(), p.after);
@@ -316,7 +355,11 @@ void Document::apply(const QList<json::Patch> &patches, bool forward, int i)
             m_raw.replace(it->offset, it->after.size(), it->before);
     }
     m_scene = QJsonDocument::fromJson(m_raw).object();
-    if (i >= 0) {
+    if (tail) {
+        buildTree();
+        ++m_revision;
+        endResetModel();
+    } else if (i >= 0) {
         const auto index = modelIndex(i);
         emit dataChanged(index, index);
     }
@@ -330,7 +373,7 @@ void Document::change(const QStringList &path, const QJsonValue &value, const QS
 }
 
 void Document::commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
-                      const QString &label)
+                      const QString &label, const QMap<QString, QByteArray> *files)
 {
     if (patches.isEmpty()) return;
     // Every span addresses the original bytes. Applying from right to left
@@ -347,7 +390,34 @@ void Document::commit(const QStringList &path, const QJsonValue &expected, QList
     if (json::at(json::object(candidate, SceneFile), path) != expected)
         throw Error("Ambiguous or non-round-trippable JSON property");
     const int i = path.first() == "objects" ? path[1].toInt() : -1;
-    m_history.push(new Edit(*this, std::move(patches), i, label));
+    std::optional<pkg::Archive::Tail> tail;
+    if (files) tail.emplace(m_archive->prepareAppend(*files, size));
+    m_history.push(new Edit(*this, std::move(patches), i, label, std::move(tail)));
+}
+
+void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteArray> &files)
+{
+    const auto id = integerId(object.value("id"));
+    if (m_order.contains(id)) throw Error("Duplicate object ID: " + QString::number(id));
+    // An appended node can only reference an existing parent. This also
+    // excludes self-parenting and cycles before touching the undo stack.
+    if (object.contains("parent")) order(integerId(object.value("parent")));
+    auto patch = json::appendObject(m_raw, {"objects"}, object);
+    commit({"objects", QString::number(m_nodes.size())}, object, {patch},
+           "Add layer " + QString::number(id), &files);
+}
+
+void Document::appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files)
+{
+    const int i = order(id);
+    const auto effects = layer(i).value("effects");
+    if (!effects.isUndefined() && !effects.isArray()) throw Error("Expected an effects array");
+    const QStringList path{"objects", QString::number(i)};
+    auto patch = effects.isUndefined()
+        ? json::insertMembers(m_raw, path, {{"effects", QJsonArray{effect}}})
+        : json::appendObject(m_raw, path + QStringList{"effects"}, effect);
+    commit(path + QStringList{"effects", QString::number(effects.toArray().size())}, effect, {patch},
+           "Add effect to layer " + QString::number(id), &files);
 }
 
 void Document::set(ObjectId id, const QString &pointer, const QJsonValue &value)
@@ -462,12 +532,8 @@ QJsonObject Document::exportProject(const QString &newDirectory, const QString &
                                     const QString &title, const QByteArray &previewPng)
 {
     if (format != "packed" && format != "loose") throw Error("Expected packed or loose project");
-    const auto requested = title.isEmpty() ? QFileInfo(newDirectory).fileName() : title;
-    const auto name = requested.trimmed();
-    if (name.isEmpty() || std::any_of(requested.cbegin(), requested.cend(), [](QChar ch) {
-            return ch.category() == QChar::Other_Control;
-        }))
-        throw Error("Expected a non-blank project title without control characters");
+    const auto fallback = m_newTitle.isEmpty() ? QFileInfo(newDirectory).fileName() : m_newTitle;
+    const auto name = projectTitle(title.isEmpty() ? fallback : title);
 
     QJsonObject metadata{{"type", "scene"}, {"file", SceneFile}, {"title", name}, {"general", QJsonObject{}}};
     if (m_project) {

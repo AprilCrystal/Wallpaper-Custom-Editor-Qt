@@ -22,6 +22,7 @@ class Document final : public QAbstractItemModel {
 public:
     enum Role { IdRole = Qt::UserRole + 1, OrderRole, KindRole };
     explicit Document(const QString &source, const QString &project = {});
+    Document(const QString &title, int width, int height, const QString &background);
 
     QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
     QModelIndex parent(const QModelIndex &child) const override;
@@ -38,6 +39,12 @@ public:
     void set(ObjectId id, const QString &pointer, const QJsonValue &value);
     // One canvas gesture, including any properties omitted from the original layer.
     void setLayerProperties(qint64 id, const QJsonObject &fields);
+    void appendLayer(const QJsonObject &layer, const QMap<QString, QByteArray> &files);
+    void appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files);
+    // Revision invalidates structural caches on every apply, undo and redo.
+    // Asset identity returns to its previous value on undo.
+    quint64 revision() const { return m_revision; }
+    quint64 assetVersion() const { return m_archive->assetVersion(); }
     void bind(ObjectId id, const QString &pointer, const QJsonValue &user);
     void undo();
     void redo();
@@ -63,12 +70,15 @@ private:
     QStringList resolve(ObjectId id, const QString &pointer, bool edit = false) const;
     void change(const QStringList &path, const QJsonValue &value, const QString &label);
     void commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
-                const QString &label);
-    void apply(const QList<json::Patch> &patches, bool forward, int layer);
+                const QString &label, const QMap<QString, QByteArray> *files = nullptr);
+    void apply(const QList<json::Patch> &patches, bool forward, int layer,
+               const std::optional<pkg::Archive::Tail> &tail);
 
     std::unique_ptr<QTemporaryDir> m_workspace;
     std::unique_ptr<pkg::Archive> m_archive;
     QString m_inputDirectory;
+    QString m_newTitle;
+    quint64 m_revision = 0;
     QByteArray m_raw;
     QJsonObject m_scene;
     std::optional<QJsonObject> m_project;

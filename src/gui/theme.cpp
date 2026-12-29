@@ -171,11 +171,13 @@ QTreeWidget#properties::item { border:0; min-height:23px; }
 QLabel#propertyTitle { font-weight:600; }
 QLabel#hero { font-size:@headingpt; font-weight:600; }
 QLabel#sample { background:@control; border:1px solid @line; }
-QDialog#exportDialog QPushButton { min-width:66px; border:1px solid @line; background:@control; }
-QDialog#exportDialog QPushButton:hover { background:@hover; }
-QDialog#exportDialog QPushButton:focus { border-color:@action; }
-QDialog#exportDialog QPushButton#exportConfirm:enabled { background:@selection; color:@accent; border-color:@action; }
-QDialog#exportDialog QPushButton#exportConfirm:focus { border-color:@accent; }
+QDialog[authoring="true"] QPushButton, QDialog#exportDialog QPushButton { min-width:66px; border:1px solid @line; background:@control; }
+QDialog[authoring="true"] QPushButton:hover, QDialog#exportDialog QPushButton:hover { background:@hover; }
+QDialog[authoring="true"] QPushButton:focus, QDialog#exportDialog QPushButton:focus { border-color:@action; }
+QPushButton#createConfirm:enabled, QDialog#exportDialog QPushButton#exportConfirm:enabled { background:@selection; color:@accent; border-color:@action; }
+QListWidget#effectList::item:selected { background:@selection; color:@accent; }
+QListWidget#effectList::item { min-height:23px; }
+QPushButton#createConfirm:focus, QDialog#exportDialog QPushButton#exportConfirm:focus { border-color:@accent; }
 QDialog#exportDialog QLabel#exportError { color:@hint; font-size:@smallpt; }
 )");
     if (studio) s += QStringLiteral(R"(

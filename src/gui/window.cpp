@@ -4,6 +4,9 @@
 #include "inspector.h"
 #include "assetdialog.h"
 #include "exportdialog.h"
+#include "createdialog.h"
+#include "scene/authoring.h"
+#include "scene/effects.h"
 #include "scene/assets.h"
 #include "native/preview.h"
 #include <QPainter>
@@ -87,6 +90,8 @@ private:
 
 struct Reply {
     QString path, error, editError;
+    QString newTitle;
+    bool structural = false;
     QJsonObject history;
     Layout layout;
     QJsonArray nodes, textures;
@@ -278,6 +283,9 @@ Window::Window(QString style, QString mode)
     statusBar()->addWidget(status, 1);
     statusBar()->addPermanentWidget(footer());
     menus();
+    tools->insertAction(tools->actions().at(1), newAction);
+    tools->addAction(importAction);
+    tools->addAction(effectAction);
     tools->addAction(saveAction);
     tools->addAction(undoAction);
     tools->addAction(redoAction);
@@ -342,7 +350,7 @@ Window::Window(QString style, QString mode)
     panel->widget()->setEnabled(false);
     for (auto *b : {exportPng, fit, one}) b->setEnabled(false);
     controls->setEnabled(false);
-    canvas->display({}, tr("拖入 project.json 或 scene.pkg，或按 Ctrl+O 打开"));
+    canvas->display({}, tr("Ctrl+N 新建场景    ·    Ctrl+O 打开项目\n\n也可拖入 project.json 或 scene.pkg"));
     openButton->setFocus();
 }
 
@@ -398,6 +406,7 @@ void Window::menus()
 {
     auto *file = menuBar()->addMenu(tr("文件(&F)"));
     auto *edit = menuBar()->addMenu(tr("编辑(&E)"));
+    auto *layerMenu = menuBar()->addMenu(tr("图层(&L)"));
     auto *view = menuBar()->addMenu(tr("视图(&V)"));
     auto *play = menuBar()->addMenu(tr("播放(&P)"));
     auto *assets = menuBar()->addMenu(tr("资源(&R)"));
@@ -413,6 +422,18 @@ void Window::menus()
         });
         QObject::connect(menu, &QMenu::aboutToHide, action, [action] { action->setEnabled(true); });
     };
+    newAction = file->addAction(tr("新建场景…"), QKeySequence::New, this, &Window::createScene);
+    newAction->setObjectName("newScene");
+    newAction->setIconText(tr("新建…"));
+    importAction = layerMenu->addAction(tr("导入图片…"), QKeySequence("Ctrl+I"), this, [this] {
+        const auto file = QFileDialog::getOpenFileName(this, tr("导入图片"), {},
+            tr("图片 (*.png *.jpg *.jpeg *.bmp)"));
+        if (!file.isEmpty()) importPicture(file);
+    });
+    importAction->setObjectName("importImage");
+    effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
+    effectAction->setObjectName("addEffect");
+    effectAction->setToolTip(tr("选中图片图层后添加 Wallpaper Engine 效果"));
     link(file, tr("打开项目或场景包…"), openButton, QKeySequence::Open);
     saveAction = file->addAction(tr("另存场景包…"), QKeySequence::Save, this, [this] {
         auto path = QFileDialog::getSaveFileName(this, tr("另存为新场景包"), "edited.pkg",
@@ -1149,6 +1170,7 @@ void Window::filter()
     for (QTreeWidgetItemIterator i(list); *i; ++i)
         (*i)->setHidden(!shown.contains(*i));
     noMatch->setVisible(shown.isEmpty());
+    noMatch->setText(!list->topLevelItemCount() && term.isEmpty() ? tr("按 Ctrl+I 导入图片") : tr("没有匹配项，试试其他名称"));
     search->setToolTip(shown.isEmpty() ? "无匹配项" : QString("显示 %1 项").arg(shown.size()));
 }
 
@@ -1228,6 +1250,11 @@ void Window::change(Command command)
 void Window::updateActions()
 {
     const bool ready = !m_busy && !nativeMode && !m_path.isEmpty();
+    newAction->setEnabled(!m_busy && !nativeMode);
+    importAction->setEnabled(ready && !editor->hasDraft());
+    const auto *layer = canvas->selection();
+    effectAction->setEnabled(importAction->isEnabled() && selected && layer &&
+                             layer->id == *selected && plain(layer->object.value("image")).isString());
     const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
     const auto caption = nativeMode ? tr("停止预览") : tr("动态预览");
     nativeAction->setEnabled(canPlay);
@@ -1355,7 +1382,47 @@ void Window::open(const QString &path)
     if (!path.isEmpty() && openButton->isEnabled() && discardChanges()) load(path);
 }
 
-void Window::load(const QString &path, Command command)
+void Window::createScene()
+{
+    const auto request = showNewScene(this);
+    if (!request || !discardChanges()) return;
+    load(request->title + ".pkg", {}, [options = *request] {
+        return std::make_unique<scene::Document>(options.title, options.width, options.height, options.background);
+    });
+}
+
+void Window::importPicture(const QString &path)
+{
+    if (!importAction->isEnabled() || path.isEmpty()) return;
+    change([path](scene::Document &doc) { scene::importImage(doc, path); });
+    status->setText(tr("正在导入图片…"));
+}
+
+void Window::chooseEffect()
+{
+    if (!effectAction->isEnabled() || !selected) return;
+    if (assetRoot.isEmpty()) findChild<QAction *>("addAssetRoot")->trigger();
+    if (assetRoot.isEmpty()) return;
+    status->setText(tr("正在读取原生效果…"));
+    const auto id = *selected;
+    const auto root = assetRoot;
+    runJob([root](scene::Document &) {
+        return QJsonObject{{"effects", scene::effectTemplates(root)}};
+    }, [this, root, id](const QJsonObject &result) {
+        const auto effects = result.value("effects").toArray();
+        if (effects.isEmpty()) {
+            status->setText(tr("未找到兼容效果，请检查资源菜单中的 Wallpaper 资产目录"));
+            return;
+        }
+        status->setText(tr("已读取 %1 个原生效果").arg(effects.size()));
+        const auto choice = showEffectDialog(this, m_title, effects);
+        if (choice) change([id, root, option = *choice](scene::Document &doc) {
+            scene::addEffect(doc, id, root, option.name, option.parameters);
+        });
+    });
+}
+
+void Window::load(const QString &path, Command command, Factory create)
 {
     if (nativeMode) return;
     const quint64 ticket = ++serial;
@@ -1374,19 +1441,20 @@ void Window::load(const QString &path, Command command)
     }
     exportPng->setEnabled(false);
     status->setText(path.isEmpty() ? "正在解码…" : "正在打开并合成场景…");
-    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command] {
+    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create] {
         const auto report = [this, ticket](int percent) { if (ticket == serial) completed = percent; };
         if (ticket != serial) return;
         Reply reply;
         try {
             if (!path.isEmpty()) {
-                auto doc = std::make_unique<scene::Document>(path);
+                auto doc = create ? create() : std::make_unique<scene::Document>(path);
                 auto renderer = std::make_unique<Renderer>(*doc);
                 renderer->textures.setLimit(mib);
                 reply.render(*doc, *renderer, report);
                 worker->renderer = std::move(renderer);
                 worker->doc = std::move(doc);
                 reply.path = path;
+                if (create) reply.newTitle = path.chopped(4);
             } else {
                 auto &r = *worker->renderer;
                 const int frame = movie ? 0 : position, time = movie ? position : 0;
@@ -1394,8 +1462,13 @@ void Window::load(const QString &path, Command command)
                 else if (!entry.isEmpty()) reply.preview = r.texture(entry, 0, frame, time);
                 else {
                     if (command) {
+                        const auto revision = worker->doc->revision();
                         try { command(*worker->doc); }
                         catch (const pkg::Error &e) { reply.editError = QString::fromUtf8(e.what()); }
+                        if (worker->doc->revision() != revision) {
+                            reply.structural = true;
+                            r.textures.clear();
+                        }
                     }
                     reply.render(*worker->doc, r, report);
                 }
@@ -1440,14 +1513,23 @@ void Window::apply(Reply reply)
         editor->reset();
 
         const QFileInfo file(m_path);
-        const QString filename = file.fileName() == "scene.pkg" || file.fileName() == "project.json"
+        const QString filename = !reply.newTitle.isEmpty() ? reply.newTitle
+            : file.fileName() == "scene.pkg" || file.fileName() == "project.json"
             ? file.dir().dirName() + "  /  " + file.fileName() : file.fileName();
         project->setText(filename);
         setWindowTitle(filename + tr("[*] — WPE 壁纸编辑器"));
+        project->setToolTip(reply.newTitle.isEmpty() ? m_path : tr("新建场景    Ctrl+Shift+E 导出项目"));
+    }
+    if (!reply.path.isEmpty() || reply.structural) {
+        if (reply.structural) {
+            if (reply.nodes.size() > objectCount)
+                selected = reply.nodes.last().toObject().value("id").toInteger();
+            else if (selected && !reply.layout.index.contains(*selected)) selected.reset();
+            editor->reset();
+        }
         all->setIcon(QIcon(QPixmap::fromImage(reply.preview.pixels.scaled(156, 90, Qt::KeepAspectRatio,
                                                                       Qt::SmoothTransformation))));
         all->setIconSize({44, 26});
-        project->setToolTip(m_path);
         populate(reply.nodes, reply.textures);
         for (QTreeWidgetItemIterator i(layers); *i; ++i) {
             const auto thumb = reply.thumbnails.value((*i)->data(0, Qt::UserRole).toLongLong());
@@ -1460,8 +1542,16 @@ void Window::apply(Reply reply)
         m_entry.clear();
         m_title = "静态合成";
         noMatch->setVisible(reply.nodes.isEmpty());
-        all->setChecked(true);
-        all->setFocus();
+        all->setChecked(!selected);
+        if (auto *item = selected ? layerItems.value(*selected) : nullptr) {
+            QSignalBlocker block(layers);
+            layers->setCurrentItem(item);
+            layers->scrollToItem(item);
+            m_title = item->text(0);
+            inspectorAction->setChecked(true);
+        } else {
+            all->setFocus();
+        }
     }
     history = reply.history;
     updateActions();
@@ -1551,6 +1641,11 @@ void Window::apply(Reply reply)
     if (!reply.editError.isEmpty()) {
         status->setText(tr("编辑失败    ") + reply.editError);
         status->setToolTip(reply.editError.toHtmlEscaped());
+    } else if (composite && objectCount == 0) {
+        status->setText(tr("按 Ctrl+I 导入图片，或将图片拖到画布上"));
+    } else if (reply.structural && canvas->selection() &&
+               !canvas->selection()->object.value("effects").toArray().isEmpty()) {
+        status->setText(tr("图层含原生效果    按 F5 查看动态预览"));
     }
     canvas->display(m_preview.pixels, {}, keepZoom);
 }
@@ -1616,7 +1711,14 @@ void Window::dropEvent(QDropEvent *event)
 {
     const auto urls = event->mimeData()->urls();
     if (!urls.isEmpty() && urls.first().isLocalFile()) {
-        open(urls.first().toLocalFile());
+        const auto path = urls.first().toLocalFile();
+        if (QStringList{"png", "jpg", "jpeg", "bmp"}.contains(QFileInfo(path).suffix().toLower())) {
+            if (!importAction->isEnabled()) {
+                status->setText(tr("请先新建或打开可编辑场景，再导入图片"));
+                return;
+            }
+            importPicture(path);
+        } else open(path);
         event->acceptProposedAction();
     }
 }

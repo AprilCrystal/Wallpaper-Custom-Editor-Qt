@@ -20,6 +20,184 @@ static QByteArray readBytes(const QString &path)
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
+    void blankDocument()
+    {
+        for (const auto &color : {"black", "00aaff", "#123", "#12345678", "#FFEE00\n", "#00XX00"})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, Document("new", 1920, 1080, color));
+        for (int n : {-1, 0, 15, 8193}) {
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, Document("new", n, 1080, "#000000"));
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, Document("new", 1920, n, "#000000"));
+        }
+        for (const auto &title : {"", "   ", "bad\tname", "\ntitle"})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, Document(title, 16, 16, "#00aaff"));
+        QTemporaryDir dir;
+        Document doc("  新画布  ", 16, 8192, "#FF0000");
+        QCOMPARE(doc.get({}, "/general/orthogonalprojection/width").toInt(), 16);
+        QCOMPARE(doc.get({}, "/general/orthogonalprojection/height").toInt(), 8192);
+        QCOMPARE(doc.get({}, "/general/clearcolor").toString().section(' ', 0, 0).toDouble(), 1.);
+        QCOMPARE(doc.rowCount(), 0);
+        QVERIFY(!doc.dirty());
+        QCOMPARE(doc.revision(), quint64(0));
+        QCOMPARE(doc.assetVersion(), quint64(0));
+        QCOMPARE(doc.assets().version(), "PKGV0024");
+        QCOMPARE(doc.assets().entries().size(), 1);
+        const auto folder = dir.filePath("export");
+        const auto result = doc.exportProject(folder, "packed", {});
+        QCOMPARE(result.value("title").toString(), "新画布");
+        QCOMPARE(QJsonDocument::fromJson(readBytes(folder + "/project.json")).object().value("title").toString(), "新画布");
+        QCOMPARE(Document(folder).get({}, ""), doc.get({}, ""));
+        QCOMPARE(doc.exportProject(dir.filePath("second"), "loose", "override").value("title").toString(), "override");
+    }
+
+    void appendHistoryAndResources()
+    {
+        QTemporaryDir dir;
+        Document doc("导入", 1280, 720, "#abcdEF");
+        QAbstractItemModelTester tester(&doc, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy resets(&doc, &Document::modelReset);
+        auto *archive = &doc.assets();
+        const QJsonObject layer{{"id", 2}, {"name", "image"}, {"image", "models/cloud.json"}};
+        const QString tex = "materials/cloud.tex";
+        const QByteArray pixels("a\0bc", 4);
+        const QMap<QString, QByteArray> files{
+            {"models/cloud.json", R"({"material":"materials/cloud.json"})"},
+            {"materials/cloud.json", R"({"passes":[{"textures":["cloud"]}]})"}, {tex, pixels}};
+        doc.appendLayer(layer, files);
+        QVERIFY(doc.dirty());
+        QCOMPARE(doc.rowCount(), 1);
+        QCOMPARE(doc.assets().entries().size(), 4);
+        QCOMPARE(doc.revision(), quint64(1));
+        const auto imageVersion = doc.assetVersion();
+        QVERIFY(imageVersion != 0);
+        QCOMPARE(archive->readRange(tex, 1, 2), QByteArray("\0b", 2));
+        QCOMPARE(archive->readRange(tex, 4, 0), QByteArray());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, archive->readRange(tex, 3, 2));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, archive->readEntry(tex, 3));
+        archive->extract(tex, dir.filePath("copy.tex"));
+        QCOMPARE(readBytes(dir.filePath("copy.tex")), pixels);
+        QCOMPARE(doc.resources(2).value("counts").toObject().value("local").toInt(), 3);
+        const QPersistentModelIndex old(doc.index(0, 0));
+        doc.set(2, "/name", "changed");
+        QCOMPARE(doc.revision(), quint64(1));
+        QVERIFY(old.isValid());
+        const QString fx = "effects/first.json";
+        doc.appendEffect(2, {{"file", fx}}, {{fx, "{}"}});
+        QVERIFY(!old.isValid());
+        const auto effectVersion = doc.assetVersion();
+        QVERIFY(effectVersion != imageVersion);
+        doc.appendEffect(2, {{"file", "effects/builtin.json"}}, {});
+        QCOMPARE(doc.assetVersion(), effectVersion);
+        QCOMPARE(doc.get(2, "/effects").toArray().size(), 2);
+        QCOMPARE(doc.revision(), quint64(3));
+        QCOMPARE(doc.status().value("undoCount").toInt(), 4);
+        const auto saved = dir.filePath("new.pkg");
+        doc.save(saved);
+        QVERIFY(!doc.dirty());
+        for (const auto &format : {QString("packed"), QString("loose")}) {
+            const auto folder = dir.filePath(format);
+            QCOMPARE(doc.exportProject(folder, format, {}).value("files").toInt(), 5);
+            Document reopened(folder);
+            QCOMPARE(reopened.get({}, ""), doc.get({}, ""));
+            QCOMPARE(reopened.assets().readEntry(fx, 2), "{}");
+            QCOMPARE(reopened.assets().readEntry(tex, 4), pixels);
+            const auto repacked = dir.filePath(format + ".pkg");
+            reopened.save(repacked);
+            QCOMPARE(readBytes(repacked), readBytes(saved));
+        }
+        doc.undo();
+        QCOMPARE(doc.get(2, "/effects").toArray().size(), 1);
+        QCOMPARE(doc.assetVersion(), effectVersion);
+        doc.undo();
+        QVERIFY(!doc.get(2, "").toObject().contains("effects"));
+        QCOMPARE(doc.assetVersion(), imageVersion);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, archive->readEntry(fx, 2));
+        doc.undo();
+        QCOMPARE(doc.get(2, "").toObject(), layer);
+        doc.undo();
+        QCOMPARE(doc.rowCount(), 0);
+        QCOMPARE(doc.assetVersion(), quint64(0));
+        QCOMPARE(doc.revision(), quint64(6));
+        QCOMPARE(archive->entries().size(), 1);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, archive->readRange(tex, 0, 1));
+        for (int i = 0; i < 4; ++i) doc.redo();
+        QCOMPARE(doc.assetVersion(), effectVersion);
+        QCOMPARE(doc.revision(), quint64(9));
+        QVERIFY(!doc.dirty());
+        for (int i = 0; i < 4; ++i) doc.undo();
+        auto replacement = files;
+        replacement[tex] = "new!";
+        doc.appendLayer(layer, replacement);
+        QVERIFY(doc.assetVersion() != imageVersion);
+        QCOMPARE(archive, &doc.assets());
+        QCOMPARE(archive->readEntry(tex, 4), "new!");
+        QCOMPARE(archive->entries().size(), 4);
+        QCOMPARE(resets.size(), 13);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.redo());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, archive->readEntry(fx, 2));
+    }
+
+    void appendPreservesSource()
+    {
+        const QByteArray raw = QByteArray("\xef\xbb\xbf") +
+            "{\r\n \"objects\" : [ {\"id\":1, \"effects\":[{\"unknown\":4.40000} \t]},"
+            "{\"id\":2,\"effects\":[  ]}, {\"id\":3, \"script\":\"keep }[]\" }\r\n ], \"extra\":1e+10 }";
+        Sample sample(raw);
+        Document doc(sample.pkg);
+        const auto original = readBytes(sample.pkg);
+        doc.appendLayer({{"id", 7}, {"parent", 1}}, {{"assets/new", "data"}});
+        QCOMPARE(doc.rowCount(doc.index(0, 0)), 1);
+        QCOMPARE(doc.index(0, 0, doc.index(0, 0)).data(Document::IdRole).toInt(), 7);
+        for (int id : {1, 2, 3}) doc.appendEffect(id, {{"file", "a.json"}}, {});
+        auto expected = raw;
+        expected.replace("4.40000}", "4.40000},{\"file\":\"a.json\"}");
+        expected.replace("[  ]", "[{\"file\":\"a.json\"}  ]");
+        expected.replace("\"keep }[]\" }", "\"keep }[]\",\"effects\":[{\"file\":\"a.json\"}] },{\"id\":7,\"parent\":1}");
+        const auto edited = sample.tmp.filePath("added.pkg");
+        doc.save(edited);
+        QCOMPARE(pkg::Archive(edited).readEntry("scene.json", 4096), expected);
+        QCOMPARE(pkg::Archive(edited).readEntry("keep.bin", 2), QByteArray("\0X", 2));
+        QCOMPARE(pkg::Archive(edited).readEntry("assets/new", 4), "data");
+        for (int i = 0; i < 4; ++i) doc.undo();
+        const auto restored = sample.tmp.filePath("restored.pkg");
+        doc.save(restored);
+        QCOMPARE(readBytes(restored), original);
+        QCOMPARE(readBytes(sample.pkg), original);
+    }
+
+    void invalidAppendKeepsHistory()
+    {
+        Sample sample(R"({"objects":[{"id":4,"effects":false}]})");
+        Document doc(sample.pkg);
+        doc.appendLayer({{"id", 6}}, {{"models/a.json", "{}"}});
+        doc.appendEffect(6, {{"file", "fx.json"}}, {{"fx.json", "{}"}});
+        doc.undo();
+        const auto state = doc.status();
+        const auto before = doc.get({}, "");
+        const auto revision = doc.revision(), version = doc.assetVersion();
+        QSignalSpy resets(&doc, &Document::modelReset);
+        for (const auto &layer : QList<QJsonObject>{{}, {{"id", 6}}, {{"id", 7}, {"parent", 7}},
+                                                    {{"id", -1}}, {{"id", 1.5}}, {{"id", 7}, {"parent", 99}}})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.appendLayer(layer, {}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.appendEffect(4, {{"file", "fx.json"}}, {}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.appendEffect(100, {{"file", "fx.json"}}, {}));
+        for (auto path : {"scene.json", "SCENE.JSON", "keep.bin", "../bad", "n:ads", "aux", "models",
+                          "MODELS/b.json", "models/a.json/child", "project.JSON", "preview.png", "wpe-package.json"})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.appendLayer({{"id", 7}}, {{path, "x"}}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.appendLayer({{"id", 7}}, {{"foo", "x"}, {"foo/bar", "y"}}));
+        QMap<QString, QByteArray> tooLarge;
+        const QByteArray sharedMiB(1024 * 1024, 'x');
+        for (int i = 0; i < 4096; ++i) tooLarge.insert(QString::number(i), sharedMiB);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.appendLayer({{"id", 7}}, tooLarge));
+        QCOMPARE(doc.status(), state);
+        QCOMPARE(doc.get({}, ""), before);
+        QCOMPARE(doc.assets().entries().size(), 3);
+        QCOMPARE(doc.revision(), revision);
+        QCOMPARE(doc.assetVersion(), version);
+        QCOMPARE(resets.size(), 0);
+        doc.redo();
+        QCOMPARE(doc.assets().readEntry("fx.json", 2), "{}");
+    }
+
     void nonSceneDescriptor()
     {
         for (const auto &type : {QString("Video"), QString("WEB")}) {
