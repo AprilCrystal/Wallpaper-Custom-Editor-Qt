@@ -4,8 +4,16 @@
 #include <QPainterPath>
 
 namespace wpe::gui {
-Theme Theme::create(bool light)
+Theme Theme::create(bool light, bool studio)
 {
+    if (studio && light)
+        return {"#f3f4f5", "#ffffff", "#ffffff", "#e4eaf0", "#d5d8dc", "#7b8085",
+                "#16191c", "#545a62", "#142635", "#cedfec", "#356385", "#426c8b",
+                "#ffffff", "#804800", "#e2e4e7", "#cacdd2", "#dadde2", "#bfc3ca"};
+    if (studio)
+        return {"#171819", "#202123", "#1d1e20", "#2c2e30", "#37393c", "#84898e",
+                "#f0f1f2", "#b4b7bd", "#ffffff", "#324a5d", "#92bfdf", "#b0cfe5",
+                "#142736", "#dfc394", "#101112", "#0b0c0d", "#404145", "#505155"};
     if (light)
         return {"#f0f0f0", "#e5e5e5", "#ffffff", "#d6e4ef", "#bababa", "#787878",
                 "#171717", "#414141", "#ffffff", "#28587d", "#28587d", "#32648c",
@@ -85,7 +93,7 @@ QIcon Theme::icon(Symbol symbol, QColor ink) const
     return QIcon(tile);
 }
 
-QString Theme::sheet(qreal points) const
+QString Theme::sheet(qreal points, bool studio) const
 {
     QString s = QStringLiteral(R"(
 QWidget { color:@primary; background:@surface; font-size:@bodypt; }
@@ -152,10 +160,43 @@ QProgressBar { background:@control; height:3px; max-height:3px; border:0; }
 QProgressBar::chunk { background:@action; }
 QToolTip { color:@primary; background:@raised; border:1px solid @border; padding:3px; }
 )");
+    s += QStringLiteral(R"(
+QTreeWidget#properties { font-size:@smallpt; border:0; }
+QTreeWidget#properties::item { border:0; min-height:23px; }
+QLabel#propertyTitle { font-weight:600; }
+QLabel#hero { font-size:@headingpt; font-weight:600; }
+QLabel#sample { background:@control; border:1px solid @line; }
+)");
+    if (studio) s += QStringLiteral(R"(
+QMenuBar { border:0; padding:1px 6px; }
+QToolBar { background:@surface; border:0; spacing:5px; padding:10px 16px 14px 16px; }
+QToolBar::separator { margin:6px 4px; }
+QMainWindow::separator { width:13px; background:@surface; }
+QMainWindow::separator:hover { background:@line; }
+QPushButton { min-height:28px; border-radius:5px; padding:1px 10px; }
+QPushButton#open, QPushButton#export { background:@raised; border:1px solid @line; }
+QPushButton#open:hover, QPushButton#export:hover { background:@hover; }
+QWidget#rail, QWidget#inspector { background:@control; border:1px solid @line; border-radius:8px; }
+QWidget#cacheRow { background:@raised; border-top:1px solid @line; }
+QWidget#strip { background:@raised; border:1px solid @line; border-top-left-radius:7px; border-top-right-radius:7px; }
+QTabBar::tab { background:@control; padding:7px 12px; border:0; border-bottom:2px solid @line; }
+QTabBar::tab:selected { background:@raised; border-bottom:2px solid @action; }
+QLineEdit, QComboBox, QSpinBox { background:@raised; border-radius:5px; }
+QTreeWidget::item { min-height:32px; padding:2px 6px; border:0; }
+QTreeWidget::item:selected { background:@selection; }
+QTreeWidget::item:selected:focus { border-left:2px solid @action; padding-left:4px; }
+QPushButton#all { padding:4px 10px; border-radius:0; border-left:2px solid transparent; }
+QPushButton#all:checked { border-left:2px solid @action; }
+QHeaderView::section { background:@raised; border:0; padding:4px 6px; color:@secondary; }
+QScrollBar:vertical { background:@control; width:9px; }
+QSlider::handle:horizontal { width:12px; margin:-5px 0; border-radius:6px; }
+QStatusBar { background:@raised; }
+)");
     const QMap<QString, QColor> roles{{"surface", surface}, {"raised", raised}, {"control", control},
         {"hover", hover}, {"line", line}, {"border", border}, {"primary", primary}, {"secondary", secondary},
         {"accent", accent}, {"selection", selection}, {"action", action}, {"hint", hint}};
     for (auto it = roles.begin(); it != roles.end(); ++it) s.replace("@" + it.key(), it.value().name());
-    return s.replace("@body", QString::number(points)).replace("@small", QString::number(qRound(points / 1.2)));
+    return s.replace("@body", QString::number(points)).replace("@small", QString::number(qRound(points / 1.2)))
+        .replace("@heading", QString::number(qRound(points * 1.44)));
 }
 } // namespace wpe::gui

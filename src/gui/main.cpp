@@ -1,16 +1,33 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "window.h"
 #include <QApplication>
+#include <QCommandLineParser>
+#include <QSettings>
 
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setApplicationName("WPE");
+    app.setOrganizationName("WallpaperCustomEditor");
     app.setStyle("Fusion");
-    auto args = app.arguments().mid(1);
-    const bool light = args.removeAll("--light") > 0;
-    wpe::gui::Window window(light);
+    QSettings preferences;
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addOption({"layout", "studio or classic", "name", preferences.value("layout", "studio").toString()});
+    parser.addOption({"theme", "dark, light or system", "name", preferences.value("theme", "dark").toString()});
+    parser.addOption({"light", "Use the light palette"});
+    parser.addPositionalArgument("package", "Scene package or unpacked workspace", "[package]");
+    parser.process(app);
+    const auto layout = parser.value("layout");
+    const auto mode = parser.isSet("light") ? QString("light") : parser.value("theme");
+    if ((layout != "classic" && layout != "studio") ||
+        (mode != "system" && mode != "light" && mode != "dark")) parser.showHelp(2);
+    wpe::gui::Window window(layout, mode);
+    window.preferenceChanged = [&](const QString &layout, const QString &mode) {
+        preferences.setValue("layout", layout);
+        preferences.setValue("theme", mode);
+    };
     window.show();
-    if (!args.isEmpty()) window.open(args.first());
+    if (!parser.positionalArguments().isEmpty()) window.open(parser.positionalArguments().first());
     return app.exec();
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include <QAction>
+#include <QStyleHints>
 #include <QComboBox>
 #include <QFontInfo>
 #include <QGraphicsView>
@@ -156,8 +158,8 @@ private slots:
     {
         // Test both palettes normally and with simulated deuteranopia
         // using a linear-light red/green cone deficiency transform.
-        for (bool light : {false, true}) for (bool simulate : {false, true}) {
-            const auto t = gui::Theme::create(light);
+        for (bool studio : {false, true}) for (bool light : {false, true}) for (bool simulate : {false, true}) {
+            const auto t = gui::Theme::create(light, studio);
             const auto luminance = [simulate](QColor color) {
                 auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
                 const double r = linear(color.redF()), g = linear(color.greenF()), b = linear(color.blueF());
@@ -188,7 +190,7 @@ private slots:
             large.setPointSize(15);
             QApplication::setFont(large);
         }
-        gui::Window w(qEnvironmentVariableIsSet("WPE_TEST_LIGHT"));
+        gui::Window w("studio", "dark");
         w.setAttribute(Qt::WA_DontShowOnScreen);
         // Keep the reference size independent of the virtual Qt platform's screen.
         w.resize(1280, 820);
@@ -224,6 +226,30 @@ private slots:
         QVERIFY(qAbs(canvas->transform().m11() * canvas->devicePixelRatioF() - 1) < .001);
         w.findChild<QPushButton *>("fit")->click();
         capture(w, "scene");
+        auto *properties = w.findChild<QTreeWidget *>("properties");
+        QVERIFY(properties->isVisible());
+        QVERIFY(properties->topLevelItemCount() > 4);
+        auto switchTo = [&](const QString &option) {
+            auto *action = w.findChild<QAction *>(option);
+            QVERIFY(action);
+            action->trigger();
+            QVERIFY(action->isChecked());
+            QCoreApplication::processEvents();
+            QCOMPARE(w.image(), composite);
+        };
+        switchTo("light");
+        capture(w, "studio-light");
+        switchTo("classic");
+        QVERIFY(!properties->isVisible());
+        capture(w, "classic-light");
+        switchTo("dark");
+        capture(w, "classic-dark");
+        switchTo("system");
+        const bool systemLight = QApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
+        QCOMPARE(w.palette().window().color().lightness() > 128, systemLight);
+        switchTo("dark");
+        switchTo("studio");
+        QVERIFY(properties->isVisible());
         auto *cache = w.findChild<QPushButton *>("cache");
         cache->click();
         QVERIFY(w.findChild<QComboBox *>("limit")->isVisible());
@@ -234,6 +260,16 @@ private slots:
         QTRY_VERIFY(!w.busy());
         QVERIFY(!w.image().isNull() && w.image() != composite);
         QCOMPARE(w.image().pixelColor(0, 0).alpha(), 0);
+        const auto selected = w.image();
+        w.findChild<QPushButton *>("actual")->click();
+        w.findChild<QAction *>("classic")->trigger();
+        w.findChild<QAction *>("light")->trigger();
+        QCOMPARE(w.image(), selected);
+        QCOMPARE(layers->currentItem(), layers->topLevelItem(1)->child(0));
+        QVERIFY(qAbs(canvas->transform().m11() * canvas->devicePixelRatioF() - 1) < .001);
+        w.findChild<QAction *>("dark")->trigger();
+        w.findChild<QAction *>("studio")->trigger();
+        w.findChild<QPushButton *>("fit")->click();
         capture(w, "layer");
         w.resize(960, 640);
         w.findChild<QTabBar *>("tabs")->setCurrentIndex(1);

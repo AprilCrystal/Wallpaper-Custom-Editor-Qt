@@ -6,6 +6,8 @@
 #include <QHeaderView>
 #include <QMenuBar>
 #include <QScreen>
+#include <QStyleHints>
+#include <QApplication>
 #include <QSlider>
 #include <QStatusBar>
 #include <QToolBar>
@@ -111,7 +113,8 @@ QString diagnostic(const QJsonObject &v)
 }
 } // namespace
 
-Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
+Window::Window(QString style, QString mode)
+    : layoutName(std::move(style)), colorMode(std::move(mode)), theme(Theme::create(false)), worker(new Worker)
 {
     setWindowTitle(tr("WPE — 壁纸编辑器"));
     setAcceptDrops(true);
@@ -137,6 +140,15 @@ Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
     addDockWidget(Qt::LeftDockWidgetArea, panel);
     resizeDocks({panel}, {qMax(268, fontMetrics().height() * 12)}, Qt::Horizontal);
 
+    inspector = new QDockWidget(tr("预览属性"), this);
+    inspector->setObjectName("propertyDock");
+    inspector->setTitleBarWidget(new QWidget);
+    inspector->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    inspector->setWidget(properties());
+    inspector->setMinimumWidth(206);
+    addDockWidget(Qt::RightDockWidgetArea, inspector);
+    resizeDocks({inspector}, {238}, Qt::Horizontal);
+    inspector->hide();
     auto *layout = new QVBoxLayout(workspace);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -156,6 +168,9 @@ Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
     auto *tools = addToolBar(tr("文件与视图"));
     tools->setObjectName("fileBar");
     tools->setMovable(false);
+    auto *hero = label(tr("场景预览"), "hero");
+    hero->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    heading = tools->addWidget(hero);
     openButton = button(tr(" 打开…"), "open", tr("打开场景包  Ctrl+O"));
     connect(openButton, &QPushButton::clicked, this, &Window::choose);
     exportPng = button(tr(" 导出 PNG…"), "export", tr("导出当前图像  Ctrl+Shift+S"));
@@ -197,7 +212,7 @@ Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
     statusBar()->addWidget(status, 1);
     statusBar()->addPermanentWidget(footer());
     menus();
-    setLook(light);
+    setLook();
     timer = new QTimer(this);
     timer->setInterval(1000);
     connect(timer, &QTimer::timeout, this, [this] {
@@ -241,9 +256,21 @@ Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
     openButton->setFocus();
 }
 
-void Window::setLook(bool light)
+void Window::setLook()
 {
-    theme = Theme::create(light);
+    const bool studio = layoutName == "studio";
+    const bool light = colorMode == "light" || (colorMode == "system" &&
+        QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light);
+    theme = Theme::create(light, studio);
+    heading->setVisible(studio && width() >= 920);
+    const int margin = studio ? 14 : 0;
+    workspace->layout()->setContentsMargins(0, 0, 0, margin);
+    panel->setContentsMargins(margin, 0, 0, margin);
+    inspector->setContentsMargins(0, 0, margin, margin);
+    for (auto *list : {layers, entries}) {
+        list->setHeaderHidden(studio);
+        list->setIconSize(studio ? QSize(46, 28) : QSize(38, 23));
+    }
     auto p = palette();
     p.setColor(QPalette::WindowText, theme.primary);
     p.setColor(QPalette::Window, theme.surface);
@@ -254,7 +281,7 @@ void Window::setLook(bool light)
     p.setColor(QPalette::Highlight, theme.selection);
     p.setColor(QPalette::HighlightedText, theme.accent);
     setPalette(p);
-    setStyleSheet(theme.sheet(font().pointSizeF()));
+    setStyleSheet(theme.sheet(font().pointSizeF(), studio));
     setWindowIcon(theme.icon(Symbol::Brand));
     openButton->setIcon(theme.icon(Symbol::Folder));
     exportPng->setIcon(theme.icon(Symbol::Export));
@@ -266,7 +293,15 @@ void Window::setLook(bool light)
     controls->findChild<QPushButton *>("minus")->setIcon(theme.icon(Symbol::Minus));
     if (m_path.isEmpty()) all->setIcon(theme.icon(Symbol::Stack));
     for (auto *action : search->actions()) action->setIcon(theme.icon(Symbol::Search));
+    for (auto *list : {layers, entries}) {
+        for (QTreeWidgetItemIterator i(list); *i; ++i) {
+            auto *item = *i;
+            const auto symbol = item->data(0, Qt::UserRole + 1);
+            if (!symbol.isNull()) item->setIcon(0, theme.icon(Symbol(symbol.toInt())));
+        }
+    }
     canvas->setLook(theme);
+    refreshInspector();
 }
 
 void Window::menus()
@@ -274,7 +309,7 @@ void Window::menus()
     auto *file = menuBar()->addMenu(tr("文件(&F)"));
     auto *view = menuBar()->addMenu(tr("视图(&V)"));
     auto *assets = menuBar()->addMenu(tr("资源(&R)"));
-    auto *themeMenu = menuBar()->addMenu(tr("配色(&C)"));
+    auto *themeMenu = menuBar()->addMenu(tr("外观(&A)"));
     auto link = [](QMenu *menu, const QString &text, QPushButton *target, QKeySequence key = {}) {
         auto *action = menu->addAction(text);
         action->setShortcut(key);
@@ -297,6 +332,10 @@ void Window::menus()
     link(view, tr("缩小"), controls->findChild<QPushButton *>("minus"), QKeySequence::ZoomOut);
     view->addSeparator();
     link(view, tr("资源侧栏"), toggle, QKeySequence("Ctrl+B"));
+    inspectorAction = view->addAction(tr("预览属性"));
+    inspectorAction->setShortcut(QKeySequence("Ctrl+I"));
+    inspectorAction->setCheckable(true);
+    connect(inspectorAction, &QAction::toggled, inspector, &QDockWidget::setVisible);
     link(view, tr("预览诊断"), issues, QKeySequence("Ctrl+D"));
     for (int i = 0; i < 2; ++i)
         assets->addAction(i ? tr("浏览 TEX") : tr("浏览图层"), QKeySequence(i ? "Ctrl+3" : "Ctrl+2"),
@@ -317,14 +356,33 @@ void Window::menus()
         limit->setFocus();
     });
     link(assets, tr("清空缓存"), clear);
-    auto *group = new QActionGroup(this);
-    for (bool light : {false, true}) {
-        auto *action = themeMenu->addAction(light ? tr("浅灰") : tr("石墨灰"));
-        action->setCheckable(true);
-        group->addAction(action);
-        action->setChecked((theme.surface.lightness() > 128) == light);
-        connect(action, &QAction::triggered, this, [this, light] { setLook(light); });
-    }
+    auto group = [this, themeMenu](const QString &section, const QString &selected,
+                                     const QList<QPair<QString, QString>> &options, bool layout) {
+        themeMenu->addSection(section);
+        auto *choices = new QActionGroup(this);
+        for (const auto &[key, label] : options) {
+            auto *act = themeMenu->addAction(label);
+            act->setObjectName(key);
+            act->setCheckable(true);
+            choices->addAction(act);
+            act->setChecked(selected == key);
+            connect(act, &QAction::triggered, this, [this, layout, value = key] {
+                if (layout) {
+                    layoutName = value;
+                    inspectorAction->setChecked(layoutName == "studio" && width() >= 1140 && !m_path.isEmpty());
+                } else {
+                    colorMode = value;
+                }
+                setLook();
+                if (preferenceChanged) preferenceChanged(layoutName, colorMode);
+            });
+        }
+    };
+    group(tr("界面布局"), layoutName, {{"studio", tr("工作室")}, {"classic", tr("经典")}}, true);
+    group(tr("主题"), colorMode, {{"dark", tr("深色")}, {"light", tr("浅色")}, {"system", tr("跟随系统")}}, false);
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+        if (colorMode == "system") setLook();
+    });
 }
 
 void Window::choose()
@@ -353,6 +411,11 @@ void Window::progress(bool active)
 void Window::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+    if (event->oldSize().width() < 1140 && width() >= 1140 && !m_path.isEmpty() && layoutName == "studio")
+        inspectorAction->setChecked(true);
+    if (event->oldSize().width() >= 1140 && width() < 1140)
+        inspectorAction->setChecked(false);
+    heading->setVisible(layoutName == "studio" && width() >= 920);
     const bool narrow = width() < 810;
     if (narrow != compact) {
         compact = narrow;
@@ -372,6 +435,93 @@ Window::~Window()
     ++serial;
     thread.quit();
     thread.wait();
+}
+
+QWidget *Window::properties()
+{
+    auto *body = new QWidget;
+    body->setObjectName("inspector");
+    body->setAttribute(Qt::WA_StyledBackground);
+    auto *column = new QVBoxLayout(body);
+    column->setContentsMargins(12, 12, 12, 12);
+    column->setSpacing(10);
+    propertyTitle = label(tr("预览属性"), "propertyTitle");
+    column->addWidget(propertyTitle);
+    propertyImage = label({}, "sample");
+    propertyImage->setAlignment(Qt::AlignCenter);
+    propertyImage->setMinimumHeight(112);
+    propertyImage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    column->addWidget(propertyImage);
+    propertiesList = new QTreeWidget;
+    propertiesList->setObjectName("properties");
+    propertiesList->setAccessibleName(tr("预览属性"));
+    propertiesList->setColumnCount(2);
+    propertiesList->setHeaderHidden(true);
+    propertiesList->setRootIsDecorated(false);
+    propertiesList->setWordWrap(true);
+    propertiesList->setTextElideMode(Qt::ElideMiddle);
+    propertiesList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    propertiesList->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    propertiesList->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    column->addWidget(propertiesList, 1);
+    return body;
+}
+
+void Window::refreshInspector()
+{
+    propertiesList->clear();
+    propertyImage->clear();
+    auto add = [&](const QString &field, const QString &value) {
+        if (value.isEmpty()) return;
+        auto *item = new QTreeWidgetItem(propertiesList, {field, value});
+        item->setForeground(0, theme.secondary);
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        item->setToolTip(1, value.toHtmlEscaped());
+        item->setData(1, Qt::AccessibleTextRole, value);
+    };
+    const auto &pixels = m_preview.pixels;
+    if (pixels.isNull()) {
+        propertyTitle->setText(tr("预览属性"));
+        propertyImage->setText(m_path.isEmpty() ? tr("尚未打开场景") : tr("无预览图像"));
+        return;
+    }
+    const auto &meta = m_preview.meta;
+    const auto dim = [](int x, int y) { return QString("%1 × %2").arg(x).arg(y); };
+    propertyImage->setPixmap(QPixmap::fromImage(pixels.scaled(380, 208, Qt::KeepAspectRatio,
+                                                                Qt::SmoothTransformation)));
+    auto thumb = propertyImage->pixmap();
+    thumb.setDevicePixelRatio(2);
+    propertyImage->setPixmap(thumb);
+    propertyImage->setAccessibleName(m_title);
+    propertyTitle->setText(m_id ? tr("图层属性") : m_entry.isEmpty() ? tr("场景属性") : tr("贴图属性"));
+    add(tr("尺寸"), dim(pixels.width(), pixels.height()));
+    if (!m_id && m_entry.isEmpty()) {
+        add(tr("预览"), tr("静态合成"));
+        add(tr("对象"), QString::number(objectCount));
+        add(tr("贴图"), QString::number(textureCount));
+        add(tr("已绘制"), QString::number(meta.value("drawn").toInt()));
+        add(tr("已隐藏"), QString::number(meta.value("hidden").toInt()));
+        add(tr("资源错误"), QString::number(meta.value("failed").toInt()));
+    } else {
+        if (m_id) add(tr("图层 ID"), QString::number(*m_id));
+        add(tr("格式"), meta.value("codec").toString());
+        add(tr("布局"), meta.value("layout").toString());
+        if (meta.contains("storageWidth")) {
+            add(tr("存储"), dim(meta.value("storageWidth").toInt(), meta.value("storageHeight").toInt()));
+            const auto pages = meta.value("pages").toArray();
+            add(tr("页数"), QString::number(pages.size()));
+            const auto page = pages.at(meta.value("page").toInt()).toObject();
+            add(tr("层级"), QString::number(page.value("levels").toInt()));
+            add(tr("压缩"), page.value("lz4").toBool() ? "LZ4" : tr("无"));
+            if (meta.value("frames").toInt())
+                add(tr("帧数"), QString::number(meta.value("frames").toInt()));
+            add(tr("贴图"), meta.value("entry").toString());
+        }
+        add(tr("模型"), meta.value("model").toString());
+        add(tr("材质"), meta.value("material").toString());
+    }
+    add(tr("像素占用"), locale().formattedDataSize(pixels.sizeInBytes(), 1));
+    add(tr("诊断"), QString::number(meta.value("issues").toArray().size()));
 }
 
 QWidget *Window::sidebar()
@@ -548,6 +698,8 @@ QWidget *Window::footer()
 
 void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
 {
+    objectCount = nodes.size();
+    textureCount = textures.size();
     const QSignalBlocker a(layers), b(entries);
     layers->clear();
     entries->clear();
@@ -564,8 +716,10 @@ void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
         const auto name = node.value("name").toString();
         item->setText(0, name.isEmpty() ? QString("%1  #%2").arg(kind).arg(id) : name);
         item->setToolTip(0, QString("#%1    %2\n%3").arg(id).arg(kind, name));
-        item->setIcon(0, theme.icon(kind == "image" ? Symbol::Image : kind == "text" ? Symbol::Text
-                              : kind == "group" ? Symbol::Group : Symbol::Dot));
+        const auto symbol = kind == "image" ? Symbol::Image : kind == "text" ? Symbol::Text
+                           : kind == "group" ? Symbol::Group : Symbol::Dot;
+        item->setData(0, Qt::UserRole + 1, int(symbol));
+        item->setIcon(0, theme.icon(symbol));
         item->setData(0, Qt::UserRole, id);
         item->setText(1, QString::number(id));
         item->setTextAlignment(1, Qt::AlignCenter);
@@ -584,6 +738,7 @@ void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
         item->setText(0, QFileInfo(entry).fileName());
         item->setToolTip(0, entry);
         item->setIcon(0, theme.icon(Symbol::Image));
+        item->setData(0, Qt::UserRole + 1, int(Symbol::Image));
         item->setData(0, Qt::UserRole, entry);
         item->setText(1, locale().formattedDataSize(v.toObject().value("bytes").toInteger(), 1));
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
@@ -702,6 +857,7 @@ void Window::load(const QString &path)
 void Window::apply(Reply reply)
 {
     if (!reply.path.isEmpty()) {
+        if (m_path.isEmpty()) inspectorAction->setChecked(layoutName == "studio" && width() >= 1140);
         m_path = reply.path;
 
         const QFileInfo file(m_path);
@@ -715,7 +871,10 @@ void Window::apply(Reply reply)
         populate(reply.nodes, reply.textures);
         for (QTreeWidgetItemIterator i(layers); *i; ++i) {
             const auto thumb = reply.thumbnails.value((*i)->data(0, Qt::UserRole).toLongLong());
-            if (!thumb.isNull()) (*i)->setIcon(0, thumbnail(thumb));
+            if (!thumb.isNull()) {
+                (*i)->setData(0, Qt::UserRole + 1, {});
+                (*i)->setIcon(0, thumbnail(thumb));
+            }
         }
         m_id.reset();
         m_entry.clear();
@@ -750,7 +909,10 @@ void Window::apply(Reply reply)
     issues->setAccessibleName(issues->text());
     if (ok && !composite) {
         auto *item = m_id ? layers->currentItem() : entries->currentItem();
-        if (item) item->setIcon(0, thumbnail(reply.preview.pixels));
+        if (item) {
+            item->setData(0, Qt::UserRole + 1, {});
+            item->setIcon(0, thumbnail(reply.preview.pixels));
+        }
     }
     if (problems->count() == 0) issues->setChecked(false);
     if (!ok) {
@@ -761,9 +923,11 @@ void Window::apply(Reply reply)
         canvas->setAccessibleDescription(explanation);
         responsive();
         m_preview.pixels = {};
+        refreshInspector();
         return;
     }
     m_preview = std::move(reply.preview);
+    refreshInspector();
     const QString codec = meta.value("codec").toString();
     const bool video = codec == "MP4";
     const auto frames = meta.value("frames").toInt();

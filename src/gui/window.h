@@ -25,11 +25,14 @@ class Worker;
 struct Reply;
 class Window final : public QMainWindow {
 public:
-    explicit Window(bool light = false);
+    explicit Window(QString layout = "studio", QString mode = "dark");
     ~Window() override;
     void open(const QString &path);
     bool busy() const { return m_busy; }
     const QImage &image() const { return m_preview.pixels; }
+    std::function<void(const QString &, const QString &)> preferenceChanged;
+    static Preview snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
+                            const QString &layout, const QString &mode, QSize size);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *) override;
@@ -46,7 +49,9 @@ private:
     void updateCache(const QJsonObject &state);
     void save();
     void menus();
-    void setLook(bool light);
+    void setLook();
+    void refreshInspector();
+    QWidget *properties();
     QWidget *sidebar();
     QWidget *toolbar();
     QWidget *footer();
@@ -54,6 +59,7 @@ private:
     void responsive();
     void progress(bool active);
 
+    QString layoutName, colorMode;
     Theme theme;
     QThread thread;
     Worker *worker;
@@ -72,7 +78,11 @@ private:
     QComboBox *limit;
     QLabel *project, *title, *status, *scale, *unit, *dimensions, *noMatch;
     QSpinBox *step;
-    QDockWidget *panel;
+    QDockWidget *panel, *inspector;
+    QAction *heading, *inspectorAction;
+    QLabel *propertyTitle, *propertyImage;
+    QTreeWidget *propertiesList;
+    int objectCount = 0, textureCount = 0;
     QWidget *controls, *settings, *workspace;
     QSlider *slider;
     QProgressBar *meter, *busyBar;

@@ -10,8 +10,8 @@ enum class Symbol { Brand, Image, Stack, Folder, Export, Plus, Minus, Search, Te
 struct Theme {
     QColor surface, raised, control, hover, line, border, primary, secondary, accent, selection,
            action, actionHover, onAction, hint, backdrop, grid, tileA, tileB;
-    static Theme create(bool light);
-    QString sheet(qreal points) const;
+    static Theme create(bool light, bool studio = false);
+    QString sheet(qreal points, bool studio) const;
     QIcon icon(Symbol symbol, QColor ink = {}) const;
 };
 
