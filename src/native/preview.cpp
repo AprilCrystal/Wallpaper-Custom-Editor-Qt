@@ -7,6 +7,7 @@
 #include <QThread>
 #include <QUuid>
 #include <QtEndian>
+#include <utility>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #include <tlhelp32.h>
@@ -16,6 +17,36 @@ namespace wpe {
 using pkg::Error;
 namespace {
 #ifdef Q_OS_WIN
+// Serialize WPE control transitions for the same player within the Windows
+// session. There is no global pause, desktop switch or process termination.
+class PlayerCommand final {
+public:
+    explicit PlayerCommand(DWORD pid)
+    {
+        const auto name = QString("Local\\WPE-Native-Control-%1").arg(pid);
+        handle = CreateMutexW(nullptr, FALSE, reinterpret_cast<LPCWSTR>(name.utf16()));
+        if (!handle) throw Error("Could not synchronize player commands");
+        const auto wait = WaitForSingleObject(handle, 10000);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+            CloseHandle(handle);
+            throw Error("Another WPE window is updating this player. Retry shortly.");
+        }
+    }
+    ~PlayerCommand() { ReleaseMutex(handle); CloseHandle(handle); }
+    PlayerCommand(const PlayerCommand &) = delete;
+    PlayerCommand &operator=(const PlayerCommand &) = delete;
+private:
+    HANDLE handle;
+};
+
+qint64 clockTicks()
+{
+    LARGE_INTEGER now{}, frequency{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    return qint64(now.QuadPart * 1.e7 / frequency.QuadPart);
+}
+
 bool matches(DWORD pid, const QString &exe)
 {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -68,13 +99,16 @@ Preview decode(const QByteArray &bytes, int w, int h, qint64 timestamp, quint64 
     quint64 hash = 14695981039346656037ULL;
     for (int i = 0; i < w*h*4; ++i) hash = (hash ^ data[i]) * 1099511628211ULL;
     if (hash != source) throw Error("Native client frame checksum mismatch");
-    QImage image(w, h, QImage::Format_RGBA8888);
+    const QImage native(data, w, h, w * 4, QImage::Format_ARGB32);
+    auto image = native.convertToFormat(QImage::Format_RGBX8888);
+    image.reinterpretAsFormat(QImage::Format_RGBA8888);
     if (image.isNull()) throw Error("Cannot allocate preview image");
     for (int y = 0; y < h; ++y) {
         const auto *src = data + y*w*4;
-        auto *dst = image.scanLine(y);
+        const auto *dst = image.constScanLine(y);
         for (int x = 0; x < w; ++x, src += 4, dst += 4) {
-            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
+            if (dst[0] != src[2] || dst[1] != src[1] || dst[2] != src[0] || dst[3] != 255)
+                throw Error("Qt RGB pixels differ from the native client");
         }
     }
     return {std::move(image), {{"width", w}, {"height", h}, {"frame", serial},
@@ -91,9 +125,32 @@ struct NativePreview::Session {
     HWND window = nullptr, view = nullptr;
     bool requested = false, interacting = false;
     std::unique_ptr<QTemporaryDir> scratch;
-    QProcess stream;
-    QByteArray buffer;
+    QByteArray buffer, latest;
     qint64 serial = 0, lastTime = -1;
+    QProcess stream;
+    bool invalid = false;
+    bool started = false;
+
+    // Qt continues reading the pipe during modal GUI operations. Keep only
+    // the newest complete packet plus a possible partial packet.
+    void drain()
+    {
+        buffer.append(stream.readAllStandardOutput());
+        while (buffer.size() >= 32 && !invalid) {
+            const auto *header = buffer.constData();
+            const auto w = qFromLittleEndian<quint64>(header), h = qFromLittleEndian<quint64>(header + 8);
+            if (!w || !h || w > 4096 || h > 4096) {
+                invalid = true;
+                stream.kill();
+                return;
+            }
+            const auto length = qsizetype(w*h*4 + 32);
+            if (buffer.size() < length) return;
+            if (qFromLittleEndian<qint64>(header + 16) > lastTime)
+                latest = buffer.first(length);
+            buffer.remove(0, length);
+        }
+    }
 
     bool owned() const
     {
@@ -110,7 +167,7 @@ struct NativePreview::Session {
     // position. Do not move the mouse, reparent the player or send fake input.
     void align()
     {
-        if (!view || !IsWindowVisible(view) || !owned()) return;
+        if (!started || !view || !IsWindowVisible(view) || !owned()) return;
         if (interacting && GetForegroundWindow() == window) return;
         const bool placeBehind = interacting || GetForegroundWindow() == window;
         interacting = false;
@@ -127,24 +184,43 @@ struct NativePreview::Session {
                          SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 
+    bool closeWindow()
+    {
+        if (!requested || !matches(pid, exe)) return true;
+        PlayerCommand guard(pid);
+        const auto title = reinterpret_cast<LPCWSTR>(token.utf16());
+        // Esc can arrive after dispatch, before the player creates the HWND.
+        // Reacquire by token, then verify both process and title before use.
+        if (!window) {
+            for (int i = 0; i < 50 && !window; ++i) {
+                window = FindWindowW(nullptr, title);
+                if (!window) QThread::msleep(40);
+            }
+        }
+        if (owned()) {
+            PostMessageW(window, WM_CLOSE, 0, 0);
+            for (int i = 0; i < 80 && owned(); ++i) QThread::msleep(25);
+        }
+        if (window && !owned()) return true;
+        if (!matches(pid, exe)) return true;
+        control(exe, {"closeWallpaper", "-location", token});
+        for (int i = 0; i < 100; ++i) {
+            if (!window) window = FindWindowW(nullptr, title);
+            if (window && !owned()) return true;
+            if (owned() && i % 30 == 0) PostMessageW(window, WM_CLOSE, 0, 0);
+            QThread::msleep(30);
+        }
+        return !owned();
+    }
+
     bool close()
     {
         if (stream.state() != QProcess::NotRunning) {
             stream.kill(); // Private WPE frame reader, never the player.
             stream.waitForFinished(2000);
         }
-        if (requested && !window)
-            window = FindWindowW(nullptr, reinterpret_cast<LPCWSTR>(token.utf16()));
-        if (owned()) {
-            PostMessageW(window, WM_CLOSE, 0, 0);
-            for (int i = 0; i < 80 && owned(); ++i) QThread::msleep(25);
-        }
-        if (requested && ((!window && matches(pid, exe)) || owned())) {
-            try { control(exe, {"closeWallpaper", "-location", token}); }
-            catch (const Error &) { /* check the exact HWND below */ }
-            for (int i = 0; i < 100 && owned(); ++i) QThread::msleep(30);
-        }
-        if (owned()) return false;
+        try { if (!closeWindow()) return false; }
+        catch (const Error &) { return false; }
         requested = false;
         window = nullptr;
         if (scratch && scratch->isValid()) {
@@ -233,6 +309,7 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         if (!s.scratch->isValid()) throw Error(s.scratch->errorString());
         const auto project = s.scratch->filePath("project");
         doc.exportProject(project, "packed", "WPE Preview");
+        PlayerCommand guard(pid);
         if (cancelled || !matches(pid, path)) throw Error("Native preview cancelled or player exited");
         s.requested = true;
         control(path, {"openWallpaper", "-file", QDir::toNativeSeparators(project + "/project.json"),
@@ -241,13 +318,14 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         QElapsedTimer wait;
         wait.start();
         while (wait.elapsed() < 20000 && !cancelled) {
+            if (!matches(pid, path)) throw Error("Wallpaper Engine exited while opening the preview");
             s.window = FindWindowW(nullptr, title);
             if (s.owned() && IsWindowVisible(s.window)) break;
             QThread::msleep(40);
         }
         if (cancelled || !s.owned() || !IsWindowVisible(s.window))
             throw Error("Wallpaper Engine preview window unavailable or cancelled");
-        s.align();
+        QObject::connect(&s.stream, &QProcess::readyReadStandardOutput, &s.stream, [&s] { s.drain(); });
         s.stream.start(helper, {QDir::toNativeSeparators(path), s.token, QString::number(pid),
                                QString::number(quintptr(s.window))}, QIODevice::ReadOnly);
         if (!s.stream.waitForStarted(4000)) throw Error("Could not start wpe-capture.exe");
@@ -269,31 +347,24 @@ Preview NativePreview::frame(int timeoutMs)
     auto &s = *session;
     QElapsedTimer timer;
     timer.start();
+    // A stdio client may leave the synchronous pipe idle between requests.
+    // WGC timestamps share the host QPC clock. Skip queued stale packets.
+    const auto earliest = s.view ? qint64(0) : clockTicks() - 1500000;
     s.align();
     while (timer.elapsed() < timeoutMs && !cancelled) {
         if (!s.owned()) throw Error("Wallpaper Engine closed the preview window");
-        s.buffer.append(s.stream.readAllStandardOutput());
-        qsizetype offset = 0;
-        qsizetype latest = -1;
-        while (s.buffer.size() - offset >= 32) {
-            const auto *header = s.buffer.constData() + offset;
-            const auto w = qFromLittleEndian<quint64>(header), h = qFromLittleEndian<quint64>(header + 8);
-            if (!w || !h || w > 4096 || h > 4096) throw Error("Invalid client frame dimensions");
-            const auto length = qsizetype(w*h*4 + 32);
-            if (s.buffer.size() - offset < length) break;
-            if (qFromLittleEndian<qint64>(header + 16) > s.lastTime) latest = offset;
-            offset += length;
-        }
-        if (latest >= 0) {
-            auto packet = s.buffer.sliced(latest, offset - latest);
-            s.buffer.remove(0, offset);
+        s.drain();
+        if (s.invalid) throw Error("Invalid client frame dimensions");
+        if (!s.latest.isEmpty()) {
+            auto packet = std::exchange(s.latest, {});
             const auto *header = packet.constData();
             s.lastTime = qFromLittleEndian<qint64>(header + 16);
+            if (s.lastTime < earliest) continue;
+            s.started = true;
             return decode(packet, int(qFromLittleEndian<quint64>(header)),
                           int(qFromLittleEndian<quint64>(header + 8)), s.lastTime,
                           qFromLittleEndian<quint64>(header + 24), ++s.serial);
         }
-        if (offset) s.buffer.remove(0, offset);
         if (s.stream.state() == QProcess::NotRunning)
             throw Error(QString("Native frame capture exited (%1) %2")
                 .arg(s.stream.exitCode()).arg(QString::fromUtf8(s.stream.readAllStandardError()).left(256)));
