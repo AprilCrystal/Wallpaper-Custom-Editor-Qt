@@ -41,6 +41,7 @@ public:
     void redo();
     void save(const QString &newPackage);
     bool dirty() const { return !m_history.isClean(); }
+    pkg::Archive &assets() const { return *m_archive; }
 
 private:
     struct Node {

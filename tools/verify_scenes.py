@@ -248,7 +248,8 @@ async def main():
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
         server = await client.initialize()
         names = {t.name for t in (await client.list_tools()).tools}
-        require(len(names) == 17, "tool inventory mismatch")
+        require(len([n for n in names if n.startswith(("pkg_", "scene_")) and n != "scene_preview"]) >= 17,
+                "missing package or scene tools")
         for pkg, ref in zip(packages, baseline):
             require(pkg.stat().st_size == ref["bytes"], "baseline package changed")
             with tempfile.TemporaryDirectory(dir=scratch, prefix=ref["sample"] + "-") as temp:

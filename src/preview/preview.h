@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+#include "scene/document.h"
+#include "texture/texture.h"
+
+namespace wpe {
+struct Preview {
+    QImage pixels;
+    QJsonObject meta;
+    QByteArray png() const;
+};
+
+class Renderer {
+public:
+    explicit Renderer(scene::Document &document) : textures(document.assets()), doc(document) {}
+    Preview texture(const QString &entry, int edge, int frame = 0, int timeMs = 0);
+    Preview layer(qint64 id, int edge, int frame = 0, int timeMs = 0);
+    Preview scene(int edge);
+    texture::Store textures;
+
+private:
+    Preview source(const QJsonObject &object, int frame, int timeMs, QJsonArray &issues);
+    scene::Document &doc;
+};
+} // namespace wpe

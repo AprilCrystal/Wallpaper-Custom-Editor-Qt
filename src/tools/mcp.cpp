@@ -72,8 +72,14 @@ public:
         if (name.isEmpty() || (params.contains("arguments") && !params.value("arguments").isObject()))
             return error(id, -32602, "Expected a tool name and object arguments");
         try {
-            const Object result = tools.call(name, params.value("arguments").toObject());
+            Object result = tools.call(name, params.value("arguments").toObject());
+            const auto png = result.take("pngBase64");
             auto body = callResult(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact)), false);
+            if (png.isString()) {
+                auto content = body.value("content").toArray();
+                content.append(Object{{"type", "image"}, {"mimeType", "image/png"}, {"data", png}});
+                body.insert("content", content);
+            }
             if (version >= "2025-06-18")
                 body.insert("structuredContent", result);
             return ok(body);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #pragma once
 
-#include "scene/document.h"
+#include "preview/preview.h"
 
 namespace wpe {
 class Tools {
@@ -17,6 +17,7 @@ private:
     QString m_root;
     QStringList m_readRoots;
     std::unique_ptr<scene::Document> m_doc;
+    std::unique_ptr<Renderer> m_renderer;
 };
 
 int serveMcp(Tools &tools);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -50,6 +51,26 @@ QJsonArray definitions()
     add("scene_save", "Save to a new PKG without overwriting. The external project.json remains separate.",
         {{"output", file}}, {"output"});
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
+    const auto number = [](int max) {
+        return QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", max}};
+    };
+    add("tex_list", "List archive TEX entries and sizes without decoding.");
+    add("tex_info", "Read a TEX header, pages and frame count without decoding.", {{"entry", file}}, {"entry"});
+    QJsonObject view{{"maxEdge", number(32768)}, {"output", file}, {"metadataOnly", boolean}};
+    const QString options = " maxEdge defaults to 1600 (0 = native). Return PNG inline, write a new output file,"
+                            " or use metadataOnly for dimensions, RGBA SHA-256 and diagnostics.";
+    add("scene_preview", "Composite visible layers with static defaults." + options, view);
+    view.insert("frame", number(65535));
+    view.insert("timeMs", number(2147483647));
+    view.insert("id", id);
+    add("layer_preview", "Resolve a layer to its base image before transforms; frame/timeMs select atlas/video." + options,
+        view, {"id"});
+    view.remove("id");
+    view.insert("entry", file);
+    add("tex_preview", "Decode TEX. Use zero-based frame for an atlas, timeMs for a video." + options, view, {"entry"});
+    add("cache_status", "Read document texture cache usage, hits, misses, evictions and bypasses.");
+    add("cache_set", "Set the pixel cache limit in MiB (0 disables retention).", {{"limitMiB", number(2048)}}, {"limitMiB"});
+    add("cache_clear", "Drop cached images and headers, retaining cumulative counters.");
     return tools;
 }
 
@@ -78,7 +99,8 @@ void validate(const QJsonObject &schema, const QJsonObject &args)
         bool valid = matches(type.toString(), v);
         for (const auto &option : type.toArray())
             valid |= matches(option.toString(), v);
-        if (!valid || (v.isString() && v.toString().size() < spec.value("minLength").toInt()))
+        if (!valid || (v.isString() && v.toString().size() < spec.value("minLength").toInt())
+            || (spec.contains("maximum") && v.toInteger() > spec.value("maximum").toInteger()))
             throw Error("Unknown or invalid argument: " + it.key());
         if (v.isObject())
             validate(spec, v.toObject());
@@ -181,11 +203,14 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (m_doc && m_doc->dirty() && !discard)
             throw Error("Unsaved changes. Save first or explicitly discard.");
         if (name == "scene_close") {
+            m_renderer.reset();
             m_doc.reset();
             return {{"closed", true}};
         }
         const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
-        m_doc = std::make_unique<scene::Document>(input(), project);
+        auto document = std::make_unique<scene::Document>(input(), project);
+        m_renderer = std::make_unique<Renderer>(*document);
+        m_doc = std::move(document);
         return m_doc->status();
     }
     if (!m_doc)
@@ -193,6 +218,35 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    auto &textures = m_renderer->textures;
+    if (name == "cache_set") textures.setLimit(args.value("limitMiB").toInt());
+    if (name == "cache_clear") textures.clear();
+    if (name.startsWith("cache_")) return textures.status();
+    const auto entry = args.value("entry").toString();
+    if (name == "tex_list") return {{"entries", textures.list()}};
+    if (name == "tex_info") return textures.info(entry).json();
+    if (name.endsWith("_preview")) {
+        const int edge = args.value("maxEdge").toInt(1600);
+        const int frame = args.value("frame").toInt(), time = args.value("timeMs").toInt();
+        const bool metadata = args.value("metadataOnly").toBool();
+        if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
+        const auto dest = args.contains("output") ? output() : QString();
+        auto preview = name == "scene_preview" ? m_renderer->scene(edge)
+            : id ? m_renderer->layer(*id, edge, frame, time) : m_renderer->texture(entry, edge, frame, time);
+        auto result = preview.meta;
+        const auto &image = preview.pixels;
+        const QByteArrayView rgba(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
+        result.insert("renderWidth", image.width());
+        result.insert("renderHeight", image.height());
+        result.insert("rgbaSha256", QString::fromLatin1(QCryptographicHash::hash(rgba, QCryptographicHash::Sha256).toHex()));
+        if (!dest.isEmpty()) {
+            pkg::writeNewFile(dest, preview.png());
+            result.insert("output", args.value("output"));
+        } else if (!metadata) {
+            result.insert("pngBase64", QString::fromLatin1(preview.png().toBase64()));
+        }
+        return result;
+    }
     const auto pointer = args.value("path").toString();
     if (name == "scene_tree") return m_doc->tree();
     if (name == "scene_controls") return {{"controls", m_doc->controls()}};
