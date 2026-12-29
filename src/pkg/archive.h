@@ -30,6 +30,7 @@ public:
 
     void copyEntry(const QString &path, QIODevice &destination);
     QByteArray readEntry(const QString &path, qint64 limit);
+    QByteArray readRange(const QString &path, qint64 start, qint64 length);
     // Save one edited entry to a new archive; stream every other entry verbatim.
     void saveWithEntry(const QString &path, const QByteArray &content, const QString &newFile);
     void extract(const QString &path, const QString &newFile);
@@ -47,5 +48,6 @@ private:
 // The manifest supplies version and order only. Sizes are read from files/.
 void pack(const QString &workspace, const QString &newFile);
 void checkInputFile(const QString &file);
+void writeNewFile(const QString &path, const QByteArray &data);
 
 } // namespace wpe::pkg

@@ -256,6 +256,11 @@ void checkInputFile(const QString &file)
     checkRegularFile(file);
 }
 
+void writeNewFile(const QString &path, const QByteArray &data)
+{
+    publishFile(path, [&](QIODevice &out) { writeBytes(out, data.constData(), data.size()); });
+}
+
 Archive::Archive(const QString &fileName) : m_file(fileName)
 {
     if (!m_file.open(QIODevice::ReadOnly))
@@ -306,6 +311,21 @@ QByteArray Archive::readEntry(const QString &path, qint64 limit)
         result.open(QIODevice::WriteOnly);
         copy(entry, result);
         return result.data();
+    }
+    throw Error("Entry not found: " + path);
+}
+
+QByteArray Archive::readRange(const QString &path, qint64 start, qint64 length)
+{
+    for (const auto &entry : std::as_const(m_entries)) {
+        if (entry.path != path)
+            continue;
+        check(start >= 0 && start <= entry.size && length >= 0 && length <= entry.size - start,
+              "Read outside entry: " + path);
+        check(m_file.seek(m_dataStart + entry.offset + start), "Cannot seek to: " + path);
+        const auto bytes = m_file.read(length);
+        check(bytes.size() == length, "Short read: " + path);
+        return bytes;
     }
     throw Error("Entry not found: " + path);
 }
