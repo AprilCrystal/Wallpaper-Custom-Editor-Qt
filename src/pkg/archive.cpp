@@ -4,10 +4,15 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QtEndian>
 #include <limits>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -20,6 +25,8 @@ constexpr int MaxPathBytes = 4096;
 constexpr qint64 MaxIndexBytes = 16 * 1024 * 1024;
 constexpr qint64 MaxPayload = std::numeric_limits<quint32>::max();
 constexpr qint64 Chunk = 1024 * 1024;
+const QString Manifest = QStringLiteral("wpe-package.json");
+const QString Format = QStringLiteral("wpe-pkg-1");
 
 void check(bool ok, const QString &message)
 {
@@ -157,6 +164,74 @@ void transfer(QFile &input, QIODevice &output, qint64 length)
         length -= n;
     }
 }
+
+void write32(QIODevice &out, quint32 number)
+{
+    const auto le = qToLittleEndian(number);
+    writeBytes(out, reinterpret_cast<const char *>(&le), sizeof(le));
+}
+
+void writeString(QIODevice &out, const QString &text)
+{
+    const auto bytes = text.toUtf8();
+    write32(out, quint32(bytes.size()));
+    writeBytes(out, bytes.constData(), bytes.size());
+}
+
+void checkRegularFile(const QString &name)
+{
+    const QFileInfo info(name);
+    check(info.isFile() && !linked(info), "Missing or linked file: " + name);
+}
+
+void openInput(QFile &file)
+{
+    checkRegularFile(file.fileName());
+    if (!file.open(QIODevice::ReadOnly))
+        throw Error(file.fileName() + ": " + file.errorString());
+}
+
+template<class Writer>
+void createFile(const QString &path, Writer write)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        throw Error(path + ": " + file.errorString());
+    write(file);
+    if (!file.flush())
+        throw Error("Cannot flush " + path + ": " + file.errorString());
+}
+
+QJsonObject readManifest(const QDir &workspace)
+{
+    QFile file(workspace.filePath(Manifest));
+    openInput(file);
+    constexpr qint64 limit = 2 * MaxIndexBytes;
+    check(file.size() > 0 && file.size() <= limit, "Invalid manifest size");
+    const auto raw = file.read(limit + 1);
+    check(raw.size() == file.size() && raw.size() <= limit && raw.isValidUtf8(),
+          "Incomplete or invalid UTF-8 manifest");
+    QJsonParseError error;
+    const auto doc = QJsonDocument::fromJson(raw, &error);
+    check(doc.isObject(), "Bad manifest: " + error.errorString());
+    const auto result = doc.object();
+    check(result.value("format").toString() == Format, "Unsupported workspace format");
+    return result;
+}
+
+// Validate every component before accessing a workspace asset. Symlinks and
+// Windows junctions may have been introduced since the original extraction.
+QString assetPath(const QDir &files, const QString &path)
+{
+    QString result = files.absolutePath();
+    const auto parts = path.split('/');
+    for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
+        result += '/' + parts[i];
+        const QFileInfo info(result);
+        check(info.isDir() && !linked(info), "Missing or linked asset directory: " + result);
+    }
+    return result + '/' + parts.last();
+}
 } // namespace
 
 Archive::Archive(const QString &fileName) : m_file(fileName)
@@ -202,5 +277,70 @@ void Archive::copyEntry(const QString &path, QIODevice &destination)
 void Archive::extract(const QString &path, const QString &newFile)
 {
     publishFile(newFile, [&](QIODevice &out) { copyEntry(path, out); });
+}
+
+void Archive::unpack(const QString &newDirectory)
+{
+    const QString dest = newDestination(newDirectory);
+    QTemporaryDir staging(QFileInfo(dest).absolutePath() + "/.wpe-unpack-XXXXXX");
+    check(staging.isValid(), "Cannot create temporary workspace: " + staging.errorString());
+    const QDir files(staging.filePath("files"));
+    QJsonArray paths;
+    for (const auto &entry : std::as_const(m_entries)) {
+        const auto path = files.filePath(entry.path);
+        const auto parent = QFileInfo(path).absolutePath();
+        check(QDir().mkpath(parent), "Cannot create asset directory: " + parent);
+        checkDirectory(parent);
+        createFile(path, [&](QFile &file) { copy(entry, file); });
+        paths.append(entry.path);
+    }
+    const QJsonObject manifest{{"format", Format}, {"version", m_version}, {"entries", paths}};
+    const auto bytes = QJsonDocument(manifest).toJson();
+    createFile(staging.filePath(Manifest), [&](QFile &file) {
+        writeBytes(file, bytes.constData(), bytes.size());
+    });
+    check(QDir().rename(staging.path(), dest), "Cannot publish workspace: " + dest);
+    staging.setAutoRemove(false);
+}
+
+void pack(const QString &workspace, const QString &newFile)
+{
+    check(!workspace.isEmpty(), "Workspace path is empty");
+    const QDir root(QDir(workspace).absolutePath());
+    const QDir files(root.filePath("files"));
+    checkDirectory(files.absolutePath());
+    const auto manifest = readManifest(root);
+    const auto version = manifest.value("version").toString();
+    checkVersion(version);
+    const auto paths = manifest.value("entries").toArray();
+    check(!paths.isEmpty() && paths.size() <= MaxEntries, "Invalid manifest entry count");
+    PathTable table;
+    QList<Entry> entries;
+    qint64 next = 0;
+    for (const auto &value : paths) {
+        const auto path = value.toString();
+        table.add(path);
+        const auto asset = assetPath(files, path);
+        checkRegularFile(asset);
+        const qint64 size = QFileInfo(asset).size();
+        check(size >= 0 && size <= MaxPayload - next, "PKG payload exceeds 32-bit limit: " + path);
+        entries.append(Entry{path, quint32(next), quint32(size)});
+        next += size;
+    }
+    publishFile(newFile, [&](QIODevice &out) {
+        writeString(out, version);
+        write32(out, quint32(entries.size()));
+        for (const auto &entry : std::as_const(entries)) {
+            writeString(out, entry.path);
+            write32(out, entry.offset);
+            write32(out, entry.size);
+        }
+        for (const auto &entry : std::as_const(entries)) {
+            QFile input(assetPath(files, entry.path));
+            openInput(input);
+            transfer(input, out, entry.size);
+            check(input.size() == entry.size, "Asset size changed while packing: " + entry.path);
+        }
+    });
 }
 } // namespace wpe::pkg

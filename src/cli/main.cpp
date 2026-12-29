@@ -27,9 +27,18 @@ int main(int argc, char **argv)
             out << QString::fromUtf8(QJsonDocument(index).toJson());
         } else if (command == "extract" && args.size() == 5) {
             Archive(args[2]).extract(args[3], args[4]);
+        } else if (command == "unpack" && args.size() == 4) {
+            Archive archive(args[2]);
+            archive.unpack(args[3]);
+            out << "Unpacked " << archive.entries().size() << " entries to " << args[3] << '\n';
+        } else if (command == "pack" && args.size() == 4) {
+            pack(args[2], args[3]);
+            out << "Packed " << args[3] << '\n';
         } else {
             out << "wpe-pkg list <input.pkg>\n"
-                   "wpe-pkg extract <input.pkg> <entry> <new-file>\n";
+                   "wpe-pkg extract <input.pkg> <entry> <new-file>\n"
+                   "wpe-pkg unpack <input.pkg> <new-workspace>\n"
+                   "wpe-pkg pack <workspace> <new.pkg>\n";
             return command == "--help" || command == "-h" ? 0 : 2;
         }
         return 0;

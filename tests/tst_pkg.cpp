@@ -3,6 +3,9 @@
 
 #include <QBuffer>
 #include <QDataStream>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -101,6 +104,80 @@ private slots:
         const auto file = dir.filePath("invalid.pkg");
         put(file, data);
         QVERIFY_THROWS_EXCEPTION(Error, Archive{file});
+    }
+
+    void roundTrip()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("input.pkg");
+        const auto work = dir.filePath("已解包");
+        const auto same = dir.filePath("same.pkg");
+        const auto edited = dir.filePath("edited.pkg");
+        Files entries{{"z/empty", ""}, {"scene.json", "{}"},
+                      {"materials/星 空.tex", QByteArray(1024 * 1024 + 13, '\xff')},
+                      {"a/more/nested/last", "tail"}};
+        const auto raw = fixture(entries);
+        put(source, raw);
+        Archive(source).unpack(work);
+        QVERIFY_THROWS_EXCEPTION(Error, Archive(source).unpack(work));
+        QCOMPARE(get(work + "/files/z/empty"), QByteArray());
+        QCOMPARE(get(work + "/files/materials/星 空.tex"), entries[2].second);
+        put(work + "/files/editor-backup.tmp", "unlisted");
+        pack(work, same);
+        QCOMPARE(get(same), raw);
+
+        entries[1].second = R"({"objects":[{"id":3}]})";
+        put(work + "/files/scene.json", entries[1].second);
+        pack(work, edited);
+        QCOMPARE(get(edited), fixture(entries));
+        const Archive reopened(edited);
+        QCOMPARE(reopened.entries().size(), entries.size());
+        QCOMPARE(reopened.entries()[2].offset, entries[1].second.size());
+        QVERIFY_THROWS_EXCEPTION(Error, pack(work, source));
+        QCOMPARE(get(source), raw);
+    }
+
+    void invalidWorkspace_data()
+    {
+        QTest::addColumn<QByteArray>("manifest");
+        QTest::newRow("broken-json") << QByteArray("{");
+        QTest::newRow("missing-format") << QByteArray("{}");
+        auto entry = [](const QJsonArray &paths, const QString &version = "PKGV0024") {
+            return QJsonDocument(QJsonObject{{"format", "wpe-pkg-1"}, {"version", version},
+                                             {"entries", paths}}).toJson();
+        };
+        QTest::newRow("bad-version") << entry({"scene.json"}, "PKGV0024!");
+        QTest::newRow("no-entries") << entry({});
+        QTest::newRow("bad-type") << entry({5});
+        QTest::newRow("workspace-escape") << entry({"../wpe-package.json"});
+        QTest::newRow("workspace-duplicate") << entry({"scene.json", "SCENE.JSON"});
+        QTest::newRow("missing-resource") << entry({"scene.json", "missing.tex"});
+    }
+
+    void invalidWorkspace()
+    {
+        QFETCH(QByteArray, manifest);
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir("files"));
+        put(dir.filePath("files/scene.json"), "{}");
+        put(dir.filePath("wpe-package.json"), manifest);
+        const auto dest = dir.filePath("out.pkg");
+        QVERIFY_THROWS_EXCEPTION(Error, pack(dir.path(), dest));
+        QVERIFY(!QFileInfo::exists(dest));
+    }
+
+    void cleanupFailedUnpack()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("input.pkg");
+        put(source, fixture({{"ok", "ok"}, {"z/tail", QByteArray(65536, 'x')}}));
+        Archive archive(source);
+        QVERIFY(QFile::resize(source, 256));
+        const auto work = dir.filePath("work");
+        QVERIFY_THROWS_EXCEPTION(Error, archive.unpack(work));
+        QVERIFY(!QFileInfo::exists(work));
+        const auto folders = QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot;
+        QVERIFY(QDir(dir.path()).entryList(folders).isEmpty());
     }
 };
 

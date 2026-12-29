@@ -30,6 +30,8 @@ public:
 
     void copyEntry(const QString &path, QIODevice &destination);
     void extract(const QString &path, const QString &newFile);
+    // Creates newDirectory/{wpe-package.json,files/} as one publication.
+    void unpack(const QString &newDirectory);
 
 private:
     void copy(const Entry &entry, QIODevice &destination);
@@ -38,5 +40,8 @@ private:
     QList<Entry> m_entries;
     qint64 m_dataStart = 0;
 };
+
+// The manifest supplies version and order only. Sizes are read from files/.
+void pack(const QString &workspace, const QString &newFile);
 
 } // namespace wpe::pkg
