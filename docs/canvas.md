@@ -1,6 +1,8 @@
-# WPE 0.5 · 画布编辑
+# WPE 0.6 · 画布编辑
 
 打开 `WPE.exe`，拖入场景包或导出项目中的 `project.json`，也可以按 `Ctrl+O` 选择文件。窗口先显示整张场景。工作室和经典布局共用下列操作，可在「外观」里选择深色、浅色或跟随系统。按 `Ctrl+B` 切换资源侧栏，按 `Ctrl+I` 切换右侧属性面板。
+
+在「播放」菜单指定已启动的 Wallpaper Engine。按 `F5` 切换至[原生动态预览](native-preview.md)，`Ctrl+Shift+S` 保存当前帧，`Shift+F5` 进入原生窗口交互。在编辑器按 `Esc` 返回静态画布，继续编辑或撤销。
 
 ## 选层和变换
 
@@ -49,7 +51,7 @@
 
 ## 自动化
 
-[CLI 和 MCP 参考](tools.md)列出了 36 个共用工具及完整调用示例。`project_export` 与「导出项目…」对应，`scene_save` 与「另存场景包…」对应。`canvas_drag` 接受原分辨率画布像素，`canvas_transform` 接受本地绝对值，`canvas_opacity` 用 `0.6` 表示界面中的 60%。`ui_preview` 可查看工具会话中的选择，`scene_preview` 输出无编辑控件的合成图。
+[CLI 和 MCP 参考](tools.md)列出了 41 个共用工具及完整调用示例。`project_export` 与「导出项目…」对应，`scene_save` 与「另存场景包…」对应。`canvas_drag` 接受原分辨率画布像素，`canvas_transform` 接受本地绝对值，`canvas_opacity` 用 `0.6` 表示界面中的 60%。`ui_preview` 可查看工具会话中的选择，`scene_preview` 输出无编辑控件的静态合成图，`native_frame` 获取原生播放帧。
 
 ## 阶段 4 验证
 

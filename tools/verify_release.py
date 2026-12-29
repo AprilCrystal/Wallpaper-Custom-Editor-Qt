@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase5",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase6",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -40,7 +40,8 @@ def main():
     for path in ("WPE.exe", "wpe-tools.exe", "wpe-pkg.exe", "Qt6Core.dll", "Qt6Gui.dll",
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
-                 "LICENSE", "export.md", "tools.md", "licenses/ffmpeg/GPL-3.0-only.txt"):
+                 "wpe-capture.exe", "native-preview.md", "LICENSE", "export.md", "tools.md",
+                 "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
     check(not any(release.rglob("*.pkg")), "Unexpected input package in release")
@@ -53,7 +54,12 @@ def main():
                                   creationflags=subprocess.CREATE_NO_WINDOW, **kw)
 
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
-        check("project_export" in {t["name"] for t in specs}, "Missing project_export")
+        required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop"}
+        check(required <= {t["name"] for t in specs}, "Missing project or native preview tools")
+        rejected = subprocess.run([release / "wpe-capture.exe"], capture_output=True, env=env, cwd=temp,
+                                  timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+        check(rejected.returncode != 0 and b"Usage:" in rejected.stderr and not rejected.stdout,
+              "Capture helper could not start or accepted missing arguments")
         run(sys.executable, "-B", REPO / "tests/check_tools.py", cli)
         print(f"Verified {len(specs)} shared tools", flush=True)
         # Exercise the shipped binaries against an original input, creating only local copies.
@@ -101,7 +107,7 @@ def main():
             shutil.copyfile(build / filename, tools / filename)
         log = temp / "viewer.txt"
         try:
-            run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport",
+            run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

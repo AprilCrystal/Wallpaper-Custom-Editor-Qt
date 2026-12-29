@@ -4,10 +4,13 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 ## 当前进度
 
-**WPE 0.5 提供独立项目导出及 36 个 CLI 和 MCP 工具。** 在「文件 → 导出项目…」按 `Ctrl+Shift+E`，选择一个新目录。打包项目将资源放入 `scene.pkg`，展开项目直接写出 `scene.json` 和各项资源。两种格式都能通过 `project.json` 重开，保留控件和绑定，移除原工坊发布身份。封面可关闭，默认根据当前场景生成。
+**WPE 0.6 支持原生动态预览，提供 41 个 CLI 和 MCP 工具。** 在「播放」菜单选择已运行的 Wallpaper Engine 播放器，打开可信场景，按 `F5` 在画布上预览当前版本。按 `Shift+F5` 切到同一原生窗口交互，回到编辑器按 `Esc` 停止播放。静态编辑和导出无需启动播放器。
 
-初次使用只解析包内资产。如需外部库，在「资源 → 添加 Wallpaper 资产目录…」手动选择 `wallpaper_engine` 或 `assets`。图层资产面板可查看依赖并提取。预览采用静态默认值，使用系统字体，未模拟脚本、着色器或动态粒子。导出保留对播放器内置资源的引用，不会复制本机安装目录。
+按 `Ctrl+Shift+E` 导出到新项目目录。打包项目将资源放入 `scene.pkg`，展开项目直接写出 `scene.json` 和各项资源。两种格式都能通过 `project.json` 重开，保留控件和绑定，移除原工坊发布身份。可选封面采用静态合成。
 
+初次使用只解析包内资产。如需外部库，在「资源 → 添加 Wallpaper 资产目录…」手动选择 `wallpaper_engine` 或 `assets`。图层资产面板可查看依赖并提取。编辑态采用静态默认值和系统字体。原生播放时由实际安装的引擎运行脚本、着色器、粒子和音频效果。导出保留对播放器内置资源的引用，不会复制本机安装目录。
+
+- [原生预览、交互与取帧](docs/native-preview.md) · [阶段 6 验收与复测](docs/phase6.md) · [31 包实测数据](docs/phase6-validation.json)
 - [项目导出、目录结构与重开](docs/export.md)
 - [Windows 发行版与播放器实测](docs/release.md) · [31 包导出回归](docs/phase5-validation.json) · [原生窗口实测](docs/phase5-native.json)
 - [画布编辑和快捷键](docs/canvas.md) · [阶段 4 验证结果](docs/phase4-validation.json)
@@ -25,6 +28,8 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 ## 构建与测试
 
 以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core、Gui、Widgets、JPEG 插件和 LZ4，默认启用的单元测试还需要 Qt Test。CMake 检测到 Python 3.9+ 时还会加入两种接口的一致性测试。
+
+Windows 原生取帧助手单独使用 MSVC C++20 和 Windows SDK 编译，需要 Python 3.10+、Visual Studio 的 x64 C++ 桌面开发工具及带 C++/WinRT 的 Windows 10/11 SDK。发行目录包含静态链接 VC 运行库的 `wpe-capture.exe`，用户无需开发环境。若只构建静态编辑器，可在配置 CMake 时指定 `-DWPE_NATIVE_CAPTURE=OFF`，并使用新的构建目录。
 
 推荐使用构建脚本。它只为本次构建设置 UCRT64 路径，检查编译器所需的 DLL，编译并运行一个小程序后再开始并行构建与测试。自定义安装可加 `--prefix D:/msys64/ucrt64`。
 
