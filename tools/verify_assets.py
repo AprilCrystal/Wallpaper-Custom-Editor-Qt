@@ -114,6 +114,9 @@ def verify_one(pkg, endpoints, work):
                 require(obj["particle"] in roots[key], "missing particle link")
             if any("input.cursorWorldPosition" in x for x in code.values()):
                 require({"cursorPosition", "mouse"}.issubset(kinds), "cursor reference missed")
+            pointers = sorted(k for k, code_text in code.items() if "input.cursorWorldPosition" in code_text)
+            require(sorted(item["cursorPointers"]) == pointers, "cursor script locations")
+            require(("cursorOrigin" in kinds) == ("/origin/script" in pointers), "cursor origin misclassified")
             if any("registerAudioBuffers" in x for x in code.values()):
                 require("audio" in kinds, "audio buffer reference missed")
             if any("audio_bars" in e["file"].lower() for e in fx):
@@ -155,7 +158,7 @@ def verify_manual_library(endpoints, work):
         put_string(out, "scene.json")
         out.write(PAIR.pack(0, len(scene)))
         out.write(scene)
-    library = work / "library"
+    library = work / "wallpaper_engine" / "assets"
     source = library / "particles" / "test.json"
     source.parent.mkdir(parents=True)
     source.write_bytes(b'{"material":"materials/test.json"}')
@@ -167,6 +170,7 @@ def verify_manual_library(endpoints, work):
         baseline = ep.call("asset_list")
         require(not baseline["libraryEnabled"] and baseline["counts"]["missing"] == 1, "automatic lookup")
         full = ep.call("asset_list", root=str(library))
+        require(full == ep.call("asset_list", root=str(library.parent)), "manual install path differs")
         require(full["libraryEnabled"] and full["counts"]["engine"] == 2, "explicit library not used")
         directory = work / f"manual-{pos}"
         result = ep.call("asset_extract", root=str(library), id=7, output=str(directory))

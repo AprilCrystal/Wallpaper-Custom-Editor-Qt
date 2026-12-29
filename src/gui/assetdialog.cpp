@@ -32,7 +32,7 @@ QString title(const QString &key)
     static const QHash<QString, QString> names{
         {"package", "包内"}, {"engine", "指定目录"}, {"runtime", "运行时"},
         {"missing", "缺失"}, {"blocked", "已拦截"}, {"issue", "解析错误"},
-        {"mouse", "鼠标交互"}, {"cursorPosition", "光标位置"}, {"audio", "音频响应"},
+        {"mouse", "鼠标交互"}, {"cursorPosition", "光标位置"}, {"cursorOrigin", "位置脚本读取光标"}, {"audio", "音频响应"},
         {"audioBars", "音频条"}, {"script", "脚本"}, {"effect", "特效"}, {"particle", "粒子"},
         {"image", "图像"}, {"model", "模型"}, {"sound", "声音"}, {"font", "字体"},
         {"path", "路径"}, {"texture", "贴图"}, {"material", "材质"}, {"passMaterial", "通道材质"},
@@ -212,7 +212,7 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
         totals.append(title(key) + " " + QString::number(counts.value(key).toInteger()));
     note("引用统计    " + totals.join("     "));
     totals.clear();
-    for (auto key : {"mouse", "cursorPosition", "audio", "audioBars", "particle", "effect"})
+    for (auto key : {"mouse", "cursorPosition", "cursorOrigin", "audio", "audioBars", "particle", "effect"})
         totals.append(title(key) + " " + QString::number(counts.value(key).toInteger()));
     note("图层特征    " + totals.join("     ") + QString("     脚本 %1 条").arg(counts.value("scripts").toInteger()));
 
@@ -246,8 +246,10 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
         const auto file = obj.value("path").toString(), from = obj.value("from").toString();
         const auto owner = obj.contains("id") ? QString::number(obj.value("id").toInteger()) : QString("间接");
         refs->add({owner, title(kind), title(origin), file, from}, {kind}, origin);
-        if (origin == "missing" || origin == "blocked")
-            issues->add({title(origin), file, "引用自 " + from}, {origin});
+        if (origin == "missing" || origin == "blocked") {
+            const auto tex = obj.value("compiledTexture").toString();
+            issues->add({title(origin), file, tex.isEmpty() ? "引用自 " + from : "缺少编辑源文件，包内有 " + tex}, {origin});
+        }
     }
     for (const auto &entry : report.value("issues").toArray()) {
         const auto obj = entry.toObject();

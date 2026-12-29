@@ -101,12 +101,14 @@ void Canvas::mousePressEvent(QMouseEvent *e)
     if (locked || m_item->pixmap().isNull() || gesture != Gesture::None) return;
     const bool pan = e->button() == Qt::MiddleButton || e->modifiers().testFlag(Qt::AltModifier);
     if (!pan && e->button() != Qt::LeftButton) return;
+    pressed = e->button();
     setFocus(Qt::MouseFocusReason);
     start = e->position();
     gesture = pan ? Gesture::Pan : handleAt(start);
     if (gesture == Gesture::None) {
         const auto hit = current.pick(viewportTransform().inverted().map(start));
         if (picked && !current.layers.isEmpty()) picked(hit);
+        if (selected != hit) return;
         gesture = hit ? Gesture::Move : Gesture::Pan;
     }
     if (gesture == Gesture::Pan) {
@@ -177,7 +179,7 @@ void Canvas::mouseMoveEvent(QMouseEvent *e)
 
 void Canvas::mouseReleaseEvent(QMouseEvent *e)
 {
-    if (gesture == Gesture::None) return;
+    if (locked || gesture == Gesture::None || e->button() != pressed) return;
     if (gesture != Gesture::Pan) previewGesture(e->position());
     gesture = Gesture::None;
     viewport()->unsetCursor();

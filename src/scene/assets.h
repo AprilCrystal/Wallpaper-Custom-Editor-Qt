@@ -9,6 +9,7 @@ namespace wpe::scene {
 class AssetCatalog {
 public:
     explicit AssetCatalog(Document &doc, const QString &root = {});
+    static QString libraryDirectory(const QString &selected);
     QJsonObject list(ObjectId id = {});
     QJsonObject extract(qint64 id, const QString &newDirectory);
 

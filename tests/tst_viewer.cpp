@@ -354,6 +354,8 @@ private slots:
         QVERIFY(x->isVisible());
         QTest::mousePress(view, Qt::LeftButton, {}, center);
         QTest::mouseMove(view, center + QPoint(14, 4));
+        QTest::mouseRelease(view, Qt::RightButton, {}, center + QPoint(14, 4));
+        QVERIFY(!w.busy());
         QVERIFY(x->value() > 805 && y->value() < 396);
         QTest::mouseMove(view, center + QPoint(21, 7));
         QTest::mouseRelease(view, Qt::LeftButton, {}, center + QPoint(21, 7));
@@ -452,12 +454,13 @@ private slots:
         redo->trigger();
         QTRY_VERIFY(!w.busy());
         QCOMPARE(text->toPlainText(), QString("山湖日落"));
+        text->setPlainText("山湖日落\n第二行");
         const auto dest = dir.filePath("edited.pkg");
         w.savePackage(dest);
         QTRY_VERIFY(!w.busy());
         QVERIFY(!w.isWindowModified());
         scene::Document doc(dest);
-        QCOMPARE(doc.get(9, "/text/value").toString(), QString("山湖日落"));
+        QCOMPARE(doc.get(9, "/text/value").toString(), QString("山湖日落\n第二行"));
         QCOMPARE(doc.get(9, "/text/user").toString(), QString("caption"));
         const auto layer = Layout::from(doc).at(3);
         QCOMPARE(layer.pose.origin.x(), 800.);

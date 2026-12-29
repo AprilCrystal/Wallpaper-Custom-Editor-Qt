@@ -41,6 +41,7 @@ private:
     Layout current;
     scene::ObjectId selected;
     Gesture gesture = Gesture::None;
+    Qt::MouseButton pressed = Qt::NoButton;
     QPointF start, anchor;
     Pose initial;
     QJsonObject pending;

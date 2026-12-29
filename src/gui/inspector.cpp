@@ -6,6 +6,7 @@
 #include <QDoubleSpinBox>
 #include <QGridLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -38,6 +39,7 @@ public:
         const QSignalBlocker block(this);
         source = v;
         setValue(v);
+        lineEdit()->deselect();
         shown = value(); // Qt may round or clamp a high-precision document value.
     }
 
@@ -165,7 +167,10 @@ Inspector::Inspector(QWidget *parent) : QWidget(parent)
     m_apply->setToolTip(tr("应用文本 (Ctrl+Enter)"));
     m_apply->setEnabled(false);
     connect(m_text, &QPlainTextEdit::textChanged, this, [this] {
-        if (!m_updating) m_apply->setEnabled(m_text->toPlainText() != m_cleanText);
+        if (!m_updating) {
+            m_apply->setEnabled(hasDraft());
+            if (draftChanged) draftChanged();
+        }
     });
     connect(m_apply, &QPushButton::clicked, this, [this] {
         const auto text = m_text->toPlainText();
@@ -189,6 +194,18 @@ Inspector::Inspector(QWidget *parent) : QWidget(parent)
     m_binding->hide();
     column->addStretch();
     m_scroll->setWidget(body);
+}
+
+bool Inspector::hasDraft() const
+{
+    return m_id >= 0 && draft() != m_cleanText;
+}
+
+QString Inspector::draft() const { return m_text->toPlainText(); }
+
+void Inspector::reset()
+{
+    m_id = -1;
 }
 
 void Inspector::submit(const QString &key, const QJsonValue &value)
@@ -217,7 +234,7 @@ void Inspector::display(const Layer &layer, bool live)
     m_opacity->refresh(p.opacity * 100, changing);
     m_visible->setChecked(p.visible);
     const auto anchor = layer.anchor();
-    m_anchor->setText(tr("画布锚点  %1, %2 px").arg(anchor.x(), 0, 'f', 2).arg(anchor.y(), 0, 'f', 2));
+    m_anchor->setText(tr("画布锚点  %1, %2").arg(anchor.x(), 0, 'f', 1).arg(anchor.y(), 0, 'f', 1));
     if (live && !changing) return;
 
     const auto &obj = layer.object;

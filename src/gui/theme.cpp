@@ -109,13 +109,16 @@ QMenuBar::item:selected, QMenu::item:selected { background:@selection; color:@ac
 QMenu::item:disabled { color:@border; }
 QToolBar { background:@raised; padding:3px 6px; border-bottom:1px solid @line; spacing:2px; }
 QToolBar::separator { width:1px; margin:4px 6px; background:@line; }
+QToolBar QToolButton { background:transparent; border:1px solid transparent; padding:4px 7px; font-size:@smallpt; }
+QToolBar QToolButton:disabled { color:@border; }
+QToolBar QToolButton:hover { background:@hover; border-color:@line; }
 QStatusBar { border-top:1px solid @line; }
 QStatusBar::item { border:0; }
 QWidget#strip { background:@surface; border-bottom:1px solid @line; }
 QWidget#zoom, QWidget#zoom QLabel, QWidget#rail { background:transparent; }
 QWidget#cacheRow { border-top:1px solid @line; }
 QLabel { background:transparent; }
-QLabel#muted, QLabel#status, QLabel#detail, QLabel#title, QLabel#project {
+QLabel#muted, QLabel#status, QLabel#detail, QLabel#title, QLabel#project, QLabel#layerAnchor {
   color:@secondary; font-size:@smallpt; }
 QLabel#title, QLabel#project { color:@primary; }
 QLabel#sep { background:@line; max-width:1px; min-height:18px; max-height:18px; }
@@ -179,6 +182,11 @@ QPushButton { min-height:28px; border-radius:5px; padding:1px 10px; }
 QPushButton#open, QPushButton#export { background:@raised; border:1px solid @line; }
 QPushButton#open:hover, QPushButton#export:hover { background:@hover; }
 QWidget#rail, QWidget#inspector { background:@control; border:1px solid @line; border-radius:8px; }
+QWidget#layerInspector, QWidget#layerInspector QScrollArea, QWidget#layerInspector QWidget {
+  background:@control; }
+QWidget#layerInspector QDoubleSpinBox, QWidget#layerInspector QPlainTextEdit { background:@raised; }
+QWidget#layerInspector QPushButton { border:1px solid @line; background:@raised; }
+QWidget#layerInspector QPushButton:hover { background:@hover; }
 QWidget#cacheRow { background:@raised; border-top:1px solid @line; }
 QWidget#strip { background:@raised; border:1px solid @line; border-top-left-radius:7px; border-top-right-radius:7px; }
 QTabBar::tab { background:@control; padding:7px 12px; border:0; border-bottom:2px solid @line; }

@@ -92,7 +92,7 @@ void increment(QJsonObject &counts, const QString &key, int amount = 1)
 }
 
 struct Features {
-    QJsonArray pointers;
+    QJsonArray pointers, cursorPointers;
     bool mouse = false, cursorPosition = false, audio = false, bars = false;
     void visit(QJsonValue value, const QString &pointer, int depth = 0)
     {
@@ -109,7 +109,10 @@ struct Features {
                     static const QRegularExpression cursor(
                         R"(\b(?:cursor(?:Move|Enter|Leave|Click|Down|Up)|input\.cursor\w*)\b)");
                     mouse |= cursor.match(script).hasMatch();
-                    cursorPosition |= script.contains("input.cursorWorldPosition");
+                    if (script.contains("input.cursorWorldPosition")) {
+                        cursorPosition = true;
+                        cursorPointers.append(next);
+                    }
                     audio |= script.contains("registerAudioBuffers") || script.contains("AUDIO_RESOLUTION_");
                     pointers.append(next);
                 } else {
@@ -127,7 +130,7 @@ public:
     {
         for (const auto &e : archive.entries()) sizes.insert(e.path, e.size);
         for (const auto key : {"package", "engine", "runtime", "missing", "blocked", "scripts", "mouse",
-                               "cursorPosition", "audio", "audioBars", "effect", "particle"})
+                               "cursorPosition", "cursorOrigin", "audio", "audioBars", "effect", "particle"})
             counts.insert(key, 0);
     }
 
@@ -162,13 +165,14 @@ public:
         mark("effect", !effects.isEmpty());
         mark("mouse", features.mouse);
         mark("cursorPosition", features.cursorPosition);
+        mark("cursorOrigin", features.cursorPointers.contains("/origin/script"));
         mark("audio", features.audio);
         mark("audioBars", features.bars);
         if (!features.pointers.isEmpty()) kinds.append("script");
         increment(counts, "scripts", features.pointers.size());
         layers.append(QJsonObject{{"id", *owner}, {"kinds", kinds},
                                   {"effects", effects.size()}, {"scripts", features.pointers.size()},
-                                  {"scriptPointers", features.pointers}});
+                                  {"scriptPointers", features.pointers}, {"cursorPointers", features.cursorPointers}});
     }
 
     QJsonObject resolve()
@@ -236,6 +240,13 @@ private:
                 queue.append(path);
         }
         QJsonObject link{{"from", from}, {"path", path}, {"kind", kind}, {"source", origin}};
+        // A compiled texture doesn't replace a missing editor source. Show the
+        // related file separately without fabricating dependencies or bytes.
+        if (origin == "missing" && kind == "dependency" &&
+            (path.endsWith(".png") || path.endsWith(".tex-json"))) {
+            const auto compiled = path.left(path.lastIndexOf('.')) + ".tex";
+            if (sizes.contains(compiled)) link.insert("compiledTexture", compiled);
+        }
         if (owner) link.insert("id", *owner);
         links.append(link);
         increment(counts, origin);
@@ -270,16 +281,24 @@ private:
 };
 } // namespace
 
-AssetCatalog::AssetCatalog(Document &document, const QString &library) : doc(document)
+QString AssetCatalog::libraryDirectory(const QString &library)
 {
-    if (!library.isEmpty()) {
-        if (library.contains(QChar::Null) || QDir::fromNativeSeparators(library).startsWith("//"))
-            throw Error("Expected a local asset directory");
-        checkDirectory(QFileInfo(library).absoluteFilePath());
-        root = QFileInfo(library).canonicalFilePath();
-        if (root.isEmpty() || QDir(root).isRoot()) throw Error("Choose a specific asset directory");
+    if (library.isEmpty()) return {};
+    if (library.contains(QChar::Null) || QDir::fromNativeSeparators(library).startsWith("//"))
+        throw Error("Expected a local asset directory");
+    auto folder = QDir::cleanPath(QFileInfo(library).absoluteFilePath());
+    checkDirectory(folder);
+    if (QFileInfo(folder).fileName().compare("wallpaper_engine", Qt::CaseInsensitive) == 0) {
+        folder = QDir(folder).filePath("assets");
+        checkDirectory(folder);
     }
+    const auto root = QFileInfo(folder).canonicalFilePath();
+    if (root.isEmpty() || QDir(root).isRoot()) throw Error("Choose a specific asset directory");
+    return root;
 }
+
+AssetCatalog::AssetCatalog(Document &document, const QString &library)
+    : doc(document), root(libraryDirectory(library)) {}
 
 QJsonObject AssetCatalog::list(ObjectId id)
 {

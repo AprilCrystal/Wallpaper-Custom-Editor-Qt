@@ -22,6 +22,10 @@ class Inspector final : public QWidget {
 public:
     explicit Inspector(QWidget *parent = nullptr);
     void display(const Layer &layer, bool live = false);
+    bool hasDraft() const;
+    QString draft() const;
+    void reset();
+    std::function<void()> draftChanged;
     std::function<void(qint64, const QJsonObject &)> edited;
     std::function<void()> assets;
 

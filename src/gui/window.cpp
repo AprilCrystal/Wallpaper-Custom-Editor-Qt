@@ -242,6 +242,7 @@ Window::Window(QString style, QString mode)
         if (target) layers->scrollToItem(target);
     };
     editor->assets = [this] { assetReport(selected); };
+    editor->draftChanged = [this] { updateActions(); };
     canvas->live = [this](const Layer &layer) { editor->display(layer, true); };
     canvas->edited = editor->edited = [this](qint64 id, QJsonObject fields) {
         change([id, fields](scene::Document &doc) { editLayer(doc, id, fields); });
@@ -417,11 +418,15 @@ void Window::menus()
     assets->addSeparator();
     assetRoot = QSettings().value("assetRoot").toString();
     assets->addAction(tr("添加 Wallpaper 资产目录…"), this, [this] {
-        const auto root = QFileDialog::getExistingDirectory(this, tr("手动选择 Wallpaper 的 assets 目录"), assetRoot);
-        if (root.isEmpty()) return;
-        assetRoot = root;
-        QSettings().setValue("assetRoot", root);
-        status->setText(tr("资产目录    ") + QDir::toNativeSeparators(root));
+        const auto folder = QFileDialog::getExistingDirectory(this, tr("选择 wallpaper_engine 或 assets 目录"), assetRoot);
+        if (folder.isEmpty()) return;
+        try { assetRoot = scene::AssetCatalog::libraryDirectory(folder); }
+        catch (const pkg::Error &) {
+            status->setText(tr("目录无效，请选择本地 assets 目录，避免链接或驱动器根目录"));
+            return;
+        }
+        QSettings().setValue("assetRoot", assetRoot);
+        status->setText(tr("资产目录    ") + QDir::toNativeSeparators(assetRoot));
         updateActions();
     })->setObjectName("addAssetRoot");
     clearRoot = assets->addAction(tr("清除 Wallpaper 目录"), this, [this] {
@@ -868,6 +873,16 @@ void Window::select(QTreeWidgetItem *item)
     if (exclusive) return;
     const bool wasFull = !m_id && m_entry.isEmpty();
     const QSignalBlocker a(layers), b(entries), c(step);
+    if (selected && item != layerItems.value(*selected) && editor->hasDraft()) {
+        if (QMessageBox::warning(this, tr("未应用的文本"), tr("要放弃尚未应用的文本并切换图层吗？"),
+                                 QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard) {
+            layers->setCurrentItem(layerItems.value(*selected));
+            entries->setCurrentItem(nullptr);
+            all->setChecked(false);
+            return;
+        }
+        editor->reset();
+    }
     m_id.reset();
     selected.reset();
     m_entry.clear();
@@ -893,7 +908,7 @@ void Window::select(QTreeWidgetItem *item)
 bool Window::discardChanges()
 {
     if (exclusive) return false;
-    return !history.value("dirty").toBool() ||
+    return (!history.value("dirty").toBool() && !editor->hasDraft()) ||
         QMessageBox::warning(this, tr("尚未保存"), tr("要放弃未保存的场景修改吗？"),
                              QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
 }
@@ -921,17 +936,18 @@ void Window::change(Command command)
 void Window::updateActions()
 {
     const bool ready = !m_busy && !m_path.isEmpty();
-    undoAction->setEnabled(ready && history.value("canUndo").toBool());
-    redoAction->setEnabled(ready && history.value("canRedo").toBool());
+    undoAction->setEnabled(ready && !editor->hasDraft() && history.value("canUndo").toBool());
+    redoAction->setEnabled(ready && !editor->hasDraft() && history.value("canRedo").toBool());
     assetAction->setEnabled(ready);
     clearRoot->setEnabled(!assetRoot.isEmpty());
     clearRoot->setToolTip(assetRoot.toHtmlEscaped());
-    soloAction->setEnabled(ready && selected.has_value());
+    soloAction->setEnabled(ready && selected.has_value() && !editor->hasDraft());
     soloAction->setText(m_id ? tr("返回画布") : tr("单层预览"));
     saveAction->setEnabled(ready);
+    if (m_busy) canvas->cancel();
     canvas->locked = m_busy;
     editor->setEnabled(ready);
-    setWindowModified(history.value("dirty").toBool());
+    setWindowModified(history.value("dirty").toBool() || editor->hasDraft());
 }
 
 void Window::runJob(std::function<QJsonObject(scene::Document &)> work,
@@ -969,6 +985,13 @@ void Window::savePackage(const QString &path)
 {
     if (path.isEmpty()) return;
     status->setText(tr("正在另存场景包…"));
+    if (selected && editor->hasDraft()) {
+        change([path, id = *selected, text = editor->draft()](scene::Document &doc) {
+            editLayer(doc, id, {{"text", text}});
+            doc.save(path);
+        });
+        return;
+    }
     runJob([path](scene::Document &doc) {
         doc.save(path);
         return QJsonObject{};
@@ -1081,6 +1104,7 @@ void Window::apply(Reply reply)
         if (m_path.isEmpty()) inspectorAction->setChecked(layoutName == "studio" && width() >= 1140);
         m_path = reply.path;
         selected.reset();
+        editor->reset();
 
         const QFileInfo file(m_path);
         const QString filename = file.fileName() == "scene.pkg" ? file.dir().dirName() + "  /  scene.pkg" : file.fileName();
@@ -1154,6 +1178,7 @@ void Window::apply(Reply reply)
     }
     m_preview = std::move(reply.preview);
     refreshInspector();
+    updateActions();
     const QString codec = meta.value("codec").toString();
     const bool video = codec == "MP4";
     const auto frames = meta.value("frames").toInt();

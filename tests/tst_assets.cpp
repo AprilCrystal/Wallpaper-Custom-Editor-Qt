@@ -112,6 +112,32 @@ private slots:
         QVERIFY(!doc.dirty());
     }
 
+    void cursorScriptScopesAndCompiledTexture()
+    {
+        QTemporaryDir dir;
+        auto layer = object();
+        layer.remove("origin");
+        layer.insert("visible", QJsonObject{{"value", true}, {"script", "return !!input.cursorWorldPosition"}});
+        scene::Document doc(package(dir, layer));
+        const auto install = dir.filePath("wallpaper_engine");
+        const auto lib = install + "/assets";
+        QVERIFY(QDir().mkpath(lib + "/materials"));
+        pkg::writeNewFile(lib + "/materials/bars.json", R"({"dependencies":["materials/dot.png","materials/dot.tex-json"]})");
+        const auto report = scene::AssetCatalog(doc, install).list();
+        QCOMPARE(report, scene::AssetCatalog(doc, lib).list());
+        QCOMPARE(report.value("counts").toObject().value("cursorOrigin").toInt(), 0);
+        QCOMPARE(report.value("layers").toArray().first().toObject().value("cursorPointers").toArray(),
+                 QJsonArray{"/visible/script"});
+        int sources = 0;
+        for (const auto &link : report.value("links").toArray()) {
+            if (link.toObject().value("kind") != "dependency") continue;
+            QCOMPARE(link.toObject().value("source").toString(), QString("missing"));
+            QCOMPARE(link.toObject().value("compiledTexture").toString(), QString("materials/dot.tex"));
+            ++sources;
+        }
+        QCOMPARE(sources, 2);
+    }
+
     void liveBindingsAndRuntimeReferences()
     {
         QTemporaryDir dir;
