@@ -6,7 +6,6 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTemporaryDir>
-#include <utility>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -127,7 +126,7 @@ public:
     Resolver(pkg::Archive &archive, const QString &root) : archive(archive), root(root)
     {
         for (const auto &e : archive.entries()) sizes.insert(e.path, e.size);
-        for (const auto key : {"package", "engine", "missing", "blocked", "scripts", "mouse",
+        for (const auto key : {"package", "engine", "runtime", "missing", "blocked", "scripts", "mouse",
                                "cursorPosition", "audio", "audioBars", "effect", "particle"})
             counts.insert(key, 0);
     }
@@ -223,6 +222,8 @@ private:
         if (origin.isEmpty()) {
             if (!validPath(path)) origin = "blocked";
             else if (sizes.contains(path)) origin = "package";
+            // Render targets and system font aliases have no loose file to look up.
+            else if (path.startsWith("materials/_rt_") || path.startsWith("systemfont_")) origin = "runtime";
             else {
                 try {
                     origin = external(root, path).isEmpty() ? "missing" : "engine";
@@ -329,9 +330,10 @@ QJsonObject AssetCatalog::extract(qint64 id, const QString &newDirectory)
                 !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
                 throw Error("Cannot copy external asset");
             const auto expected = in.size();
-            while (out.size() < expected) {
-                auto chunk = in.read(qMin<qint64>(1024 * 1024, expected - out.size()));
+            for (qint64 left = expected; left > 0;) {
+                const auto chunk = in.read(qMin<qint64>(1024 * 1024, left));
                 if (chunk.isEmpty() || out.write(chunk) != chunk.size()) throw Error("Short external asset transfer");
+                left -= chunk.size();
             }
             if (!out.flush() || out.size() != expected) throw Error("Failed to write external asset");
         }

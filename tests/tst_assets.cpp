@@ -111,6 +111,38 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(pkg::Error, scene::AssetCatalog(doc, dir.filePath("not-there")));
         QVERIFY(!doc.dirty());
     }
+
+    void liveBindingsAndRuntimeReferences()
+    {
+        QTemporaryDir dir;
+        auto layer = object();
+        layer.insert("font", "systemfont_arial");
+        auto effects = layer.value("effects").toArray();
+        auto fx = effects.first().toObject();
+        const QJsonObject pass{{"textures", QJsonArray{"_rt_imageLayerComposite_7_a"}}};
+        fx.insert("passes", QJsonArray{pass});
+        effects[0] = fx;
+        layer.insert("effects", effects);
+        scene::Document doc(package(dir, layer));
+        const auto library = dir.filePath("library");
+        QVERIFY(QDir().mkpath(library + "/materials"));
+        pkg::writeNewFile(library + "/materials/_rt_imageLayerComposite_7_a.tex", "ignored");
+        pkg::writeNewFile(library + "/materials/bars.json", "invalid JSON");
+        doc.set(17, "/origin", "1 2 3");
+        const auto before = doc.status();
+        const auto output = dir.filePath("export");
+        const auto result = scene::AssetCatalog(doc, library).extract(17, output);
+        const auto counts = result.value("counts").toObject();
+        QCOMPARE(counts.value("runtime").toInt(), 2);
+        QCOMPARE(counts.value("engine").toInt(), 1);
+        QCOMPARE(result.value("issues").toArray().size(), 1);
+        QVERIFY(!QFileInfo::exists(output + "/files/materials/_rt_imageLayerComposite_7_a.tex"));
+        const auto manifest = QJsonDocument::fromJson(read(output + "/asset.json")).object();
+        QCOMPARE(manifest.value("object"), doc.get(17, ""));
+        QCOMPARE(doc.status(), before);
+        doc.undo();
+        QCOMPARE(doc.get(17, "").toObject(), layer);
+    }
 };
 QTEST_GUILESS_MAIN(AssetTest)
 #include "tst_assets.moc"
