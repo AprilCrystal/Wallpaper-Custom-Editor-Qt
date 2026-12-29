@@ -1,0 +1,478 @@
+{
+  "phase": 8,
+  "exeSha256": "e208930187e8143e664d76569372f39b35e1df2c16b902d143578eb85f9b01bf",
+  "captureSha256": "e5feba14537bc5cbb92196fbdce7399a4cdfa3dbd73f99da58a01ed80872929a",
+  "samples": 31,
+  "interfaces": [
+    "cli",
+    "mcp"
+  ],
+  "verifiedFrames": 310,
+  "packages": {
+    "S01": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 40,
+      "layer": 34,
+      "matches": 5,
+      "axesMatched": 2
+    },
+    "S02": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 13,
+      "layer": 13,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S03": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 166,
+      "layer": 211,
+      "matches": 5,
+      "axesMatched": 0
+    },
+    "S04": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 13,
+      "layer": 13,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S05": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 13,
+      "layer": 13,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S06": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 62,
+      "layer": 62,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S07": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 27,
+      "layer": 27,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S08": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 21,
+      "layer": 21,
+      "matches": 5,
+      "axesMatched": 2
+    },
+    "S09": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 16,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S10": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 16,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S11": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 137,
+      "layer": 372,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S12": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 2049,
+      "layer": 2049,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S13": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 770,
+      "layer": 417,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S14": {
+      "selectionSize": 2,
+      "fit": [
+        641,
+        359
+      ],
+      "zoom": [
+        769,
+        431
+      ],
+      "pick": 482,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 2
+    },
+    "S15": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 417,
+      "layer": 1166,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S16": {
+      "selectionSize": 1,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 16,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S17": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 186,
+      "layer": 209,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S18": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 374,
+      "layer": 278,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S19": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 415,
+      "layer": 332,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S20": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 1205,
+      "layer": 1205,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S21": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 16,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S22": {
+      "selectionSize": 2,
+      "fit": [
+        639,
+        360
+      ],
+      "zoom": [
+        767,
+        432
+      ],
+      "pick": 16,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S23": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 229,
+      "layer": 229,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S24": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 133,
+      "layer": 131,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S25": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 346,
+      "layer": 346,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S26": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 1210,
+      "layer": 1210,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S27": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 1706,
+      "layer": 10859,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S28": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 77,
+      "layer": 16,
+      "matches": 5,
+      "axesMatched": 2
+    },
+    "S29": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 226,
+      "layer": 226,
+      "matches": 5,
+      "axesMatched": 1
+    },
+    "S30": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 173,
+      "layer": 149,
+      "matches": 5,
+      "axesMatched": 2
+    },
+    "S31": {
+      "selectionSize": 2,
+      "fit": [
+        640,
+        360
+      ],
+      "zoom": [
+        768,
+        432
+      ],
+      "pick": 314,
+      "layer": 314,
+      "matches": 5,
+      "axesMatched": 1
+    }
+  }
+}

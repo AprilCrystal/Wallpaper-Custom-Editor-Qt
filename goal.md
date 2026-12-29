@@ -4,7 +4,7 @@
 
 **首版必须能看见包内真实贴图，并能在画布上直接编辑图层。** 图层列表、属性面板、边框示意图或工坊封面都不能单独满足该要求。先验证文件结构，再实现编辑器。研究记录见 [结构报告](docs/structure.md)。
 
-**当前进度**　阶段 8 开发中。让画布内容直接接收原生点击与拖拽，Ctrl 加滚轮按指针位置缩放，区分壁纸交互与图层编辑。保留两套布局、手动指定播放器和统一的工具接口。
+**当前进度**　阶段 8 已交付 WPE 0.8.0 Windows x64 Release。两套布局均支持在画布内直接与 Wallpaper Engine 交互，在动态画面上多选、移动和撤销。左键编辑选中层，右键平移视角。共 55 个 CLI 和 MCP 工具。已完成 [31 包原生回归](docs/phase8-validation.json)，详见[阶段 8 验收与范围](docs/phase8.md)。
 
 阶段 7 已交付 WPE 0.7.0 Windows x64 Release。两套布局均可[从空白工程开始](docs/authoring.md)，导入 PNG、JPEG 或 BMP 并添加用户指定资产库中的原生效果。共 45 个 CLI 和 MCP 工具。新建、添加与撤销重做、导出和重开通过[31 包回归](docs/phase7-validation.json)。新建项目的打包、展开格式和无效果对照已在 Wallpaper Engine 实测，详见[阶段 7 验收与范围](docs/phase7.md)。
 
