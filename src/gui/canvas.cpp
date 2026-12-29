@@ -108,7 +108,8 @@ void Canvas::mousePressEvent(QMouseEvent *e)
     const bool toggle = e->modifiers().testFlag(Qt::ControlModifier);
     gesture = pan ? Gesture::Pan : toggle ? Gesture::None : handleAt(start);
     if (gesture == Gesture::None) {
-        const auto hit = current.pick(viewportTransform().inverted().map(start));
+        auto hit = current.pick(viewportTransform().inverted().map(start));
+        if (!toggle) hit=current.selectedGroup(hit,selected);
         if (picked && !current.layers.isEmpty()) picked(hit,toggle);
         if (toggle) return;
         if (selected != hit) return;

@@ -249,7 +249,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
         }
     }
     painter.end();
-    if (interactive) *interactive = std::move(layout);
+    if (interactive) { layout.includeGroupBounds(); *interactive = std::move(layout); }
     return {std::move(output).convertToFormat(QImage::Format_RGBA8888),
             {{"width", canvas.width()}, {"height", canvas.height()}, {"drawn", drawn},
              {"textures", drawn - solids - texts}, {"texts", texts}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},

@@ -191,6 +191,7 @@ Window::Window(QString style, QString mode)
     liveSurface->changed = [this] { nativeStatus(); };
     liveSurface->pick = [this](QPointF point,bool toggle) {
         auto hit=canvas->sceneLayout().pickLive(point,liveSurface->currentFrame());
+        if (!toggle && !hit.matched) hit.id=canvas->sceneLayout().selectedGroup(hit.id,selected);
         pickLayers(hit.id,toggle);
         if (hit.matched && hit.id==selected) {
             liveSurface->setHitOffset(hit.offset);
@@ -702,6 +703,9 @@ void Window::startNative(const QString &player)
             if (ticket != serial) return;
             if (!error.isEmpty()) { resumeView.reset(); stopNative(error); return; }
             try {
+                // Restore into the final content area, not the temporary loading layout.
+                busyBar->hide();
+                workspace->layout()->activate();
                 liveSurface->attach(target, sceneExtent, modeSwitch->currentIndex() == 1);
                 if (resumeView) {
                     liveSurface->restore(*resumeView);

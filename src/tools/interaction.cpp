@@ -205,7 +205,8 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         Layout layout;
         m_renderer->scene(64, {}, {}, &layout);
         const auto hit=layout.pickLive({x.toDouble(),y.toDouble()},m_surface->currentFrame());
-        const auto id=hit.id;
+        const auto id=(hit.matched || args.value("toggle").toBool()) ? hit.id :
+                      layout.selectedGroup(hit.id,m_selected);
         if (args.value("toggle").toBool() || !id || !selection().contains(*id))
             select(id,args.value("toggle").toBool());
         outline();

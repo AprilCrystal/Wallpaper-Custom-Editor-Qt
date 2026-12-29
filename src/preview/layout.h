@@ -52,6 +52,8 @@ struct Layout {
     qsizetype maskBytes = 0;
     const Layer &at(qint64 id) const;
     void update();
+    void includeGroupBounds();
+    scene::ObjectId selectedGroup(scene::ObjectId hit, scene::ObjectId selected) const;
     QList<qint64> moveRoots(const QList<qint64> &ids) const;
     void cacheImage(qint64 id, const QImage &image);
     scene::ObjectId pick(QPointF point) const;

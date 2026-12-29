@@ -952,6 +952,61 @@ private slots:
 #endif
     }
 
+    void layerMenu_data() { nativePreview_data(); }
+    void layerMenu()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        gui::Window w(layout,theme);
+        w.resize(1280,820);
+        w.show();
+        w.open(fixture(dir,true));
+        QTRY_VERIFY(!w.busy());
+        auto *c=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto trigger=[&](const char *name) {
+            auto *action=w.findChild<QAction *>(name);
+            QVERIFY2(action && action->isEnabled(),name);
+            action->trigger();
+            QTRY_VERIFY(!w.busy());
+        };
+        const auto original=w.image();
+        QTest::mouseClick(c->viewport(),Qt::LeftButton,{},c->mapFromScene(805,324));
+        trigger("layer_duplicate");
+        QVERIFY(c->selection());
+        const auto copy=c->selection()->id;
+        QVERIFY(copy>9);
+        QTest::mouseClick(c->viewport(),Qt::LeftButton,Qt::ControlModifier,c->mapFromScene(805,324));
+        // Re-select the overlapping original via the tree.
+        tree->setCurrentItem(tree->topLevelItem(1)->child(0));
+        for (QTreeWidgetItemIterator it(tree);*it;++it) {
+            if ((*it)->data(0,Qt::UserRole).toLongLong()!=copy) continue;
+            tree->scrollToItem(*it);
+            QTest::mouseClick(tree->viewport(),Qt::LeftButton,Qt::ControlModifier,tree->visualItemRect(*it).center());
+            break;
+        }
+        QCOMPARE(c->group.size(),2);
+        trigger("layer_group");
+        QVERIFY(c->selection());
+        const auto group=c->selection()->id;
+        QVERIFY(group>copy && !c->selection()->rect.isEmpty());
+        QCOMPARE(c->sceneLayout().at(3).object.value("parent").toInteger(),group);
+        trigger("layer_front");
+        QCOMPARE(c->sceneLayout().layers.last().id,copy);
+        trigger("layer_lock");
+        QVERIFY(c->sceneLayout().at(3).locked);
+        QVERIFY(!w.findChild<QAction *>("layer_delete")->isEnabled());
+        capture(w,"layers-"+layout);
+        trigger("layer_lock");
+        QVERIFY(!c->sceneLayout().at(copy).locked);
+        trigger("layer_delete");
+        QVERIFY(!c->sceneLayout().index.contains(3));
+        for (int i=0;i<6;++i) trigger("undo");
+        QCOMPARE(w.image(),original);
+        QVERIFY(!w.isWindowModified());
+    }
+
     void gestures_data() { nativePreview_data(); }
     void gestures()
     {
@@ -1270,6 +1325,41 @@ private slots:
             QCOMPARE(surface->zoom(),.8);
             QTest::qWait(200);
             capture(w,"edit-"+layout);
+            if (qEnvironmentVariable("WPE_TEST_HANDLES")=="1") {
+                auto *c=static_cast<gui::Canvas *>(canvas);
+                QVERIFY(c->selection());
+                const auto scale=c->selection()->pose.sx, angle=c->selection()->pose.rotation;
+                auto gesture=[&](int index, bool cancel) {
+                    const auto h=surface->handles();
+                    QCOMPARE(h.size(),6);
+                    auto ratio=surface->devicePixelRatioF();
+                    const auto center=(h[0]+h[2])/2/ratio;
+                    const auto from=(h[index]/ratio).toPoint();
+                    const auto to=index==5 ? from+QPoint(42,7) : (center+(from-center)*.76).toPoint();
+                    const auto token=surface->target().token;
+                    QTest::mousePress(surface,Qt::LeftButton,{},from);
+                    QMouseEvent move(QEvent::MouseMove,to,surface->mapToGlobal(to),Qt::NoButton,Qt::LeftButton,{});
+                    QApplication::sendEvent(surface,&move);
+                    if (cancel) QTest::keyClick(surface,Qt::Key_Escape);
+                    QTest::mouseRelease(surface,Qt::LeftButton,{},to);
+                    if (cancel) { QVERIFY(ready()); QCOMPARE(surface->target().token,token); }
+                    else QTRY_VERIFY_WITH_TIMEOUT(ready() && surface->target().token!=token,15000);
+                };
+                gesture(2,true);
+                gesture(2,false);
+                QVERIFY(c->selection() && std::abs(c->selection()->pose.sx/scale-.76)<.02);
+                gesture(5,false);
+                QVERIFY(c->selection() && std::abs(c->selection()->pose.rotation-angle)>2);
+                QTest::qWait(320);
+                capture(w,"handles-"+layout);
+                for (int i=0;i<2;++i) {
+                    auto token=surface->target().token;
+                    undo->trigger();
+                    QTRY_VERIFY_WITH_TIMEOUT(ready() && surface->target().token!=token,15000);
+                }
+                QCOMPARE(c->selection()->pose.sx,scale);
+                QCOMPARE(c->selection()->pose.rotation,angle);
+            }
             const auto beforePan=surface->viewport().content;
             const auto tokenBeforePan=surface->target().token;
             const QPoint by(20,-12);
@@ -1340,10 +1430,27 @@ private slots:
             auto *tree = w.findChild<QTreeWidget *>("layers");
             QTreeWidgetItem *image = nullptr;
             for (QTreeWidgetItemIterator item(tree); *item; ++item) {
-                if ((*item)->toolTip(0).contains("    image")) { image = *item; break; }
+                if ((*item)->toolTip(0).contains("    image")) {
+                    image=*item;
+                    if (!image->text(1).contains("锁")) break;
+                }
             }
             QVERIFY(image);
-            tree->setCurrentItem(image);
+            const auto imageID=image->data(0,Qt::UserRole).toLongLong();
+            auto *cv=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+            int unlocked=0;
+            while (cv->sceneLayout().at(imageID).locked) {
+                auto id=imageID;
+                while (!cv->sceneLayout().at(id).object.value("locktransforms").toBool())
+                    id=cv->sceneLayout().at(id).object.value("parent").toInteger();
+                for (QTreeWidgetItemIterator it(tree);*it;++it)
+                    if ((*it)->data(0,Qt::UserRole).toLongLong()==id) {tree->setCurrentItem(*it);break;}
+                w.findChild<QAction *>("layer_lock")->trigger();
+                QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),120000);
+                QVERIFY(++unlocked<=cv->sceneLayout().layers.size());
+            }
+            for (QTreeWidgetItemIterator it(tree);*it;++it)
+                if ((*it)->data(0,Qt::UserRole).toLongLong()==imageID) {tree->setCurrentItem(*it);break;}
             auto *x = w.findChild<QDoubleSpinBox *>("layerX");
             const auto oldX = x->value();
             x->setValue(oldX + 1);
@@ -1354,6 +1461,10 @@ private slots:
             w.findChild<QAction *>("undo")->trigger();
             QTRY_VERIFY_WITH_TIMEOUT(!w.busy(), 120000);
             QCOMPARE(x->value(), oldX);
+            while (unlocked-->0) {
+                w.findChild<QAction *>("undo")->trigger();
+                QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),120000);
+            }
             QVERIFY(!w.isWindowModified());
             ++scenes;
         }

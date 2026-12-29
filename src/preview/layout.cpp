@@ -201,6 +201,34 @@ scene::ObjectId Layout::pick(QPointF point) const
     return {};
 }
 
+void Layout::includeGroupBounds()
+{
+    // Parent-local extents are only for editing. Don't put proxy geometry
+    // into the document or synthesize a drawable for an empty group.
+    for (auto it=hierarchy.crbegin();it!=hierarchy.crend();++it) {
+        const auto &child=layers.at(*it);
+        int p=index.value(child.object.value("parent").toInteger(-1),-1);
+        if (p<0 || !child.visible || child.rect.isEmpty()) continue;
+        auto &parent=layers[p];
+        if (!parent.proxy.isNull() || parent.object.contains("image") || parent.object.contains("text")) continue;
+        const auto reflect=QTransform::fromScale(1,-1);
+        parent.rect=parent.rect.united((reflect*child.pose.matrix()*reflect).mapRect(child.rect));
+    }
+}
+
+scene::ObjectId Layout::selectedGroup(scene::ObjectId hit, scene::ObjectId selected) const
+{
+    if (!selected || !hit || !index.contains(*selected)) return hit;
+    const auto &group=at(*selected);
+    if (group.locked || group.rect.isEmpty() || !group.proxy.isNull()) return hit;
+    for (int i=index.value(*hit,-1); i>=0;) {
+        auto parent=layers.at(i).object.value("parent").toInteger(-1);
+        if (parent==*selected) return selected;
+        i=index.value(parent,-1);
+    }
+    return hit;
+}
+
 QList<qint64> Layout::moveRoots(const QList<qint64> &ids) const
 {
     QSet<qint64> included(ids.begin(),ids.end());

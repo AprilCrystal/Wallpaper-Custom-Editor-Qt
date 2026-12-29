@@ -27,13 +27,23 @@ void Guides::prepare(const Layout &layout, scene::ObjectId selected, const QList
     if (!selected || !layout.index.contains(*selected)) return;
     QSet<qint64> chosen(group.begin(),group.end());
     chosen.insert(*selected);
+    // A computed group bound depends on its children. Never snap a child
+    // against a bounding box that will move with it.
+    QSet<qint64> ancestors;
+    for (auto id : chosen) {
+        while (layout.index.contains(id)) {
+            id=layout.at(id).object.value("parent").toInteger(-1);
+            if (id<0 || ancestors.contains(id)) break;
+            ancestors.insert(id);
+        }
+    }
     auto moving = chosen;
     for (const auto i : layout.hierarchy) {
         const auto &layer = layout.layers[i];
         const QRectF bounds = layer.imageMatrix().mapRect(layer.rect);
         if (chosen.contains(layer.id)) subject = subject.united(bounds);
         else if (moving.contains(layer.object.value("parent").toInteger(-1))) moving.insert(layer.id);
-        else if (layer.visible && layer.opacity > 0 && !bounds.isEmpty() &&
+        else if (!ancestors.contains(layer.id) && layer.visible && layer.opacity > 0 && !bounds.isEmpty() &&
                  bounds.intersects(QRectF(QPointF(),scene))) peers.append(bounds);
     }
 }
