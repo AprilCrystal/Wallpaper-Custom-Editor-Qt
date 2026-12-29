@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "gui/livesurface.h"
 #include "scene/authoring.h"
 #include <QAction>
 #include <QCheckBox>
@@ -26,6 +27,9 @@
 #include <QtTest>
 #include <cmath>
 #include <cstring>
+#ifdef Q_OS_WIN
+#include "native_mouse.h"
+#endif
 
 using namespace wpe;
 namespace {
@@ -826,6 +830,106 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void nativeInput_data() { nativePreview_data(); }
+
+    void nativeInput()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("Windows only");
+#else
+        const auto fixture = qEnvironmentVariable("WPE_TEST_DRAG_FIXTURE");
+        if (qEnvironmentVariable("WPE_TEST_POINTER") != "1" || fixture.isEmpty())
+            QSKIP("Opt in with a dedicated two-marker native input fixture and WPE_TEST_POINTER=1");
+        QFETCH(QString, layout);
+        QFETCH(QString, theme);
+        gui::Window w(layout,theme);
+        w.resize(1120,740);
+        w.show();
+        w.open(fixture);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        auto *view = static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        auto cleanup = qScopeGuard([&] { if (w.nativeActive()) w.stopNative(); });
+        w.startNative(qEnvironmentVariable("WPE_TEST_PLAYER"));
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("nativeAligned").toBool() && hasContent(w.image()),15000);
+        QTest::qWait(250);
+        w.raise();
+        w.activateWindow();
+        QTest::qWait(150);
+        TestPointer mouse(*view);
+        QVERIFY(mouse.activate());
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct(),2500);
+        QTest::qWait(320);
+        qInfo() << "before" << view->state();
+        QVERIFY(view->state().value("wheel").toBool());
+        const auto token = view->target().token;
+        const auto lamp = [&] { return QPoint(w.image().width()*25/96,w.image().height()/2); };
+        QCOMPARE(w.image().pixelColor(lamp()).name(),QString("#ff0000"));
+        QVERIFY(mouse.move(mouse.origin()+lamp()));
+        QVERIFY(mouse.click());
+        QTest::qWait(200);
+        qInfo() << "first click" << w.image().pixelColor(lamp()) << view->state();
+        QCOMPARE(w.image().pixelColor(lamp()).name(),QString("#00ff00"));
+        QCOMPARE(view->state().value("clicks").toInt(),1);
+        QVERIFY(mouse.wheel(120));
+        QTest::qWait(350);
+        qInfo() << "wheel" << view->state();
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct(),3000);
+        QCOMPARE(view->zoom(),1.2);
+        const auto from = markerCenter(w.image());
+        QVERIFY(from.x()>0);
+        const auto center = mouse.origin()+from;
+        QVERIFY(mouse.move(center,100));
+        QVERIFY(mouse.click() && mouse.click());
+        QTest::qWait(550);
+        QVERIFY(mouse.button(true));
+        const QPoint step(-8,4);
+        for (int i=1;i<=12;++i) {
+            QVERIFY(mouse.move(center+step*i,30));
+            if (i==6) QVERIFY(mouse.wheel(120));
+        }
+        QTest::qWait(220);
+        const auto held = markerCenter(w.image());
+        QVERIFY(mouse.button(false));
+        QVERIFY(mouse.move(center+QPoint(0,-90)));
+        QTest::qWait(300);
+        const auto released = markerCenter(w.image());
+        qInfo() << "drag" << from << held << released << view->state();
+        QVERIFY((held-from-step*12).manhattanLength()<=2);
+        QCOMPARE(held,released);
+        QCOMPARE(view->state().value("drags").toInt(),1);
+        QCOMPARE(view->zoom(),1.2);
+        QVERIFY(mouse.wheel(-120));
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && qAbs(view->zoom()-1.)<1e-6,3000);
+        QVERIFY(mouse.move(mouse.origin()+QPoint(w.image().width()/2,w.image().height()/2)));
+        QVERIFY(mouse.wheel(-120) && mouse.wheel(-120));
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && qAbs(view->zoom()-1./1.44)<1e-6,3000);
+        QVERIFY(mouse.wheel(120) && mouse.wheel(120));
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && qAbs(view->zoom()-1.)<1e-6,3000);
+        QCOMPARE(view->target().token,token);
+        QVERIFY(!w.isWindowModified());
+        QVERIFY(mouse.restore());
+        w.stopNative();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive(),15000);
+#endif
+    }
+
+    void nativeGeometry()
+    {
+        gui::Viewport v;
+        v.scene = {3840,2160};
+        v.fit({640,360});
+        const QPoint anchor(360,180);
+        const auto center = v.map(anchor);
+        for (double factor : {1.2, 1., 1./1.2, 1., 4., .25}) {
+            v.setZoom(factor,anchor);
+            QVERIFY((v.map(anchor)-center).manhattanLength() < 5);
+            QVERIFY(QRect({},v.area).contains(v.visible()));
+        }
+        v.fit({1600,900});
+        v.setZoom(4.,v.content.center());
+        QCOMPARE(v.content.width(),3072);
+    }
+
     void nativePreview()
     {
         QFETCH(QString, layout);
@@ -849,7 +953,7 @@ private slots:
         const auto original = w.image();
         QVERIFY(!original.isNull());
         auto *canvas = w.findChild<QGraphicsView *>("canvas");
-        auto *surface = w.findChild<QWidget *>("nativeSurface");
+        auto *surface = static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
         auto *toggle = w.findChild<QPushButton *>("nativeToggle");
         auto *play = w.findChild<QAction *>("nativeToggleAction");
         auto *focus = w.findChild<QAction *>("nativeFocus");
@@ -867,7 +971,20 @@ private slots:
         QVERIFY(!save->isEnabled() && !focus->isEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() || hasContent(w.image()), 60000);
         QVERIFY2(w.nativeActive(), qPrintable(status->text()));
-        QTRY_VERIFY_WITH_TIMEOUT(surface->property("nativeAligned").toBool(), 10000);
+        const auto ready = [&] { return surface->property("nativeAligned").toBool(); };
+        w.raise();
+        w.activateWindow();
+        QTest::qWait(250);
+        QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
+#ifdef Q_OS_WIN
+        if (qEnvironmentVariable("WPE_TEST_POINTER") == "1") {
+            TestPointer pointer(*surface);
+            QVERIFY(pointer.activate());
+            qInfo() << "input" << surface->state();
+            QTRY_VERIFY_WITH_TIMEOUT(surface->direct(), 2000);
+        }
+#endif
+        qInfo() << "stable" << surface->state() << w.image().size() << surface->size();
         QVERIFY(surface->isVisible() && !canvas->isVisible());
         QVERIFY(toggle->isEnabled() && play->isEnabled() && focus->isEnabled());
         QVERIFY(!save->isEnabled() && !w.isWindowModified());
@@ -879,8 +996,8 @@ private slots:
         const auto area = surface->size() * surface->devicePixelRatioF();
         QCOMPARE(drawn.size(), area);
         QVERIFY(frame.width() <= area.width() && frame.height() <= area.height());
-        const auto crop = drawn.copy((area.width() - frame.width()) / 2, (area.height() - frame.height()) / 2,
-                                     frame.width(), frame.height());
+        QCOMPARE(surface->viewport().content.size(), frame.size());
+        const auto crop = drawn.copy(surface->viewport().content);
         comparePixels(frame, crop);
         const auto png = Preview{frame, {}}.png();
         comparePixels(frame, QImage::fromData(png, "PNG"));
@@ -892,23 +1009,49 @@ private slots:
         const auto before = w.size();
         w.resize(880, 590);
         QTRY_VERIFY_WITH_TIMEOUT(w.image().width() < frame.width()
-                                 && surface->property("nativeAligned").toBool(), 15000);
+                                 && ready(), 15000);
+        qInfo() << "resized" << surface->state() << w.image().size() << surface->size();
         const auto smaller = w.image();
         const auto reduced = surface->grab().toImage();
-        comparePixels(smaller, reduced.copy((reduced.width() - smaller.width()) / 2,
-                                           (reduced.height() - smaller.height()) / 2,
-                                           smaller.width(), smaller.height()));
+        comparePixels(smaller, reduced.copy(surface->viewport().content));
         w.resize(before);
         QTRY_VERIFY_WITH_TIMEOUT(w.image().size() == frame.size()
-                                 && surface->property("nativeAligned").toBool(), 15000);
+                                 && ready(), 15000);
 
+        if (qEnvironmentVariable("WPE_TEST_EDIT") == "1") {
+            auto *modes = w.findChild<QComboBox *>("nativeModeSwitch");
+            QVERIFY(modes && modes->isEnabled());
+            modes->setCurrentIndex(1);
+            QVERIFY(surface->editing() && !surface->direct() && !focus->isEnabled());
+            surface->zoomTo(.8);
+            QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
+            auto at = surface->rect().center();
+            QTest::mousePress(surface,Qt::LeftButton,Qt::NoModifier,at);
+            QTest::mouseRelease(surface,Qt::LeftButton,Qt::NoModifier,at+QPoint(37,-19));
+            auto *undo = w.findChild<QAction *>("undo");
+            auto *redo = w.findChild<QAction *>("redo");
+            QTRY_VERIFY_WITH_TIMEOUT(w.isWindowModified() && ready() && undo->isEnabled(),12000);
+            QVERIFY(surface->editing() && !surface->direct());
+            QCOMPARE(surface->zoom(),.8);
+            QTest::qWait(200);
+            capture(w,"edit-"+layout);
+            undo->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.isWindowModified() && ready() && redo->isEnabled(),12000);
+            redo->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(w.isWindowModified() && ready() && undo->isEnabled(),12000);
+            undo->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.isWindowModified() && ready() && redo->isEnabled(),12000);
+            QCOMPARE(surface->zoom(),.8);
+            modes->setCurrentIndex(0);
+            QVERIFY(!surface->editing());
+        }
         if (layout == "studio") w.stopNative();
         else toggle->click();
         QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(), 30000);
         QVERIFY(!surface->isVisible() && canvas->isVisible());
         QVERIFY(save->isEnabled() && toggle->isEnabled() && play->isEnabled() && !focus->isEnabled());
         QVERIFY(!w.isWindowModified() && !w.findChild<QAction *>("undo")->isEnabled());
-        QCOMPARE(status->text(), initialStatus);
+        if (qEnvironmentVariable("WPE_TEST_EDIT") != "1") QCOMPARE(status->text(), initialStatus);
         QCOMPARE(w.image(), original);
         QCOMPARE(canvas->transform(), zoom);
         w.findChild<QPushButton *>("plus")->click();

@@ -124,7 +124,7 @@ struct LiveSurface::Bridge {
     HRGN saved = nullptr;
     bool clipping = false, sizing = false;
     std::optional<QPoint> pressed;
-    qint64 retry = 0;
+    qint64 retry = 0, transfer = 0;
 
     Bridge()
     {
@@ -156,9 +156,24 @@ struct LiveSurface::Bridge {
                !QApplication::activeModalWidget() && !sizing && !IsIconic(root);
     }
 
+    // While Windows transfers first-click activation between processes,
+    // GetForegroundWindow can briefly return NULL. Preserve the existing
+    // guarded opening only during a press, never create one in this state.
+    bool transferring()
+    {
+        if (!open || GetForegroundWindow() || (!transfer && !dragging()) || sizing ||
+            QApplication::activePopupWidget() || QApplication::activeModalWidget()) {
+            transfer = 0;
+            return false;
+        }
+        if (!transfer) transfer = ticks();
+        return ticks() - transfer < 1500000;
+    }
+
     void cover()
     {
         listen(false);
+        transfer = 0;
         pressed.reset();
         if (!open) return;
         open = false;
@@ -253,7 +268,8 @@ struct LiveSurface::Bridge {
             mapping.fit(area.size());
             if (factor != 1) mapping.setZoom(factor,mapping.content.center());
         }
-        if (wheel && !dragging() && foreground()) {
+        if (dragging() || !foreground() || editing) wheel = 0;
+        if (wheel) {
             const int steps = std::exchange(wheel, 0);
             mapping.setZoom(mapping.zoom * std::pow(1.2, steps / 120.), anchor - area.topLeft());
         }
@@ -265,7 +281,9 @@ struct LiveSurface::Bridge {
             return;
         }
         aligned = timestamp > after && frame == wanted.size() && ticks() - timestamp < 15000000;
-        if (!aligned || !foreground() || editing) {
+        const bool active = foreground();
+        if (active) transfer = 0;
+        if (!aligned || editing || (!active && !transferring())) {
             if (open) park();
             return;
         }
@@ -301,6 +319,7 @@ void LiveSurface::attach(NativeTarget target, QSize scene, bool edit)
     auto &b = *bridge;
     b.target = std::move(target);
     editMode = edit;
+    if (scene.isEmpty()) throw pkg::Error("Cannot preview an empty scene extent");
     geometry.scene = scene;
 #ifdef Q_OS_WIN
     b.root = reinterpret_cast<HWND>(window()->winId());
@@ -387,6 +406,7 @@ void LiveSurface::restore(const Viewport &saved)
     notify();
 }
 
+NativeTarget LiveSurface::target() const { return bridge ? bridge->target : NativeTarget{}; }
 bool LiveSurface::direct() const { return bridge && bridge->open; }
 
 QJsonObject LiveSurface::state() const
@@ -445,13 +465,13 @@ bool LiveSurface::nativeEventFilter(const QByteArray &, void *message, qintptr *
     if (msg->message == WM_ENTERSIZEMOVE) b.sizing = true;
     if (msg->message == WM_EXITSIZEMOVE) b.sizing = false;
     if (msg->message == WM_ENTERSIZEMOVE || msg->message == WM_DPICHANGED ||
-        msg->message == WM_SHOWWINDOW && !msg->wParam ||
+        (msg->message == WM_SHOWWINDOW && !msg->wParam) ||
         (msg->message == WM_WINDOWPOSCHANGING &&
             (~reinterpret_cast<WINDOWPOS *>(msg->lParam)->flags & (SWP_NOMOVE | SWP_NOSIZE)))) {
         QScopedValueRollback block(b.busy, true);
         if (b.open) b.park();
     }
-    if (msg->message != WM_INPUT || !b.open || !b.registered || !b.foreground()) return false;
+    if (msg->message != WM_INPUT || !b.open || !b.registered || (!b.foreground() && !b.transferring())) return false;
     POINT mouse{};
     if (!GetCursorPos(&mouse)) return false;
     const QPoint point(mouse.x, mouse.y);

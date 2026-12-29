@@ -30,6 +30,7 @@ public:
     void resetZoom();
     QJsonObject state() const;
     bool direct() const;
+    NativeTarget target() const;
     bool editing() const { return editMode; }
     double zoom() const { return geometry.zoom; }
     Viewport viewport() const { return geometry; }

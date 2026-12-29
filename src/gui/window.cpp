@@ -1323,7 +1323,7 @@ void Window::updateActions()
     nativeToggle->setAccessibleName(caption);
     nativeToggle->setToolTip(nativeMode ? tr("返回静态编辑  F5 或 Esc") :
         editor->hasDraft() ? tr("请先应用文本  Ctrl+Enter") : tr("使用 Wallpaper Engine 播放当前场景  F5"));
-    nativeFocus->setEnabled(nativeMode && !stopping && !liveFrame.pixels.isNull());
+    nativeFocus->setEnabled(nativeMode && !stopping && !liveFrame.pixels.isNull() && !liveSurface->editing());
     playerAction->setEnabled(!nativeMode);
     clearPlayer->setEnabled(!nativeMode && !playerPath.isEmpty());
     clearPlayer->setToolTip(playerPath.toHtmlEscaped());
