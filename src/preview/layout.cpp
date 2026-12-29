@@ -199,6 +199,32 @@ scene::ObjectId Layout::pick(QPointF point) const
     return {};
 }
 
+QList<qint64> Layout::moveRoots(const QList<qint64> &ids) const
+{
+    QSet<qint64> included(ids.begin(),ids.end());
+    for (auto id : ids) at(id);
+    QList<qint64> roots;
+    for (int i : hierarchy) {
+        const auto &l = layers[i];
+        if (included.contains(l.object.value("parent").toInteger(-1))) included.insert(l.id);
+        else if (included.contains(l.id)) roots.append(l.id);
+    }
+    return roots;
+}
+
+void moveLayers(scene::Document &doc, const QList<qint64> &ids, QPointF delta)
+{
+    if (delta.isNull()) return;
+    const auto layout = Layout::from(doc);
+    QMap<qint64,QJsonObject> fields;
+    for (auto id : layout.moveRoots(ids)) {
+        const auto &layer = layout.at(id);
+        const auto next = layer.pose.origin + layer.localDelta(delta);
+        fields.insert(id,layer.pose.updated(layer.object,{{"x",next.x()},{"y",next.y()}}));
+    }
+    doc.setLayerGroup(fields);
+}
+
 QJsonObject editLayer(scene::Document &doc, qint64 id, const QJsonObject &args)
 {
     const auto layout = Layout::from(doc);

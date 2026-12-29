@@ -15,6 +15,8 @@ struct Viewport {
     double zoom = 1;
     void fit(QSize viewport);
     void setZoom(double factor, QPoint point);
+    void pan(QPoint shift);
+    void wheel(int angle, Qt::KeyboardModifiers modifiers, QPoint point, double ratio);
     QPointF map(QPointF point) const;
     QRect visible() const { return content.intersected(QRect({}, area)); }
 };
@@ -29,6 +31,7 @@ public:
     void setEditing(bool edit);
     void zoomTo(double factor, QPoint anchor = {-1, -1});
     void resetZoom();
+    void pan(QPoint offset);
     QJsonObject state() const;
     bool direct() const;
     NativeTarget target() const;
@@ -39,7 +42,8 @@ public:
     void setSelection(QPolygonF polygon);
     Guides guides;
     double viewScale() const { return geometry.content.width()/devicePixelRatioF()/qMax(1,geometry.scene.width()); }
-    std::function<void(QPointF)> pick;
+    QList<QPolygonF> extra;
+    std::function<void(QPointF,bool)> pick;
     std::function<void(QPointF)> moveBy;
     std::function<void()> changed;
     QColor backdrop{32,35,38};
@@ -50,6 +54,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *) override;
     void mouseReleaseEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
     void hideEvent(QHideEvent *) override;
     bool nativeEventFilter(const QByteArray &, void *, qintptr *) override;
 
@@ -62,6 +67,7 @@ private:
     qint64 timestamp = 0;
     bool editMode = false, moving = false;
     QPointF start, delta;
+    std::optional<QPoint> rightDrag;
     GuideMove guideMove;
     QPolygonF selection;
     void sync();

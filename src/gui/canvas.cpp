@@ -74,7 +74,7 @@ const Layer *Canvas::selection() const
 QPolygonF Canvas::handles() const
 {
     const auto *l = selection();
-    if (!l || l->rect.isEmpty() || !l->visible || !l->world.isInvertible()) return {};
+    if (group.size()>1 || !l || l->rect.isEmpty() || !l->visible || !l->world.isInvertible()) return {};
     const auto matrix = l->imageMatrix() * viewportTransform();
     auto points = matrix.map(QPolygonF(l->rect)).mid(0, 4);
     const auto middle = (points.at(0) + points.at(1)) / 2;
@@ -100,15 +100,17 @@ Canvas::Gesture Canvas::handleAt(QPointF pos) const
 void Canvas::mousePressEvent(QMouseEvent *e)
 {
     if (locked || m_item->pixmap().isNull() || gesture != Gesture::None) return;
-    const bool pan = e->button() == Qt::MiddleButton || e->modifiers().testFlag(Qt::AltModifier);
+    const bool pan = e->button() == Qt::RightButton || e->button() == Qt::MiddleButton || e->modifiers().testFlag(Qt::AltModifier);
     if (!pan && e->button() != Qt::LeftButton) return;
     pressed = e->button();
     setFocus(Qt::MouseFocusReason);
     start = e->position();
-    gesture = pan ? Gesture::Pan : handleAt(start);
+    const bool toggle = e->modifiers().testFlag(Qt::ControlModifier);
+    gesture = pan ? Gesture::Pan : toggle ? Gesture::None : handleAt(start);
     if (gesture == Gesture::None) {
         const auto hit = current.pick(viewportTransform().inverted().map(start));
-        if (picked && !current.layers.isEmpty()) picked(hit);
+        if (picked && !current.layers.isEmpty()) picked(hit,toggle);
+        if (toggle) return;
         if (selected != hit) return;
         gesture = hit ? Gesture::Move : Gesture::Pan;
     }
@@ -119,7 +121,15 @@ void Canvas::mousePressEvent(QMouseEvent *e)
     const auto *layer = selection();
     if (!layer || !layer->parent.isInvertible()) { gesture = Gesture::None; return; }
     if (gesture == Gesture::Move) {
-        guides.prepare(current, selected);
+        guides.prepare(current,selected,group);
+        origins.clear();
+        if (group.size()>1) {
+            for (auto id : current.moveRoots(group)) {
+                const auto &member = current.at(id);
+                if (!member.parent.isInvertible()) { gesture = Gesture::None; return; }
+                origins.insert(id,member.pose);
+            }
+        }
         guideMove = {};
     }
     initial = layer->pose;
@@ -134,13 +144,20 @@ void Canvas::previewGesture(QPointF pos)
     auto &layer = current.layers[current.index.value(*selected)];
     const auto relative = [&](QPointF v) { return layer.localDelta(v / transform().m11()); };
     auto pose = initial;
+    if (gesture==Gesture::Move)
+        for (auto it=origins.cbegin();it!=origins.cend();++it)
+            current.layers[current.index.value(it.key())].pose=it.value();
     pending = {};
     guideMove = {};
     if (pos != start) {
         if (gesture == Gesture::Move) {
             guideMove = guides.move((pos-start)/transform().m11(),transform().m11());
             const auto delta = guideMove.delta;
-            pose.origin += layer.localDelta(delta);
+            if (origins.isEmpty()) pose.origin += layer.localDelta(delta);
+            else for (auto id : origins.keys()) {
+                auto &member = current.layers[current.index.value(id)];
+                member.pose.origin += member.localDelta(delta);
+            }
             if (!delta.isNull()) pending = {{"dx", delta.x()}, {"dy", delta.y()}};
         } else {
             const QPointF a = relative(start - anchor), b = relative(pos - anchor);
@@ -157,7 +174,7 @@ void Canvas::previewGesture(QPointF pos)
             }
         }
     }
-    layer.pose = pose;
+    if (gesture!=Gesture::Move || origins.isEmpty()) layer.pose = pose;
     current.update();
     m_item->setVisible(pending.isEmpty());
     if (live) live(layer);
@@ -169,9 +186,7 @@ void Canvas::mouseMoveEvent(QMouseEvent *e)
     if (locked) return;
     const auto pos = e->position();
     if (gesture == Gesture::Pan) {
-        const auto offset = (start - pos).toPoint();
-        horizontalScrollBar()->setValue(horizontalScrollBar()->value() + offset.x());
-        verticalScrollBar()->setValue(verticalScrollBar()->value() + offset.y());
+        pan((pos-start).toPoint());
         start = pos;
     } else if (gesture != Gesture::None) {
         previewGesture(pos);
@@ -228,6 +243,7 @@ void Canvas::fit()
     const auto scale = qMin((viewport()->width() - 64.) / size.width(),
                             (viewport()->height() - 64.) / size.height());
     setTransform(QTransform::fromScale(qMax(.001, scale), qMax(.001, scale)));
+    extendScene();
     centerOn(m_item);
     if (zoomChanged) zoomChanged(qMax(1, qRound(transform().m11() * devicePixelRatioF() * 100)), true);
 }
@@ -238,6 +254,7 @@ void Canvas::zoom(double factor, bool absolute)
     m_fit = false;
     const auto scale = qBound(.005, absolute ? factor : transform().m11() * factor * devicePixelRatioF(), 32.);
     setTransform(QTransform::fromScale(scale / devicePixelRatioF(), scale / devicePixelRatioF()));
+    extendScene();
     if (zoomChanged) zoomChanged(qRound(scale * 100), false);
 }
 
@@ -247,10 +264,43 @@ void Canvas::resizeEvent(QResizeEvent *event)
     if (m_fit) fit();
 }
 
+void Canvas::extendScene()
+{
+    const double margin = qMax(viewport()->width(),viewport()->height()) / transform().m11();
+    setSceneRect(m_item->boundingRect().adjusted(-margin,-margin,margin,margin));
+}
+
+void Canvas::pan(QPoint delta)
+{
+    if (m_item->pixmap().isNull() || delta.isNull()) return;
+    m_fit=false;
+    const auto box=viewportTransform().mapRect(m_item->boundingRect());
+    auto slide=[](QScrollBar *bar,int amount,double start,double length,int view) {
+        const double edge=std::min({32.,length/2.,view/2.});
+        const int offset=qRound(qBound(edge-start-length,double(amount),view-edge-start));
+        bar->setValue(bar->value()-offset);
+    };
+    slide(horizontalScrollBar(),delta.x(),box.x(),box.width(),viewport()->width());
+    slide(verticalScrollBar(),delta.y(),box.y(),box.height(),viewport()->height());
+    if (zoomChanged) zoomChanged(qRound(transform().m11()*devicePixelRatioF()*100),false);
+}
+
 void Canvas::wheelEvent(QWheelEvent *event)
 {
     if (gesture != Gesture::None) return;
-    zoom(std::pow(1.2, event->angleDelta().y() / 120.));
+    const auto mods=event->modifiers();
+    const auto angle=event->angleDelta();
+    if (mods.testFlag(Qt::ControlModifier)) {
+        const auto point=event->position();
+        const auto fixed=viewportTransform().inverted().map(point);
+        zoom(std::pow(1.2,angle.y()/120.));
+        pan((point-viewportTransform().map(fixed)).toPoint());
+    } else {
+        QPoint shift=event->pixelDelta();
+        if (shift.isNull()) shift=(QPointF(angle)*.4).toPoint();
+        if (mods.testFlag(Qt::AltModifier) && shift.y()) shift={shift.y(),0};
+        pan(shift);
+    }
     event->accept();
 }
 
@@ -291,6 +341,17 @@ void Canvas::drawForeground(QPainter *p, const QRectF &)
     p->resetTransform();
     guides.paint(*p,viewportTransform().mapRect(QRectF(QPointF(),current.size)),1,
                  gesture==Gesture::Move ? &guideMove : nullptr);
+    if (group.size()>1) {
+        p->setBrush(Qt::NoBrush);
+        for (auto id : group) if (current.index.contains(id)) {
+            const auto &member=current.at(id);
+            p->setPen(QPen(QColor(28,45,62,200),3));
+            const auto poly=(member.imageMatrix()*viewportTransform()).map(QPolygonF(member.rect));
+            p->drawPolygon(poly);
+            p->setPen(QPen(QColor("#9ad1ff"),1.5));
+            p->drawPolygon(poly);
+        }
+    }
     const auto points = handles();
     if (!points.isEmpty()) {
         p->setRenderHint(QPainter::Antialiasing);

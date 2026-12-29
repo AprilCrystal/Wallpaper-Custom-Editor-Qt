@@ -19,17 +19,19 @@ QJsonObject GuideMove::json() const
     return result;
 }
 
-void Guides::prepare(const Layout &layout, scene::ObjectId selected)
+void Guides::prepare(const Layout &layout, scene::ObjectId selected, const QList<qint64> &group)
 {
     scene = layout.size;
     peers.clear();
     subject = {};
     if (!selected || !layout.index.contains(*selected)) return;
-    QSet<qint64> moving{*selected};
+    QSet<qint64> chosen(group.begin(),group.end());
+    chosen.insert(*selected);
+    auto moving = chosen;
     for (const auto i : layout.hierarchy) {
         const auto &layer = layout.layers[i];
         const QRectF bounds = layer.imageMatrix().mapRect(layer.rect);
-        if (layer.id == *selected) subject = bounds;
+        if (chosen.contains(layer.id)) subject = subject.united(bounds);
         else if (moving.contains(layer.object.value("parent").toInteger(-1))) moving.insert(layer.id);
         else if (layer.visible && layer.opacity > 0 && !bounds.isEmpty() &&
                  bounds.intersects(QRectF(QPointF(),scene))) peers.append(bounds);

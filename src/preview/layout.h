@@ -45,10 +45,12 @@ struct Layout {
     qsizetype maskBytes = 0;
     const Layer &at(qint64 id) const;
     void update();
+    QList<qint64> moveRoots(const QList<qint64> &ids) const;
     void cacheImage(qint64 id, const QImage &image);
     scene::ObjectId pick(QPointF point) const;
 };
 QJsonValue plain(QJsonValue v);
 QRectF layerBounds(const QJsonObject &obj, QSize native);
+void moveLayers(scene::Document &doc, const QList<qint64> &ids, QPointF delta);
 QJsonObject editLayer(scene::Document &doc, qint64 id, const QJsonObject &args);
 } // namespace wpe

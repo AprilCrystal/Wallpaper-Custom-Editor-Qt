@@ -35,10 +35,29 @@ void Viewport::setZoom(double factor, QPoint point)
     auto position = [&](int anchor, int last, int oldLength, int length, int view) {
         const int start = anchor - qRound(double(last) * length / oldLength);
         // Keep the point stable, while keeping the scaled scene reachable.
-        return qBound(qMin(0, view - length), start, qMax(0, view - length));
+        const int edge = std::min({32,view/2,length/2});
+        return qBound(edge-length,start,view-edge);
     };
     content = QRect({position(point.x(), before.x(), content.width(), size.width(), area.width()),
                      position(point.y(), before.y(), content.height(), size.height(), area.height())}, size);
+}
+
+void Viewport::pan(QPoint shift)
+{
+    if (content.isEmpty()) return;
+    const auto edge = QSize(48,48).boundedTo(area/2).boundedTo(content.size()/2);
+    const auto next = content.topLeft()+shift;
+    content.moveTo(qBound(edge.width()-content.width(),next.x(),area.width()-edge.width()),
+                   qBound(edge.height()-content.height(),next.y(),area.height()-edge.height()));
+}
+
+void Viewport::wheel(int angle, Qt::KeyboardModifiers modifiers, QPoint point, double ratio)
+{
+    if (modifiers.testFlag(Qt::ControlModifier)) setZoom(zoom*std::pow(1.2,angle/120.),point);
+    else {
+        const int pixels=qRound(angle*.4*ratio);
+        pan(modifiers.testFlag(Qt::AltModifier) ? QPoint(pixels,0) : QPoint(0,pixels));
+    }
 }
 
 QPointF Viewport::map(QPointF point) const
@@ -111,8 +130,7 @@ bool dragging()
 struct LiveSurface::Bridge {
     NativeTarget target;
     bool open = false, registered = false, busy = false, aligned = false;
-    int wheel = 0;
-    QPoint anchor;
+    std::optional<QPoint> right;
     QRect placed, visible;
     qint64 after = 0;
     int clicks = 0, drags = 0;
@@ -268,10 +286,17 @@ struct LiveSurface::Bridge {
             mapping.fit(area.size());
             if (factor != 1) mapping.setZoom(factor,mapping.content.center());
         }
-        if (dragging() || !foreground() || editing) wheel = 0;
-        if (wheel) {
-            const int steps = std::exchange(wheel, 0);
-            mapping.setZoom(mapping.zoom * std::pow(1.2, steps / 120.), anchor - area.topLeft());
+        if (right) {
+            POINT p{};
+            if (!(GetAsyncKeyState(VK_RBUTTON)<0) || !foreground() || editing || !GetCursorPos(&p)) right.reset();
+            else {
+                const QPoint pos(p.x,p.y);
+                if (!area.contains(pos) || (hit(pos)!=root && hit(pos)!=player)) right.reset();
+                else {
+                    mapping.pan(pos-*right);
+                    right=pos;
+                }
+            }
         }
         const auto wanted = mapping.content.translated(area.topLeft());
         const auto clip = area.intersected(wanted);
@@ -302,6 +327,7 @@ struct LiveSurface::Bridge {
 LiveSurface::LiveSurface(QWidget *parent) : QWidget(parent)
 {
     setObjectName("nativeSurface");
+    setFocusPolicy(Qt::StrongFocus);
     setAccessibleName(tr("Wallpaper Engine 原生画布"));
     setAttribute(Qt::WA_OpaquePaintEvent);
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
@@ -320,6 +346,7 @@ void LiveSurface::attach(NativeTarget target, QSize scene, bool edit)
     b.target = std::move(target);
     editMode = edit;
     if (scene.isEmpty()) throw pkg::Error("Cannot preview an empty scene extent");
+    if (edit) setFocus();
     geometry.scene = scene;
     guides.scene = scene;
 #ifdef Q_OS_WIN
@@ -350,6 +377,8 @@ void LiveSurface::detach()
     timestamp = 0;
     moving = false;
     selection.clear();
+    extra.clear();
+    rightDrag.reset();
     setProperty("nativeAligned", false);
     setProperty("nativeDirect", false);
     update();
@@ -366,6 +395,8 @@ void LiveSurface::present(const Preview &preview)
 void LiveSurface::setEditing(bool edit)
 {
     editMode = edit;
+    if (edit) setFocus();
+    rightDrag.reset();
     moving = false;
     delta = {};
     sync();
@@ -386,6 +417,14 @@ void LiveSurface::zoomTo(double factor, QPoint anchor)
 #endif
     if (!geometry.visible().contains(anchor)) anchor = geometry.visible().center();
     geometry.setZoom(factor, anchor);
+    sync();
+    notify();
+}
+
+void LiveSurface::pan(QPoint offset)
+{
+    if (!bridge || moving) return;
+    geometry.pan(offset);
     sync();
     notify();
 }
@@ -486,6 +525,8 @@ bool LiveSurface::nativeEventFilter(const QByteArray &, void *message, qintptr *
                         sizeof(RAWINPUTHEADER)) != sizeof(data) || data.header.dwType != RIM_TYPEMOUSE)
         return false;
     const auto flags = data.data.mouse.usButtonFlags;
+    if ((flags & RI_MOUSE_RIGHT_BUTTON_DOWN) && !b.pressed) b.right=point;
+    if (flags & RI_MOUSE_RIGHT_BUTTON_UP) b.right.reset();
     if (flags & RI_MOUSE_LEFT_BUTTON_DOWN) b.pressed = point - b.placed.topLeft();
     if ((flags & RI_MOUSE_LEFT_BUTTON_UP) && b.pressed) {
         const auto start = *std::exchange(b.pressed, std::nullopt);
@@ -499,8 +540,13 @@ bool LiveSurface::nativeEventFilter(const QByteArray &, void *message, qintptr *
         }
     }
     if ((flags & RI_MOUSE_WHEEL) && !dragging()) {
-        b.wheel += static_cast<SHORT>(data.data.mouse.usButtonData);
-        b.anchor = point;
+        Qt::KeyboardModifiers mods;
+        if (GetAsyncKeyState(VK_CONTROL)<0) mods |= Qt::ControlModifier;
+        if (GetAsyncKeyState(VK_MENU)<0) mods |= Qt::AltModifier;
+        geometry.wheel(static_cast<SHORT>(data.data.mouse.usButtonData),mods,
+                       point-client(b.view).topLeft(),devicePixelRatioF());
+        // Finish raw input dispatch before changing native regions.
+        QTimer::singleShot(0,this,[this]{ sync(); notify(); });
     }
 #else
     Q_UNUSED(message)
@@ -525,8 +571,9 @@ void LiveSurface::paintEvent(QPaintEvent *)
     if (!editMode || geometry.scene.isEmpty()) return;
     guides.paint(p,geometry.content,ratio,moving ? &guideMove : nullptr);
     if (selection.isEmpty()) return;
+    auto draw = [&](const QPolygonF &shape) {
     QPolygonF polygon;
-    for (auto point : selection) {
+    for (auto point : shape) {
         point += delta;
         polygon << QPointF(point.x() * geometry.content.width()/geometry.scene.width(),
                            point.y() * geometry.content.height()/geometry.scene.height()) + geometry.content.topLeft();
@@ -538,22 +585,40 @@ void LiveSurface::paintEvent(QPaintEvent *)
     p.drawPolygon(polygon);
     p.setBrush(Qt::white);
     for (const auto &point : polygon) p.drawEllipse(point, ratio*3, ratio*3);
+    };
+    for (const auto &shape : extra) { p.setBrush(Qt::NoBrush); draw(shape); }
+    p.setBrush(Qt::NoBrush);
+    draw(selection);
 }
 
 void LiveSurface::mousePressEvent(QMouseEvent *event)
 {
-    if (!editMode || !bridge || !bridge->aligned || event->button() != Qt::LeftButton) return;
+    if (!bridge || moving) return;
+    if (event->button()==Qt::RightButton) {
+        rightDrag=(event->position()*devicePixelRatioF()).toPoint();
+        setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+    if (!editMode || !bridge->aligned || event->button()!=Qt::LeftButton) return;
     const auto position = event->position() * devicePixelRatioF();
     if (!geometry.visible().contains(position.toPoint())) return;
     start = geometry.map(position);
     delta = {};
     guideMove = {};
-    if (pick) pick(start);
+    const bool toggle=event->modifiers().testFlag(Qt::ControlModifier);
+    if (pick) pick(start,toggle);
+    if (toggle) return;
     moving = !selection.isEmpty();
 }
 
 void LiveSurface::mouseMoveEvent(QMouseEvent *event)
 {
+    if (rightDrag) {
+        const auto point=(event->position()*devicePixelRatioF()).toPoint();
+        pan(point-*rightDrag);
+        rightDrag=point;
+        return;
+    }
     if (moving) {
         guideMove = guides.move(geometry.map(event->position() * devicePixelRatioF()) - start,viewScale());
         delta = guideMove.delta;
@@ -563,6 +628,7 @@ void LiveSurface::mouseMoveEvent(QMouseEvent *event)
 
 void LiveSurface::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (event->button()==Qt::RightButton) { rightDrag.reset(); unsetCursor(); return; }
     if (!moving || event->button() != Qt::LeftButton) return;
     moving = false;
     const auto motion = guides.move(geometry.map(event->position() * devicePixelRatioF()) - start,viewScale()).delta;
@@ -573,9 +639,25 @@ void LiveSurface::mouseReleaseEvent(QMouseEvent *event)
 
 void LiveSurface::wheelEvent(QWheelEvent *event)
 {
-    if (!editMode || moving || !bridge) return;
-    const auto point = (event->position() * devicePixelRatioF()).toPoint();
-    if (geometry.visible().contains(point))
-        zoomTo(geometry.zoom * std::pow(1.2, event->angleDelta().y()/120.), point);
+    if (moving || rightDrag || !bridge || direct()) return;
+    auto point=(event->position()*devicePixelRatioF()).toPoint();
+    if (!geometry.visible().contains(point)) point=geometry.visible().center();
+    geometry.wheel(event->angleDelta().y(),event->modifiers(),point,devicePixelRatioF());
+    sync();
+    notify();
+    event->accept();
+}
+
+void LiveSurface::keyPressEvent(QKeyEvent *e)
+{
+    if (editMode && !moving && !selection.isEmpty() && moveBy && bridge && bridge->aligned) {
+        const int dx=(e->key()==Qt::Key_Right)-(e->key()==Qt::Key_Left);
+        const int dy=(e->key()==Qt::Key_Down)-(e->key()==Qt::Key_Up);
+        if (dx || dy) {
+            moveBy(QPointF(dx,dy)*(e->modifiers().testFlag(Qt::ShiftModifier)?10:1));
+            return;
+        }
+    }
+    QWidget::keyPressEvent(e);
 }
 } // namespace wpe::gui

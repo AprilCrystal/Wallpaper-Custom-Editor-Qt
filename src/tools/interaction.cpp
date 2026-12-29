@@ -9,6 +9,19 @@
 namespace wpe {
 using pkg::Error;
 
+QList<qint64> Tools::selection() const
+{
+    if (!m_selected) return {};
+    return m_group.contains(*m_selected) ? m_group : QList<qint64>{*m_selected};
+}
+
+void Tools::select(scene::ObjectId id,bool toggle)
+{
+    if (!toggle) m_group.clear();
+    if (id && !m_group.removeOne(*id)) m_group.append(*id);
+    m_selected=m_group.isEmpty() ? scene::ObjectId{} : scene::ObjectId(m_group.last());
+}
+
 bool Tools::stale() const
 {
     return m_doc && (m_doc->assetVersion() != m_nativeAssetVersion || m_doc->get({}, "") != m_nativeScene);
@@ -37,7 +50,10 @@ void Tools::pump()
     if (!m_surface) return;
     if (!m_surface->isVisible()) { stopNative(); return; }
     if (const auto motion = std::exchange(m_motion, {})) {
-        interact("native_drag", {{"dx",motion->x()},{"dy",motion->y()}});
+        if (!stale() && m_surface->editing() && m_selected) {
+            moveLayers(*m_doc,selection(),*motion);
+            refresh();
+        }
         return;
     }
     const auto next = m_native.frame(0);
@@ -51,18 +67,23 @@ GuideMove Tools::alignment(qint64 id, const QJsonObject &args, double scale)
     layout.at(id);
     Guides guides;
     guides.options = m_guides;
-    guides.prepare(layout,id);
+    guides.prepare(layout,id,args.contains("id") ? QList<qint64>{id} : selection());
     return guides.move({args.value("dx").toDouble(),args.value("dy").toDouble()},scale);
 }
 
 void Tools::outline()
 {
     m_surface->guides.options = m_guides;
+    m_surface->extra.clear();
     QPolygonF polygon;
     if (m_surface->editing() && m_selected) {
         Layout layout;
         m_renderer->scene(64, {}, {}, &layout);
-        m_surface->guides.prepare(layout,m_selected);
+        m_surface->guides.prepare(layout,m_selected,selection());
+        for (auto id : selection()) if (id!=m_selected && layout.index.contains(id)) {
+            const auto &layer=layout.at(id);
+            m_surface->extra.append(layer.imageMatrix().map(QPolygonF(layer.rect)));
+        }
         if (layout.index.contains(*m_selected)) {
             const auto &layer = layout.at(*m_selected);
             polygon = layer.imageMatrix().map(QPolygonF(layer.rect));
@@ -85,8 +106,8 @@ QJsonObject Tools::refresh()
             m_surface->setMinimumSize(200,120);
             m_surface->resize(m_initialSize / m_surface->devicePixelRatioF());
             m_surface->setWindowTitle("WPE · Wallpaper Engine");
-            m_surface->pick = [this](QPointF point) {
-                try { interact("native_click", {{"x",point.x()},{"y",point.y()}}); }
+            m_surface->pick = [this](QPointF point,bool toggle) {
+                try { interact("native_click", {{"x",point.x()},{"y",point.y()},{"toggle",toggle}}); }
                 catch (const Error &e) {
                     m_surface->setSelection({});
                     m_interactionError = QString::fromUtf8(e.what());
@@ -157,19 +178,14 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
     }
     if (stale()) throw Error("Refresh the stale preview before editing");
     if (click) {
-        if (args.size()!=2 || x.isUndefined() || y.isUndefined()) throw Error("Edit pick requires x and y");
+        if (args.contains("timeoutMs") || x.isUndefined() || y.isUndefined()) throw Error("Edit pick requires x and y");
         Layout layout;
         m_renderer->scene(64, {}, {}, &layout);
-        m_selected = layout.pick({x.toDouble(),y.toDouble()});
-        const auto result = m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
-        m_surface->guides.prepare(layout,m_selected);
-        QPolygonF polygon;
-        if (m_selected) {
-            const auto &layer = layout.at(*m_selected);
-            polygon = layer.imageMatrix().map(QPolygonF(layer.rect));
-        }
-        m_surface->setSelection(polygon);
-        return result;
+        const auto id=layout.pick({x.toDouble(),y.toDouble()});
+        if (args.value("toggle").toBool() || !id || !selection().contains(*id))
+            select(id,args.value("toggle").toBool());
+        outline();
+        return m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
     }
     if (args.size()!=2 || !args.contains("dx") || !args.contains("dy") || !m_selected)
         throw Error("Edit drag requires a selected layer and dx,dy");
@@ -178,7 +194,8 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         const auto delta = alignment(*m_selected,args,m_surface->viewScale()).delta;
         fields = {{"dx",delta.x()},{"dy",delta.y()}};
     }
-    const auto layer = editLayer(*m_doc,*m_selected,fields);
+    moveLayers(*m_doc,selection(),{fields.value("dx").toDouble(),fields.value("dy").toDouble()});
+    const auto layer = Layout::from(*m_doc).at(*m_selected).state();
     auto result = refresh();
     result.insert("layer",layer);
     return result;

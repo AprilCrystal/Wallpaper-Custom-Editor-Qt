@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "gui/canvas.h"
 #include "gui/livesurface.h"
 #include "scene/authoring.h"
 #include <QAction>
@@ -870,7 +871,13 @@ private slots:
         qInfo() << "first click" << w.image().pixelColor(lamp()) << view->state();
         QCOMPARE(w.image().pixelColor(lamp()).name(),QString("#00ff00"));
         QCOMPARE(view->state().value("clicks").toInt(),1);
+        const auto initial=view->viewport().content;
         QVERIFY(mouse.wheel(120));
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && view->viewport().content.y()>initial.y(),3000);
+        QCOMPARE(view->zoom(),1.);
+        QVERIFY(mouse.wheel(-120));
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && view->viewport().content==initial,3000);
+        view->zoomTo(1.2,initial.topLeft()+lamp());
         QTest::qWait(350);
         qInfo() << "wheel" << view->state();
         QTRY_VERIFY_WITH_TIMEOUT(view->direct(),3000);
@@ -898,13 +905,8 @@ private slots:
         QCOMPARE(held,released);
         QCOMPARE(view->state().value("drags").toInt(),1);
         QCOMPARE(view->zoom(),1.2);
-        QVERIFY(mouse.wheel(-120));
-        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && qAbs(view->zoom()-1.)<1e-6,3000);
-        QVERIFY(mouse.move(mouse.origin()+QPoint(w.image().width()/2,w.image().height()/2)));
-        QVERIFY(mouse.wheel(-120) && mouse.wheel(-120));
-        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && qAbs(view->zoom()-1./1.44)<1e-6,3000);
-        QVERIFY(mouse.wheel(120) && mouse.wheel(120));
-        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && qAbs(view->zoom()-1.)<1e-6,3000);
+        view->resetZoom();
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && view->viewport().content==initial,3000);
         QCOMPARE(view->target().token,token);
         QVERIFY(!w.isWindowModified());
         QVERIFY(mouse.restore());
@@ -940,6 +942,73 @@ private slots:
         w.stopNative();
         QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive(),15000);
 #endif
+    }
+
+    void gestures_data() { nativePreview_data(); }
+    void gestures()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        gui::Window w(layout,theme);
+        w.resize(1280,820);
+        w.show();
+        w.open(fixture(dir,true));
+        QTRY_VERIFY(!w.busy());
+        const auto original=w.image();
+        auto *canvas=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        auto *view=canvas->viewport();
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto *undo=w.findChild<QAction *>("undo");
+        QTest::mouseClick(view,Qt::LeftButton,{},canvas->mapFromScene(805,324));
+        QTest::qWait(80);
+        QTest::mouseClick(view,Qt::LeftButton,Qt::ControlModifier,canvas->mapFromScene(743,554));
+        QCOMPARE(canvas->group,QList<qint64>({3,6}));
+        QCOMPARE(tree->selectedItems().size(),2);
+        const auto sun=canvas->sceneLayout().at(3).anchor(), boat=canvas->sceneLayout().at(6).anchor();
+        QTest::keyClick(canvas,Qt::Key_Left);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(canvas->sceneLayout().at(3).anchor(),sun+QPointF(-1,0));
+        QCOMPARE(canvas->sceneLayout().at(6).anchor(),boat+QPointF(-1,0));
+        capture(w,"multi-"+layout);
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image(),original);
+        QVERIFY(!w.isWindowModified());
+        const auto from=canvas->mapFromScene(805,324);
+        QTest::mousePress(view,Qt::LeftButton,{},from);
+        QTest::mouseRelease(view,Qt::LeftButton,{},from+QPoint(13,14));
+        QTRY_VERIFY(!w.busy());
+        const auto offset=canvas->sceneLayout().at(3).anchor()-sun;
+        QVERIFY(offset.x()>0 && offset.y()>0);
+        QVERIFY((canvas->sceneLayout().at(6).anchor()-boat-offset).manhattanLength()<.001);
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        QTest::mouseClick(view,Qt::LeftButton,Qt::ControlModifier,canvas->mapFromScene(743,554));
+        QCOMPARE(canvas->group,QList<qint64>{3});
+        auto wheel=[&](Qt::KeyboardModifiers mods) {
+            QWheelEvent event(from,view->mapToGlobal(from),{},QPoint(0,120),Qt::NoButton,mods,Qt::NoScrollPhase,false);
+            QApplication::sendEvent(view,&event);
+        };
+        const auto scale=canvas->transform().m11();
+        auto ref=canvas->mapFromScene(805,324);
+        wheel({});
+        QCOMPARE(canvas->mapFromScene(805,324)-ref,QPoint(0,48));
+        wheel(Qt::AltModifier);
+        QCOMPARE(canvas->mapFromScene(805,324)-ref,QPoint(48,48));
+        const auto before=canvas->mapToScene(from);
+        wheel(Qt::ControlModifier);
+        QCOMPARE(canvas->transform().m11(),scale*1.2);
+        QVERIFY((canvas->mapToScene(from)-before).manhattanLength()<4);
+        ref=canvas->mapFromScene(805,324);
+        const QPoint shift(21,-17);
+        QTest::mousePress(view,Qt::RightButton,{},from);
+        QMouseEvent move(QEvent::MouseMove,from+shift,view->mapToGlobal(from+shift),Qt::NoButton,Qt::RightButton,{});
+        QApplication::sendEvent(view,&move);
+        QTest::mouseRelease(view,Qt::RightButton,{},from+shift);
+        QCOMPARE(canvas->mapFromScene(805,324)-ref,shift);
+        QVERIFY(!w.isWindowModified());
     }
 
     void guideTargets()
@@ -1028,6 +1097,14 @@ private slots:
         v.fit({640,360});
         const QPoint anchor(360,180);
         const auto center = v.map(anchor);
+        v.wheel(120,Qt::NoModifier,anchor,1.5);
+        QCOMPARE(v.content.topLeft(),QPoint(0,72));
+        v.wheel(-120,Qt::AltModifier,anchor,1.5);
+        QCOMPARE(v.content.topLeft(),QPoint(-72,72));
+        v.fit({640,360});
+        v.wheel(120,Qt::ControlModifier,anchor,1.5);
+        QCOMPARE(v.zoom,1.2);
+        QCOMPARE(v.map(anchor),center);
         for (double factor : {1.2, 1., 1./1.2, 1., 4., .25}) {
             v.setZoom(factor,anchor);
             QVERIFY((v.map(anchor)-center).manhattanLength() < 5);
@@ -1131,6 +1208,18 @@ private slots:
             QVERIFY(modes && modes->isEnabled());
             modes->setCurrentIndex(1);
             QVERIFY(surface->editing() && !surface->direct() && !focus->isEnabled());
+            const auto atCenter=surface->rect().center();
+            auto wheel=[&](Qt::KeyboardModifiers mods) {
+                QWheelEvent e(atCenter,surface->mapToGlobal(atCenter),{},QPoint(0,120),Qt::NoButton,mods,Qt::NoScrollPhase,false);
+                QApplication::sendEvent(surface,&e);
+            };
+            const auto fit=surface->viewport().content;
+            wheel(Qt::AltModifier);
+            wheel({});
+            QCOMPARE(surface->viewport().content.topLeft()-fit.topLeft(),QPoint(48,48)*surface->devicePixelRatioF());
+            wheel(Qt::ControlModifier);
+            QCOMPARE(surface->zoom(),1.2);
+            surface->resetZoom();
             surface->zoomTo(.8);
             QTRY_VERIFY_WITH_TIMEOUT(ready(), 5000);
             auto at = surface->rect().center();

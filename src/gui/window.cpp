@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QCloseEvent>
+#include <QMouseEvent>
 #include <QInputDialog>
 #include <QActionGroup>
 #include <QDockWidget>
@@ -186,12 +187,10 @@ Window::Window(QString style, QString mode)
     layout->addWidget(canvas, 1);
     liveSurface = new LiveSurface;
     liveSurface->changed = [this] { nativeStatus(); };
-    liveSurface->pick = [this](QPointF point) { nativeSelect(canvas->pick(point)); };
+    liveSurface->pick = [this](QPointF point,bool toggle) { pickLayers(canvas->pick(point),toggle); };
     liveSurface->moveBy = [this](QPointF motion) {
         if (!selected || stopping || !liveSurface->editing()) return;
-        change([id = *selected, motion](scene::Document &doc) {
-            editLayer(doc, id, {{"dx", motion.x()}, {"dy", motion.y()}});
-        });
+        change([ids=canvas->group,motion](scene::Document &doc) { moveLayers(doc,ids,motion); });
     };
     layout->addWidget(liveSurface, 1);
     liveSurface->hide();
@@ -262,21 +261,17 @@ Window::Window(QString style, QString mode)
     tools->addAction(saveAction);
     tools->addAction(undoAction);
     tools->addAction(redoAction);
-    canvas->picked = [this](scene::ObjectId id) {
-        if (id && tabs->currentIndex() != 0) tabs->setCurrentIndex(0);
-        auto *target = id ? layerItems.value(*id) : nullptr;
-        if (target && target->isHidden()) search->clear();
-        // Showing the inspector on press resizes a fit-to-window canvas
-        // during the gesture, changing its coordinate system under the mouse.
-        select(target,false);
-        if (target) layers->scrollToItem(target);
-    };
+    canvas->picked = [this](scene::ObjectId id,bool toggle) { pickLayers(id,toggle); };
     editor->assets = [this] { assetReport(selected); };
     editor->draftChanged = [this] { updateActions(); };
     canvas->finishedPicking = [this] { inspectorAction->setChecked(true); };
     canvas->live = [this](const Layer &layer) { editor->display(layer, true); };
     canvas->edited = editor->edited = [this](qint64 id, QJsonObject fields) {
-        change([id, fields](scene::Document &doc) { editLayer(doc, id, fields); });
+        if (fields.contains("dx") && canvas->group.size()>1) {
+            change([ids=canvas->group,fields](scene::Document &doc) {
+                moveLayers(doc,ids,{fields.value("dx").toDouble(),fields.value("dy").toDouble()});
+            });
+        } else change([id, fields](scene::Document &doc) { editLayer(doc, id, fields); });
     };
     updateActions();
     setLook();
@@ -689,6 +684,59 @@ void Window::startNative(const QString &player)
     });
 }
 
+void Window::showGroup()
+{
+    QSignalBlocker block(layers);
+    layers->clearSelection();
+    for (auto id : canvas->group) if (auto *item=layerItems.value(id)) item->setSelected(true);
+    if (canvas->group.size()>1) title->setText(tr("已选 %1 个图层").arg(canvas->group.size()));
+    canvas->viewport()->update();
+}
+
+void Window::pickLayers(scene::ObjectId hit, bool toggle)
+{
+    if (m_busy || stopping || (nativeMode && !liveSurface->editing())) return;
+    auto ids=canvas->group;
+    if (toggle && !hit) return;
+    if (toggle && ids.contains(*hit)) {
+        ids.removeAll(*hit);
+        hit = ids.isEmpty() ? scene::ObjectId{} : scene::ObjectId(ids.last());
+    } else if (hit) {
+        if (!toggle && !ids.contains(*hit)) ids.clear();
+        ids.removeAll(*hit);
+        ids.append(*hit);
+    } else ids.clear();
+    if (nativeMode) {
+        canvas->group=ids;
+        nativeSelect(hit);
+    } else {
+        auto *item=hit ? layerItems.value(*hit) : nullptr;
+        if (item && tabs->currentIndex()!=0) tabs->setCurrentIndex(0);
+        if (item && item->isHidden()) search->clear();
+        select(item,false);
+        if (selected!=hit) return;
+        if (item) layers->scrollToItem(item);
+        canvas->group=ids;
+    }
+    showGroup();
+}
+
+bool Window::eventFilter(QObject *watched,QEvent *event)
+{
+    if (watched==layers->viewport() && event->type()==QEvent::MouseButtonPress) {
+        auto *mouse=static_cast<QMouseEvent *>(event);
+        if (mouse->button()==Qt::LeftButton && mouse->modifiers().testFlag(Qt::ControlModifier)) {
+            if (auto *item=layers->itemAt(mouse->position().toPoint())) {
+                pickLayers(item->data(0,Qt::UserRole).toLongLong(),true);
+                if (nativeMode) liveSurface->setFocus();
+                else canvas->setFocus();
+            }
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched,event);
+}
+
 void Window::nativeSelect(scene::ObjectId id)
 {
     if (!nativeMode || !liveSurface->editing() || stopping) return;
@@ -701,9 +749,17 @@ void Window::nativeSelect(scene::ObjectId id)
     all->setChecked(!item);
     m_title = item ? item->text(0) : tr("静态合成");
     const auto *layer = canvas->selection();
-    liveSurface->guides.prepare(canvas->sceneLayout(),id);
+    if (!id) canvas->group.clear();
+    else if (!canvas->group.contains(*id)) canvas->group={*id};
+    liveSurface->guides.prepare(canvas->sceneLayout(),id,canvas->group);
+    liveSurface->extra.clear();
+    for (auto other : canvas->group) if (other!=id && canvas->sceneLayout().index.contains(other)) {
+        const auto &peer=canvas->sceneLayout().at(other);
+        liveSurface->extra.append(peer.imageMatrix().map(QPolygonF(peer.rect)));
+    }
     liveSurface->setSelection(layer ? layer->imageMatrix().map(QPolygonF(layer->rect)) : QPolygonF{});
     title->setText(item ? m_title : tr("选择图层"));
+    showGroup();
     refreshInspector();
     updateActions();
 }
@@ -717,10 +773,10 @@ void Window::nativeStatus()
     if (!editing) title->setText(liveSurface->direct() ? tr("原生交互") : tr("原生镜像"));
     QString text;
     if (!aligned) text = tr("正在对齐原生画面…");
-    else if (editing) text = tr("选中图层后拖动    松手刷新    Ctrl+Z 撤销");
+    else if (editing) text = tr("Ctrl+点击多选    方向键微调    右键平移    Ctrl+Z 撤销");
     else if (liveSurface->direct())
         text = liveSurface->state().value("wheel").toBool()
-             ? tr("直接点击或拖动壁纸    滚轮缩放    F6 编辑图层")
+             ? tr("拖动壁纸    Ctrl+滚轮缩放    右键平移    F6 编辑")
              : tr("直接点击或拖动壁纸    用底栏缩放");
     else text = tr("只读镜像    返回窗口并移开遮挡后恢复交互");
     status->setText(text);
@@ -1036,6 +1092,8 @@ QWidget *Window::sidebar()
     layers = new QTreeWidget;
     entries = new QTreeWidget;
     layers->setObjectName("layers");
+    layers->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    layers->viewport()->installEventFilter(this);
     entries->setObjectName("textures");
     for (auto *list : {layers, entries}) {
         list->setAccessibleName(list == layers ? "图层" : "TEX 贴图");
@@ -1054,7 +1112,11 @@ QWidget *Window::sidebar()
         list->setRootIsDecorated(list == layers);
         layout->addWidget(list, 1);
         connect(list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
-            if (item) select(item);
+            if (item && nativeMode && liveSurface->editing() && item->treeWidget()==layers) {
+                const auto id=item->data(0,Qt::UserRole).toLongLong();
+                canvas->group={id};
+                nativeSelect(id);
+            } else if (item) select(item);
         });
     }
     entries->hide();
@@ -1290,6 +1352,8 @@ void Window::select(QTreeWidgetItem *item, bool revealInspector)
     step->setValue(0);
     step->hide();
     unit->hide();
+    canvas->group.clear();
+    if (selected) canvas->group.append(*selected);
     if (selected && revealInspector) inspectorAction->setChecked(true);
     if (wasFull && m_entry.isEmpty() && !m_busy && !m_preview.pixels.isNull()) {
         canvas->select(selected);
@@ -1364,6 +1428,17 @@ void Window::updateActions()
     modeSwitch->setEnabled(liveReady && !m_id && m_entry.isEmpty());
     modeSwitch->setToolTip((m_id || !m_entry.isEmpty()) ? tr("从整张场景启动预览后可编辑图层") :
         tr("交互操作壁纸，编辑移动图层  F6"));
+    if (nativeMode) {
+        const bool editReady=liveReady && liveSurface->editing();
+        panel->widget()->setEnabled(editReady);
+        entries->setEnabled(false);
+        all->setEnabled(false);
+        tabs->setEnabled(false);
+    } else {
+        entries->setEnabled(true);
+        all->setEnabled(true);
+        tabs->setEnabled(true);
+    }
     const bool allowHistory = ready || (liveReady && liveSurface->editing());
     undoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canUndo").toBool());
     redoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canRedo").toBool());
@@ -1656,6 +1731,9 @@ void Window::apply(Reply reply)
     const bool composite = !m_id && m_entry.isEmpty();
     const bool keepZoom = composite && reply.path.isEmpty() && m_preview.meta.contains("mode");
     canvas->setLayers(std::move(reply.layout), composite ? selected : scene::ObjectId{});
+    if (!selected || !composite) canvas->group.clear();
+    else if (!canvas->group.contains(*selected)) canvas->group={*selected};
+    canvas->group.removeIf([this](qint64 id){ return !canvas->sceneLayout().index.contains(id); });
     exportPng->setEnabled(ok);
     controls->setEnabled(ok);
     one->setEnabled(ok);
@@ -1745,6 +1823,7 @@ void Window::apply(Reply reply)
         status->setText(tr("图层含原生效果    按 F5 查看动态预览"));
     }
     canvas->display(m_preview.pixels, {}, keepZoom);
+    if (canvas->group.size()>1) showGroup();
     if (resumeView) {
         if (reply.editError.isEmpty()) startNative(activePlayer);
         else resumeView.reset();
@@ -1825,7 +1904,7 @@ void Window::dropEvent(QDropEvent *event)
 }
 
 Preview Window::snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
-                         const QString &layout, const QString &mode, QSize size, scene::ObjectId selected, GuideOptions guides)
+                         const QString &layout, const QString &mode, QSize size, scene::ObjectId selected, GuideOptions guides, QList<qint64> group, QPoint pan, double zoom)
 {
     // No desktop capture or preference writes. Render only our own widget tree.
     Window window(layout, mode);
@@ -1840,6 +1919,12 @@ Preview Window::snapshot(scene::Document &doc, Renderer &renderer, const QString
     if (selected) window.select(window.layerItems.value(*selected));
     window.show();
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    if (group.size()>1) {
+        window.canvas->group=group;
+        window.showGroup();
+    }
+    if (zoom!=1.) window.canvas->zoom(zoom);
+    window.canvas->pan(pan);
     auto pixels = window.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
     if (pixels.isNull()) throw pkg::Error("Unable to capture Qt workspace");
     return {pixels, {{"layout", layout}, {"theme", mode},

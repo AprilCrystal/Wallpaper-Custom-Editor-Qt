@@ -22,7 +22,7 @@ struct Guides {
     QSize scene;
     QRectF subject;
     QList<QRectF> peers;
-    void prepare(const Layout &layout, scene::ObjectId selected);
+    void prepare(const Layout &layout, scene::ObjectId selected, const QList<qint64> &group = {});
     GuideMove move(QPointF raw, double scale) const;
     void paint(QPainter &p, QRectF area, double unit, const GuideMove *drag) const;
 private:

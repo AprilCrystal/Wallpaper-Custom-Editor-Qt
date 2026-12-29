@@ -55,6 +55,12 @@ def editor_requests(work, files, raw, mcp):
         "open": request("scene_open", input="editor", discard=True),
         "initial": request("canvas_state"),
         "hit": request("canvas_select", x=1.5, y=0.5),
+        "group_parent": request("canvas_select",id=8,toggle=True),
+        "group_ids": request("canvas_selection"),
+        "group_view": request("canvas_view",dx=-10,dy=15,factor=1.2),
+        "group_reset": request("canvas_view"),
+        "group_removed": request("canvas_select",id=8,toggle=True),
+        "reject_direction": request("canvas_nudge",direction="diagonal"),
         "guides_default": request("canvas_guides"),
         "guides_on": request("canvas_guides", grid=True, thirds=True, spacing=32, snap=True),
         "align": request("canvas_align", dx=0.1, dy=-0.2),
@@ -160,6 +166,10 @@ def check_editor(results, work, files, entry):
                                   rotation=degrees).items():
             assert math.isclose(item[key], expected, abs_tol=1e-6), (case, key, item)
 
+    assert results["group_ids"] == {"ids":[7,8]}
+    assert results["group_removed"]["id"] == 7
+    assert results["group_view"] == dict(dx=-10,dy=15,zoom=1.2)
+    assert results["group_reset"] == dict(dx=0,dy=0,zoom=1)
     assert results["guides_default"] == results["guides_off"] == dict(grid=False, thirds=False, smart=True, snap=False, spacing=64)
     assert results["guides_on"]["spacing"] == 32 and results["guides_on"]["snap"]
     assert "vertical" in results["align"] and "horizontal" in results["align"]
@@ -302,6 +312,22 @@ def authoring_requests(work):
         "persisted_effect": request("scene_get", id=1),
         "persisted_pixels": request("layer_preview", id=1, metadataOnly=True),
         "more_images": request("image_import", path="scene.png"),
+        "guide_scene": request("scene_preview", metadataOnly=True),
+        "guide_ui": request("ui_preview", metadataOnly=True),
+        "snap_grid": request("canvas_guides", grid=True, thirds=True, snap=True, spacing=16),
+        "guide_ui_on": request("ui_preview", metadataOnly=True),
+        "guide_scene_on": request("scene_preview", metadataOnly=True),
+        "guide_start": request("canvas_state"),
+        "guide_probe": request("canvas_align", dx=15.75, dy=0.25),
+        "guide_move": request("canvas_drag", dx=15.75, dy=0.25),
+        "guide_undo": request("scene_undo"),
+        "guide_end": request("canvas_state"),
+        "restore_guides": request("canvas_guides", grid=False, thirds=False, snap=False, spacing=64),
+        "select_both": request("canvas_select",id=1,toggle=True),
+        "nudge_right": request("canvas_nudge",direction="right"),
+        "nudge_second": request("canvas_select",id=1,toggle=True),
+        "nudge_undo": request("scene_undo"),
+        "nudge_back": request("canvas_state"),
         "replace": request("scene_new", discard=True, **fresh),
         "reset_new": request("canvas_state"),
         "back_to_fixture": request("scene_open", input="edited.pkg"),
@@ -320,6 +346,14 @@ def check_authoring(results, png_hash):
     added = results["added_image"]
     assert (added["id"], added["name"], added["width"], added["height"]) == (1, "导入图层", 4, 4)
     assert results["more_images"]["name"] == "scene"
+    assert results["guide_scene"]["rgbaSha256"] == results["guide_scene_on"]["rgbaSha256"]
+    assert results["guide_ui"]["rgbaSha256"] != results["guide_ui_on"]["rgbaSha256"]
+    assert results["guide_start"] == results["guide_end"]
+    assert results["nudge_right"]["canvasX"] == results["nudge_second"]["canvasX"] == 33
+    assert results["nudge_back"]["canvasX"] == 32
+    assert results["guide_probe"] == dict(dx=16, dy=0, vertical=48, horizontal=24)
+    assert (results["guide_move"]["canvasX"],results["guide_move"]["canvasY"]) == (48,24)
+    assert results["restore_guides"] == results["guides_default"]
     assert results["image_state"] == results["still_selected"] == results["effect_state"]
     assert results["image_state"]["id"] == 1
     assert (results["image_state"]["canvasX"], results["image_state"]["canvasY"]) == (32, 24)
@@ -382,7 +416,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 52
+    assert len(advertised) == len(tools) == 55
     assert set(tools) == {c["name"] for c in calls}
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
@@ -398,7 +432,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 52
+        assert len(server) == len(remote) == 55
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]

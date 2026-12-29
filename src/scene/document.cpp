@@ -344,6 +344,7 @@ private:
 void Document::apply(const QList<json::Patch> &patches, bool forward, int i,
                      const std::optional<pkg::Archive::Tail> &tail)
 {
+    if (i == -2) beginResetModel();
     if (tail) {
         beginResetModel();
         tail->apply(forward);
@@ -360,7 +361,8 @@ void Document::apply(const QList<json::Patch> &patches, bool forward, int i,
         buildTree();
         ++m_revision;
         endResetModel();
-    } else if (i >= 0) {
+    } else if (i == -2) endResetModel();
+    else if (i >= 0) {
         const auto index = modelIndex(i);
         emit dataChanged(index, index);
     }
@@ -390,7 +392,7 @@ void Document::commit(const QStringList &path, const QJsonValue &expected, QList
         candidate.replace(p.offset, p.before.size(), p.after);
     if (json::at(json::object(candidate, SceneFile), path) != expected)
         throw Error("Ambiguous or non-round-trippable JSON property");
-    const int i = path.first() == "objects" ? path[1].toInt() : -1;
+    const int i = path.first() == "objects" ? (path.size()==1 ? -2 : path[1].toInt()) : -1;
     std::optional<pkg::Archive::Tail> tail;
     if (files) tail.emplace(m_archive->prepareAppend(*files, size));
     m_history.push(new Edit(*this, std::move(patches), i, label, std::move(tail)));
@@ -438,53 +440,73 @@ void Document::set(ObjectId id, const QString &pointer, const QJsonValue &value)
 
 void Document::setLayerProperties(qint64 id, const QJsonObject &fields)
 {
-    if (fields.isEmpty())
-        throw Error("Expected at least one layer property");
-    const int i = order(id);
-    const QStringList layerPath{"objects", QString::number(i)};
-    auto expected = layer(i);
+    setLayerGroup({{id,fields}});
+}
+
+void Document::setLayerGroup(const QMap<qint64,QJsonObject> &changes)
+{
+    if (changes.isEmpty()) throw Error("Select a layer first");
+    auto objects = m_scene.value("objects").toArray();
     QList<json::Patch> patches;
-    QJsonObject added;
-    for (auto it = fields.begin(); it != fields.end(); ++it) {
-        const auto key = it.key();
-        const auto value = it.value();
-        const auto property = expected.value(key);
-        auto wrapper = property.toObject();
-        const auto old = property.isObject() ? wrapper.value("value") : property;
-        if (!scalar(value) || (!property.isUndefined() && value.type() != old.type()))
-            throw Error("Invalid layer property type: " + key);
-        if (key == "origin" || key == "scale" || key == "angles") {
-            checkVector(key, "0 0 0", value);
-        } else if (key == "visible") {
-            if (!value.isBool()) throw Error("Expected boolean visibility");
-        } else if (key == "alpha") {
-            if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1)
-                throw Error("Expected opacity in [0, 1]");
-        } else if (key == "text") {
-            if (!old.isString() || !value.isString()) throw Error("Expected an existing text layer");
-        } else {
-            throw Error("Unsupported layer property: " + key);
+    for (auto entry = changes.cbegin(); entry != changes.cend(); ++entry) {
+        const auto id = entry.key();
+        const auto &fields = entry.value();
+        if (fields.isEmpty())
+            throw Error("Expected at least one layer property");
+        const int i = order(id);
+        const QStringList layerPath{"objects", QString::number(i)};
+        auto expected = layer(i);
+        QJsonObject added;
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            const auto key = it.key();
+            const auto value = it.value();
+            const auto property = expected.value(key);
+            auto wrapper = property.toObject();
+            const auto old = property.isObject() ? wrapper.value("value") : property;
+            if (!scalar(value) || (!property.isUndefined() && value.type() != old.type()))
+                throw Error("Invalid layer property type: " + key);
+            if (key == "origin" || key == "scale" || key == "angles") {
+                checkVector(key, "0 0 0", value);
+            } else if (key == "visible") {
+                if (!value.isBool()) throw Error("Expected boolean visibility");
+            } else if (key == "alpha") {
+                if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1)
+                    throw Error("Expected opacity in [0, 1]");
+            } else if (key == "text") {
+                if (!old.isString() || !value.isString()) throw Error("Expected an existing text layer");
+            } else {
+                throw Error("Unsupported layer property: " + key);
+            }
+            if (old == value) continue;
+            if (property.isUndefined()) {
+                added.insert(key, value);
+                expected.insert(key, value);
+                continue;
+            }
+            auto path = layerPath;
+            path.append(key);
+            if (property.isObject()) {
+                path.append("value");
+                wrapper.insert("value", value);
+                expected.insert(key, wrapper);
+            } else {
+                expected.insert(key, value);
+            }
+            patches.append(json::replacement(m_raw, path, value));
         }
-        if (old == value) continue;
-        if (property.isUndefined()) {
-            added.insert(key, value);
-            expected.insert(key, value);
-            continue;
-        }
-        auto path = layerPath;
-        path.append(key);
-        if (property.isObject()) {
-            path.append("value");
-            wrapper.insert("value", value);
-            expected.insert(key, wrapper);
-        } else {
-            expected.insert(key, value);
-        }
-        patches.append(json::replacement(m_raw, path, value));
+        if (!added.isEmpty())
+            patches.append(json::insertMembers(m_raw, layerPath, added));
+        objects.replace(i,expected);
     }
-    if (!added.isEmpty())
-        patches.append(json::insertMembers(m_raw, layerPath, added));
-    commit(layerPath, expected, std::move(patches), "Edit layer " + QString::number(id));
+    if (changes.size()==1) {
+        const auto id = changes.firstKey();
+        const int i = order(id);
+        commit({"objects",QString::number(i)},objects.at(i),std::move(patches),"Edit layer " + QString::number(id));
+    } else {
+        // Validate every member against the same original bytes before
+        // pushing a single undo command. No partial edits on failure.
+        commit({"objects"},objects,std::move(patches),"Move layers");
+    }
 }
 
 void Document::bind(ObjectId id, const QString &pointer, const QJsonValue &user)

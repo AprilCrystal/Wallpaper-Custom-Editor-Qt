@@ -19,7 +19,9 @@ public:
     Guides guides;
     const Layout &sceneLayout() const { return current; }
     bool locked = false;
-    std::function<void(scene::ObjectId)> picked;
+    QList<qint64> group;
+    void pan(QPoint delta);
+    std::function<void(scene::ObjectId,bool)> picked;
     std::function<void()> finishedPicking;
     std::function<void(const Layer &)> live;
     std::function<void(qint64, const QJsonObject &)> edited;
@@ -48,6 +50,8 @@ private:
     Qt::MouseButton pressed = Qt::NoButton;
     QPointF start, anchor;
     Pose initial;
+    QMap<qint64,Pose> origins;
+    void extendScene();
     GuideMove guideMove;
     QJsonObject pending;
     QGraphicsScene m_scene;

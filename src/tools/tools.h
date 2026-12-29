@@ -19,6 +19,11 @@ private:
     QString path(const QString &value, bool output = false) const;
     QJsonObject stopNative();
     scene::ObjectId m_selected;
+    QList<qint64> m_group;
+    QPoint m_pan;
+    double m_zoom = 1;
+    void select(scene::ObjectId id,bool toggle=false);
+    QList<qint64> selection() const;
     GuideOptions m_guides;
     GuideMove alignment(qint64 id, const QJsonObject &args, double scale);
     QString m_root;

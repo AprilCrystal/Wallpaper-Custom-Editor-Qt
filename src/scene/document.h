@@ -39,6 +39,7 @@ public:
     void set(ObjectId id, const QString &pointer, const QJsonValue &value);
     // One canvas gesture, including any properties omitted from the original layer.
     void setLayerProperties(qint64 id, const QJsonObject &fields);
+    void setLayerGroup(const QMap<qint64,QJsonObject> &changes);
     void appendLayer(const QJsonObject &layer, const QMap<QString, QByteArray> &files);
     void appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files);
     // Revision invalidates structural caches on every apply, undo and redo.

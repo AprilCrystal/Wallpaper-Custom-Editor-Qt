@@ -86,7 +86,14 @@ QJsonArray definitions(bool mcp)
         {{"id",layer},{"dx",real},{"dy",real},{"scale",QJsonObject{{"type","number"},{"minimum",.001},{"maximum",64}}}},
         {"dx","dy"});
     add("canvas_select", "Select by ID or hit-test original top-left pixel x,y. Omit all to deselect.",
-        {{"id",layer},{"x",real},{"y",real}});
+        {{"id",layer},{"x",real},{"y",real},{"toggle",boolean}});
+    add("canvas_selection", "List selected IDs in selection order, last is primary.");
+    add("canvas_nudge", "Move the selection by one scene pixel in the given direction, bypassing snap. Reload a live edit session.",
+        {{"direction",QJsonObject{{"type","string"},{"enum",QJsonArray{"up","down","left","right"}}}},
+         {"steps",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",1000}}}},{"direction"});
+    const QJsonObject shift{{"type","number"},{"minimum",-65536},{"maximum",65536}};
+    add("canvas_view", "Pan content right/down by viewport pixels and/or set fit-relative zoom. No arguments resets the view. Applies to the interactive viewport or ui_preview.",
+        {{"dx",shift},{"dy",shift},{"factor",QJsonObject{{"type","number"},{"minimum",.25},{"maximum",4}}}});
     add("canvas_state", "Read local transform, canvas anchor and default values of a layer or current selection.", {{"id",layer}});
     add("canvas_drag", "Move by native canvas pixels (right, down), accounting for parent transforms.",
         {{"id",layer},{"dx",real},{"dy",real}}, {"dx","dy"});
@@ -155,7 +162,7 @@ QJsonArray definitions(bool mcp)
     add("native_zoom", "Set fit-relative zoom at optional viewport pixel x,y. Omit arguments to fit.",
         {{"factor",QJsonObject{{"type","number"},{"minimum",.25},{"maximum",4}}},{"x",real},{"y",real}});
     add("native_click", "Edit: pick by original canvas x,y. Interact: read the last actual click, or wait for the next with timeoutMs. Never injects input.",
-        {{"x",real},{"y",real},{"timeoutMs",bounded(0,30000,0)}});
+        {{"x",real},{"y",real},{"toggle",boolean},{"timeoutMs",bounded(0,30000,0)}});
     add("native_drag", "Edit: move selected layer by canvas dx,dy and refresh. Interact: read or await a real drag.",
         {{"dx",real},{"dy",real},{"timeoutMs",bounded(0,30000,0)}});
     add("native_refresh", "Reload the interactive preview from the current document and retain the viewport.");
@@ -375,7 +382,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         m_filename = filename;
         m_renderer = std::move(renderer);
         m_doc = std::move(document);
-        m_selected.reset();
+        select({});
+        m_zoom=1; m_pan={};
         return m_doc->status();
     }
     if (!m_doc)
@@ -411,11 +419,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         QJsonObject result;
         if (name == "image_import") {
             result = scene::importImage(*m_doc, path(args.value("path").toString()), args.value("name").toString());
-            m_selected = result.value("id").toInteger();
+            select(result.value("id").toInteger());
         } else if (name == "effect_add") {
             result = scene::addEffect(*m_doc, *id, path(args.value("root").toString()),
                                       args.value("name").toString(), args.value("parameters").toObject());
-            m_selected = id;
+            select(id);
         } else {
             if (name == "scene_undo") m_doc->undo();
             else m_doc->redo();
@@ -428,6 +436,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             m_renderer->textures.setLimit(int(budget));
             if (m_selected) {
                 const auto objects = m_doc->get({}, "/objects").toArray();
+                const auto layout=Layout::from(*m_doc);
+                m_group.removeIf([&](qint64 id){return !layout.index.contains(id);});
                 if (std::none_of(objects.begin(), objects.end(), [this](const QJsonValue &obj) {
                         return obj.toObject().value("id").toInteger() == *m_selected;
                     }))
@@ -441,6 +451,33 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         scene::AssetCatalog catalog(*m_doc, root);
         return name == "asset_list" ? catalog.list(id) : catalog.extract(*id, output());
     }
+    if (name=="canvas_selection") {
+        QJsonArray ids;
+        for (auto member : selection()) ids.append(member);
+        return {{"ids",ids}};
+    }
+    if (name=="canvas_view") {
+        const QPoint delta(qRound(args.value("dx").toDouble()),qRound(args.value("dy").toDouble()));
+        if (m_surface) {
+            if (args.isEmpty()) m_surface->resetZoom();
+            if (args.contains("factor")) m_surface->zoomTo(args.value("factor").toDouble());
+            if (!delta.isNull()) m_surface->pan(delta);
+            return m_surface->state();
+        }
+        if (args.isEmpty()) { m_pan={}; m_zoom=1; }
+        m_zoom=args.value("factor").toDouble(m_zoom);
+        m_pan={qBound(-65536,m_pan.x()+delta.x(),65536),qBound(-65536,m_pan.y()+delta.y(),65536)};
+        return {{"zoom",m_zoom},{"dx",m_pan.x()},{"dy",m_pan.y()}};
+    }
+    if (name=="canvas_nudge") {
+        if (!m_selected) throw Error("Select a layer first");
+        if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
+        const auto dir=args.value("direction").toString();
+        const QPointF step((dir=="right")-(dir=="left"),(dir=="down")-(dir=="up"));
+        moveLayers(*m_doc,selection(),step*args.value("steps").toInt(1));
+        if (m_surface) refresh();
+        return Layout::from(*m_doc).at(*m_selected).state();
+    }
     if (name.startsWith("canvas_")) {
         if (name == "canvas_select") {
             if (args.contains("x") != args.contains("y") || (id && args.contains("x")))
@@ -452,12 +489,14 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             }
         } else if (!id) id = m_selected;
         if (name == "canvas_select" || name == "canvas_state") {
-            const auto result = id ? Layout::from(*m_doc).at(*id).state() : QJsonObject{{"selected",false}};
+            const auto layout=Layout::from(*m_doc);
+            if (id) layout.at(*id);
             if (name == "canvas_select") {
-                m_selected = id;
+                select(id,args.value("toggle").toBool());
+                id=m_selected;
                 if (m_surface && m_surface->editing() && !stale()) outline();
             }
-            return result;
+            return id ? layout.at(*id).state() : QJsonObject{{"selected",false}};
         }
         if (!id) throw Error("Select a layer first or specify id");
         if (name == "canvas_align") return alignment(*id,args,args.value("scale").toDouble(1)).json();
@@ -466,8 +505,12 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             const auto delta = alignment(*id,args,1).delta;
             fields = {{"dx",delta.x()},{"dy",delta.y()}};
         }
+        if (name=="canvas_drag" && !args.contains("id") && selection().size()>1) {
+            moveLayers(*m_doc,selection(),{fields.value("dx").toDouble(),fields.value("dy").toDouble()});
+            return Layout::from(*m_doc).at(*id).state();
+        }
         const auto result = editLayer(*m_doc, *id, fields);
-        m_selected = id;
+        if (args.contains("id")) select(id);
         return result;
     }
     auto &textures = m_renderer->textures;
@@ -491,7 +534,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         } else if (name == "ui_preview") {
             preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),
-                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected, m_guides);
+                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected, m_guides, selection(), m_pan, m_zoom);
         } else if (name == "scene_preview") {
             preview = m_renderer->scene(edge);
         } else if (id) {
