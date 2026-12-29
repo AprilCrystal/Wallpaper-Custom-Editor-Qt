@@ -3,6 +3,7 @@
 
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -275,21 +276,25 @@ QJsonArray Document::bindings(ObjectId id) const
 
 class Document::Edit final : public QUndoCommand {
 public:
-    Edit(Document &doc, json::Patch patch, int layer, const QString &text)
-        : QUndoCommand(text), doc(doc), patch(std::move(patch)), layer(layer) {}
-    void undo() override { doc.apply(patch, false, layer); }
-    void redo() override { doc.apply(patch, true, layer); }
+    Edit(Document &doc, QList<json::Patch> patches, int layer, const QString &text)
+        : QUndoCommand(text), doc(doc), patches(std::move(patches)), layer(layer) {}
+    void undo() override { doc.apply(patches, false, layer); }
+    void redo() override { doc.apply(patches, true, layer); }
 private:
     Document &doc;
-    json::Patch patch;
+    QList<json::Patch> patches;
     int layer;
 };
 
-void Document::apply(const json::Patch &patch, bool forward, int i)
+void Document::apply(const QList<json::Patch> &patches, bool forward, int i)
 {
-    const auto &before = forward ? patch.before : patch.after;
-    const auto &after = forward ? patch.after : patch.before;
-    m_raw.replace(patch.offset, before.size(), after);
+    if (forward) {
+        for (const auto &p : patches)
+            m_raw.replace(p.offset, p.before.size(), p.after);
+    } else {
+        for (auto it = patches.crbegin(); it != patches.crend(); ++it)
+            m_raw.replace(it->offset, it->after.size(), it->before);
+    }
     m_scene = QJsonDocument::fromJson(m_raw).object();
     if (i >= 0) {
         const auto index = modelIndex(i);
@@ -301,15 +306,28 @@ void Document::change(const QStringList &path, const QJsonValue &value, const QS
 {
     if (json::at(m_scene, path) == value)
         return;
-    const auto patch = json::replacement(m_raw, path, value);
-    if (m_raw.size() - patch.before.size() + patch.after.size() > MaxDocument)
+    commit(path, value, {json::replacement(m_raw, path, value)}, label);
+}
+
+void Document::commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
+                      const QString &label)
+{
+    if (patches.isEmpty()) return;
+    // Every span addresses the original bytes. Applying from right to left
+    // keeps all remaining offsets valid, even for strings of different lengths.
+    std::sort(patches.begin(), patches.end(), [](const auto &a, const auto &b) { return a.offset > b.offset; });
+    qint64 size = m_raw.size();
+    for (const auto &p : std::as_const(patches))
+        size += p.after.size() - p.before.size();
+    if (size > MaxDocument)
         throw Error("Edited scene exceeds document limit");
     auto candidate = m_raw;
-    candidate.replace(patch.offset, patch.before.size(), patch.after);
-    if (json::at(json::object(candidate, SceneFile), path) != value)
+    for (const auto &p : std::as_const(patches))
+        candidate.replace(p.offset, p.before.size(), p.after);
+    if (json::at(json::object(candidate, SceneFile), path) != expected)
         throw Error("Ambiguous or non-round-trippable JSON property");
     const int i = path.first() == "objects" ? path[1].toInt() : -1;
-    m_history.push(new Edit(*this, patch, i, label));
+    m_history.push(new Edit(*this, std::move(patches), i, label));
 }
 
 void Document::set(ObjectId id, const QString &pointer, const QJsonValue &value)
@@ -325,6 +343,57 @@ void Document::set(ObjectId id, const QString &pointer, const QJsonValue &value)
         throw Error("Expected a scalar of the existing property type");
     checkVector(field, old, value);
     change(path, value, "Set " + pointer);
+}
+
+void Document::setLayerProperties(qint64 id, const QJsonObject &fields)
+{
+    if (fields.isEmpty())
+        throw Error("Expected at least one layer property");
+    const int i = order(id);
+    const QStringList layerPath{"objects", QString::number(i)};
+    auto expected = layer(i);
+    QList<json::Patch> patches;
+    QJsonObject added;
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        const auto key = it.key();
+        const auto value = it.value();
+        const auto property = expected.value(key);
+        auto wrapper = property.toObject();
+        const auto old = property.isObject() ? wrapper.value("value") : property;
+        if (!scalar(value) || (!property.isUndefined() && value.type() != old.type()))
+            throw Error("Invalid layer property type: " + key);
+        if (key == "origin" || key == "scale" || key == "angles") {
+            checkVector(key, "0 0 0", value);
+        } else if (key == "visible") {
+            if (!value.isBool()) throw Error("Expected boolean visibility");
+        } else if (key == "alpha") {
+            if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1)
+                throw Error("Expected opacity in [0, 1]");
+        } else if (key == "text") {
+            if (!old.isString() || !value.isString()) throw Error("Expected an existing text layer");
+        } else {
+            throw Error("Unsupported layer property: " + key);
+        }
+        if (old == value) continue;
+        if (property.isUndefined()) {
+            added.insert(key, value);
+            expected.insert(key, value);
+            continue;
+        }
+        auto path = layerPath;
+        path.append(key);
+        if (property.isObject()) {
+            path.append("value");
+            wrapper.insert("value", value);
+            expected.insert(key, wrapper);
+        } else {
+            expected.insert(key, value);
+        }
+        patches.append(json::replacement(m_raw, path, value));
+    }
+    if (!added.isEmpty())
+        patches.append(json::insertMembers(m_raw, layerPath, added));
+    commit(layerPath, expected, std::move(patches), "Edit layer " + QString::number(id));
 }
 
 void Document::bind(ObjectId id, const QString &pointer, const QJsonValue &user)

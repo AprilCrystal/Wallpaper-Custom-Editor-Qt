@@ -122,6 +122,80 @@ private slots:
         QVERIFY(!doc.dirty());
     }
 
+    void atomicLayerProperties()
+    {
+        const QByteArray raw = QByteArray("\xef\xbb\xbf") + "{\n  \"objects\":[\n    {\"id\":3, \"unknown\":1.5000000000000000,\n     \"text\":{\"script\":\"keep \\\"}[]\", \"value\" : \"x\", \"scriptproperties\":{\"id\":50}},\n     \"visible\":{\"user\":{\"name\":\"flag\",\"condition\":\"v\"}, \"value\":true},\n     \"origin\":{\"value\":\"1 2 3\",\"animation\":{\"f\":2}}\n    },{\"id\":4,\"text\":\"untouched\"}]\n}";
+        Sample sample(raw);
+        Document doc(sample.pkg);
+        const auto before = doc.get(3, "");
+        QSignalSpy changes(&doc, &Document::dataChanged);
+        const QJsonObject fields{{"text", "第一行\n\"second\""}, {"origin", "-10 0.25 3"},
+                                 {"scale", "-1 2 1"}, {"angles", "0 0 1.57"},
+                                 {"alpha", 0.35}, {"visible", false}};
+        doc.setLayerProperties(3, fields);
+        QVERIFY(doc.dirty());
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(doc.status()["undoCount"].toInt(), 1);
+        auto after = doc.get(3, "");
+        QCOMPARE(doc.get(3, "/text/value"), fields["text"]);
+        QCOMPARE(doc.get(3, "/origin/value"), fields["origin"]);
+        QCOMPARE(doc.get(3, "/visible/value"), fields["visible"]);
+        QCOMPARE(doc.get(3, "/origin/animation/f").toInt(), 2);
+        QCOMPARE(doc.get(3, "/visible/user/condition").toString(), "v");
+        QCOMPARE(doc.get(3, "/text/scriptproperties/id").toInt(), 50);
+        for (const auto &key : {"scale", "angles", "alpha"})
+            QCOMPARE(doc.get(3, "/" + QString(key)), fields.value(key));
+        doc.setLayerProperties(3, fields);
+        QCOMPARE(changes.size(), 1);
+        doc.undo();
+        QVERIFY(!doc.dirty());
+        QCOMPARE(doc.get(3, ""), before);
+        const auto restored = sample.tmp.filePath("undo.pkg");
+        doc.save(restored);
+        QCOMPARE(pkg::Archive(restored).readEntry("scene.json", 10000), raw);
+        doc.redo();
+        QCOMPARE(doc.get(3, ""), after);
+        QCOMPARE(changes.size(), 3);
+        const auto saved = sample.tmp.filePath("edited.pkg");
+        doc.save(saved);
+        const auto bytes = pkg::Archive(saved).readEntry("scene.json", 10000);
+        QVERIFY(bytes.contains("\"unknown\":1.5000000000000000"));
+        QVERIFY(bytes.contains("\"script\":\"keep \\\"}[]\", \"value\" : "));
+        QVERIFY(bytes.contains("{\"id\":4,\"text\":\"untouched\"}"));
+        Document reopened(saved);
+        QCOMPARE(reopened.get(3, ""), after);
+        doc.undo();
+        QVERIFY(doc.dirty());
+        doc.redo();
+        QVERIFY(!doc.dirty());
+    }
+
+    void invalidLayerEditPreservesRedo()
+    {
+        Sample sample;
+        Document doc(sample.pkg);
+        doc.setLayerProperties(9, {{"alpha", 0.2}});
+        doc.undo();
+        const auto before = doc.get({}, "");
+        const auto status = doc.status();
+        QSignalSpy changes(&doc, &Document::dataChanged);
+        const QList<QJsonObject> invalid{
+            {}, {{"id", 1}}, {{"origin", "0 0"}}, {{"scale", "nan 1 2"}},
+            {{"angles", true}}, {{"alpha", -1}}, {{"alpha", 1.001}},
+            {{"origin", "9 8 7"}, {"alpha", 0.3}, {"text", "not a text layer"}},
+            {{"origin", "3 4 5"}, {"visible", "false"}}, {{"visible", QJsonObject{{"value", false}}}},
+            {{"script", "reject"}}, {{"parent", 3}}
+        };
+        for (const auto &fields : invalid) {
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.setLayerProperties(9, fields));
+            QCOMPARE(doc.get({}, ""), before);
+            QCOMPARE(doc.status(), status);
+        }
+        QCOMPARE(changes.size(), 0);
+        doc.redo();
+        QCOMPARE(doc.get(9, "/alpha").toDouble(), 0.2);
+    }
+
     void rejectedEdits()
     {
         Sample sample(Scene, false);

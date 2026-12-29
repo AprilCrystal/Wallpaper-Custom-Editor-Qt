@@ -15,4 +15,5 @@ struct Patch {
     QByteArray after;
 };
 Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonValue &value);
+Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields);
 } // namespace wpe::scene::json

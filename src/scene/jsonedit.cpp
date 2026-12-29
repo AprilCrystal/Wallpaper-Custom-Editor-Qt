@@ -160,4 +160,24 @@ Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonVal
     const auto wrapped = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
     return {start, raw.mid(start, cursor.pos - start), wrapped.mid(1, wrapped.size() - 2)};
 }
+
+Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields)
+{
+    Cursor cursor(raw);
+    for (const auto &key : path)
+        cursor.descend(key);
+    if (fields.isEmpty() || raw.at(cursor.pos) != '{')
+        throw Error("Expected new members and a target object");
+    // Leave the original members, whitespace and numeric spellings untouched.
+    const auto open = cursor.pos;
+    cursor.skipValue();
+    auto close = cursor.pos - 1;
+    while (close > open + 1 && QByteArrayView(" \t\r\n").contains(raw.at(close - 1)))
+        --close;
+    const auto encoded = QJsonDocument(fields).toJson(QJsonDocument::Compact);
+    auto extra = encoded.mid(1, encoded.size() - 2);
+    if (close > open + 1)
+        extra.prepend(',');
+    return {close, {}, extra};
+}
 } // namespace wpe::scene::json

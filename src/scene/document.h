@@ -36,6 +36,8 @@ public:
     QJsonArray bindings(ObjectId id = {}) const;
     QJsonObject resources(ObjectId id = {}) const;
     void set(ObjectId id, const QString &pointer, const QJsonValue &value);
+    // One canvas gesture, including any properties omitted from the original layer.
+    void setLayerProperties(qint64 id, const QJsonObject &fields);
     void bind(ObjectId id, const QString &pointer, const QJsonValue &user);
     void undo();
     void redo();
@@ -57,7 +59,9 @@ private:
     QModelIndex modelIndex(int i) const;
     QStringList resolve(ObjectId id, const QString &pointer, bool edit = false) const;
     void change(const QStringList &path, const QJsonValue &value, const QString &label);
-    void apply(const json::Patch &patch, bool forward, int layer);
+    void commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
+                const QString &label);
+    void apply(const QList<json::Patch> &patches, bool forward, int layer);
 
     std::unique_ptr<QTemporaryDir> m_workspace;
     std::unique_ptr<pkg::Archive> m_archive;
