@@ -1,0 +1,262 @@
+{
+  "pixels": {
+    "exact": 686
+  },
+  "lastFrames": {
+    "exact": 25
+  },
+  "formats": {
+    "JPEG": 7,
+    "PNG": 123,
+    "RGBA8": 63,
+    "h264": 24,
+    "R8": 191,
+    "BC3": 210,
+    "RG8": 51,
+    "BC1": 12,
+    "BC2": 4,
+    "hevc": 1
+  },
+  "checks": {
+    "static": 636,
+    "tex": 686,
+    "layerChains": 451,
+    "scenes": 31,
+    "texturesDrawn": 293,
+    "videoSeeks": 25,
+    "video": 25,
+    "atlas": 25
+  },
+  "diagnostics": {
+    "effects": 268,
+    "particle": 84,
+    "engine-layer": 41,
+    "text": 120,
+    "effect-carrier": 33,
+    "3d-rotation": 20,
+    "sound": 29,
+    "puppet": 39,
+    "instanced": 5,
+    "camera": 11,
+    "path": 11
+  },
+  "samples": {
+    "S01": {
+      "tex": 33,
+      "atlas": 0,
+      "video": 0,
+      "chains": 11,
+      "drawnTextures": 10
+    },
+    "S02": {
+      "tex": 1,
+      "atlas": 0,
+      "video": 1,
+      "chains": 1,
+      "drawnTextures": 1
+    },
+    "S03": {
+      "tex": 55,
+      "atlas": 1,
+      "video": 0,
+      "chains": 28,
+      "drawnTextures": 28
+    },
+    "S04": {
+      "tex": 10,
+      "atlas": 0,
+      "video": 0,
+      "chains": 1,
+      "drawnTextures": 1
+    },
+    "S05": {
+      "tex": 4,
+      "atlas": 0,
+      "video": 4,
+      "chains": 1,
+      "drawnTextures": 1
+    },
+    "S06": {
+      "tex": 2,
+      "atlas": 0,
+      "video": 1,
+      "chains": 2,
+      "drawnTextures": 2
+    },
+    "S07": {
+      "tex": 3,
+      "atlas": 0,
+      "video": 2,
+      "chains": 4,
+      "drawnTextures": 1
+    },
+    "S08": {
+      "tex": 5,
+      "atlas": 0,
+      "video": 1,
+      "chains": 10,
+      "drawnTextures": 10
+    },
+    "S09": {
+      "tex": 7,
+      "atlas": 0,
+      "video": 0,
+      "chains": 2,
+      "drawnTextures": 2
+    },
+    "S10": {
+      "tex": 19,
+      "atlas": 0,
+      "video": 0,
+      "chains": 7,
+      "drawnTextures": 7
+    },
+    "S11": {
+      "tex": 66,
+      "atlas": 0,
+      "video": 0,
+      "chains": 26,
+      "drawnTextures": 24
+    },
+    "S12": {
+      "tex": 3,
+      "atlas": 1,
+      "video": 1,
+      "chains": 1,
+      "drawnTextures": 1
+    },
+    "S13": {
+      "tex": 38,
+      "atlas": 1,
+      "video": 0,
+      "chains": 22,
+      "drawnTextures": 20
+    },
+    "S14": {
+      "tex": 38,
+      "atlas": 0,
+      "video": 0,
+      "chains": 24,
+      "drawnTextures": 19
+    },
+    "S15": {
+      "tex": 17,
+      "atlas": 0,
+      "video": 2,
+      "chains": 21,
+      "drawnTextures": 14
+    },
+    "S16": {
+      "tex": 9,
+      "atlas": 0,
+      "video": 0,
+      "chains": 1,
+      "drawnTextures": 1
+    },
+    "S17": {
+      "tex": 21,
+      "atlas": 4,
+      "video": 0,
+      "chains": 20,
+      "drawnTextures": 5
+    },
+    "S18": {
+      "tex": 25,
+      "atlas": 5,
+      "video": 1,
+      "chains": 30,
+      "drawnTextures": 3
+    },
+    "S19": {
+      "tex": 24,
+      "atlas": 1,
+      "video": 0,
+      "chains": 30,
+      "drawnTextures": 4
+    },
+    "S20": {
+      "tex": 29,
+      "atlas": 0,
+      "video": 0,
+      "chains": 12,
+      "drawnTextures": 3
+    },
+    "S21": {
+      "tex": 1,
+      "atlas": 0,
+      "video": 1,
+      "chains": 1,
+      "drawnTextures": 1
+    },
+    "S22": {
+      "tex": 12,
+      "atlas": 0,
+      "video": 0,
+      "chains": 4,
+      "drawnTextures": 4
+    },
+    "S23": {
+      "tex": 55,
+      "atlas": 4,
+      "video": 1,
+      "chains": 34,
+      "drawnTextures": 20
+    },
+    "S24": {
+      "tex": 19,
+      "atlas": 5,
+      "video": 1,
+      "chains": 16,
+      "drawnTextures": 2
+    },
+    "S25": {
+      "tex": 6,
+      "atlas": 0,
+      "video": 2,
+      "chains": 4,
+      "drawnTextures": 1
+    },
+    "S26": {
+      "tex": 25,
+      "atlas": 1,
+      "video": 1,
+      "chains": 26,
+      "drawnTextures": 8
+    },
+    "S27": {
+      "tex": 52,
+      "atlas": 1,
+      "video": 0,
+      "chains": 34,
+      "drawnTextures": 29
+    },
+    "S28": {
+      "tex": 15,
+      "atlas": 0,
+      "video": 0,
+      "chains": 11,
+      "drawnTextures": 11
+    },
+    "S29": {
+      "tex": 9,
+      "atlas": 0,
+      "video": 5,
+      "chains": 7,
+      "drawnTextures": 2
+    },
+    "S30": {
+      "tex": 18,
+      "atlas": 0,
+      "video": 1,
+      "chains": 16,
+      "drawnTextures": 15
+    },
+    "S31": {
+      "tex": 65,
+      "atlas": 1,
+      "video": 0,
+      "chains": 44,
+      "drawnTextures": 43
+    }
+  }
+}
