@@ -1695,7 +1695,14 @@ void Window::showEffects()
 
 void Window::refreshEffects()
 {
-    if (inspectorTabs->currentIndex()!=1 || requestedStack==selected) return;
+    if (inspectorTabs->currentIndex()!=1) return;
+    if (requestedStack==selected) {
+        if (!selected && effectsPanel->property("loaded").toBool()) {
+            effectsPanel->display({});
+            effectsPanel->setProperty("loaded",false);
+        }
+        return;
+    }
     requestedStack=selected;
     const auto ticket=++stackTicket;
     effectsPanel->setEnabled(false);
@@ -1840,7 +1847,7 @@ void Window::apply(Reply reply)
     ++stackTicket;
     requestedStack.reset();
     effectsPanel->setProperty("loaded",false);
-    if (!selected || !reply.path.isEmpty()) effectsPanel->display({});
+    if (!selected || !reply.path.isEmpty() || (reply.structural && !reply.layout.index.contains(*selected))) effectsPanel->display({});
     if (!reply.layout.size.isEmpty() || !reply.path.isEmpty()) sceneExtent = reply.layout.size;
     if (!reply.path.isEmpty()) {
         if (m_path.isEmpty()) inspectorAction->setChecked(layoutName == "studio" && width() >= 1140);

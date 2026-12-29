@@ -456,7 +456,12 @@ def check_read_root(exe, work, source):
         request("scene_new", title="New", width=128, height=72, background="#001122"),
         request("image_import", path=str(source / "scene.png")),
         request("effect_add", id=1, name="scroll", root=library),
+        request("component_list",root=library),
+        request("effect_mask",id=1,index=0,slot=1,path=str(source / "scene.png")),
+        request("component_add",root=library,name="fixture/0"),
         request("scene_save", output=str(source / "denied.pkg")),
+        request("component_list",root=str(source.parent)),
+        request("effect_mask",id=1,index=0,slot=1,path=str(source.parent / "outside.png")),
     ]
     try:
         (work / "alias.png").symlink_to(work / "scene.png")
@@ -471,7 +476,7 @@ def check_read_root(exe, work, source):
                   rpc(None, "notifications/initialized")]
     operations.extend(rpc(i + 2, "tools/call", **call) for i, call in enumerate(calls))
     replies = run(exe, "mcp", "--root", str(work), "--read-root", str(source), lines=operations)
-    assert [r["result"]["isError"] for r in replies[1:]] == [False] * 4 + [True] * (len(calls) - 4)
+    assert [r["result"]["isError"] for r in replies[1:]] == [False] * 7 + [True] * (len(calls) - 7)
     assert not (source / "denied.pkg").exists()
 
 

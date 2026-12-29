@@ -196,7 +196,8 @@ void updateParticle(Document &doc, qint64 id, const QJsonObject &params)
                 throw Error("Particle parameter out of range: "+key);
         }
         auto wrapped=values.value(key).toObject();
-        if (!wrapped.isEmpty() && !wrapped.contains("value")) throw Error("Unknown particle binding");
+        if ((values.value(key).isObject() && !wrapped.contains("value")) || values.value(key).isArray())
+            throw Error("Unknown particle binding");
         if (wrapped.isEmpty()) values.insert(key,it.value());
         else { wrapped.insert("value",it.value()); values.insert(key,wrapped); }
     }

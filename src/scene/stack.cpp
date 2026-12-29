@@ -191,6 +191,11 @@ void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &
             auto passes=effect.value("passes").toArray();
             if (!passes.at(p).isObject()) throw Error("Invalid effect pass");
             auto pass=passes.at(p).toObject();
+            for (const auto key : {"constantshadervalues","combos"}) {
+                auto field=pass.value(key);
+                if (!field.isUndefined() && !field.isNull() && !field.isObject())
+                    throw Error("Malformed shader override: "+QString(key));
+            }
             const Pass spec(doc,effect,p);
             if (op=="effect_update") spec.update(pass,args);
             else if (op=="effect_mask") {
@@ -223,9 +228,13 @@ void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &
                         if (!texture.startsWith("masks/") || !found) throw Error("Unknown project mask");
                     }
                 }
-                auto textures=pass.value("textures").toArray();
+                const auto source=pass.value("textures");
+                if (!source.isUndefined() && !source.isNull() && !source.isArray())
+                    throw Error("Malformed texture bindings");
+                auto textures=source.toArray();
                 while (textures.size()<=slot) textures.append(QJsonValue::Null);
-                if (textures.at(slot).isObject()) throw Error("Cannot replace a bound mask");
+                if (!textures.at(slot).isString() && !textures.at(slot).isNull())
+                    throw Error("Cannot replace a bound mask");
                 textures.replace(slot,texture.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(texture));
                 pass.insert("textures",textures);
                 const auto combo=mask.value("combo").toString();

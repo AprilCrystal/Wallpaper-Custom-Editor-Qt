@@ -9,6 +9,7 @@ import tempfile
 import time
 
 from PIL import Image
+from probe_structure import SCENE, index, same_bytes, take
 from verify_interaction import aligned
 from verify_live import Session, ROOT, digest, require, read_scene, check_snapshot
 
@@ -20,8 +21,54 @@ def fixture(api):
     test.save(api.root/"mask.png")
 
 
+def check_assets(pkg, saved, assets):
+    with pkg.open("rb") as src, saved.open("rb") as out:
+        _, first, before = index(src, pkg.stat().st_size)
+        _, last, after = index(out, saved.stat().st_size)
+        for key, (offset, size) in before.items():
+            if key == SCENE:
+                continue
+            start, length = after[key]
+            require(length == size, "changed asset size")
+            src.seek(first + offset)
+            out.seek(last + start)
+            same_bytes(src, out, size)
+        native = {"particles/examplecursorfollow.json": assets/"particles/examplecursorfollow.json"}
+        for ext in ("vert","frag"):
+            native["shaders/wpe/Simple_Audio_Bars."+ext] = assets/("zcompat/scene/shaders/2084198056/Simple_Audio_Bars."+ext)
+        for group, variant in (("interactive",0),("snow",1)):
+            folder = assets/"presets"/group
+            deps = json.loads((folder/"preset.json").read_bytes())["variants"][variant]["dependencies"]
+            native.update({key:folder/key for key in deps})
+        for key, path in native.items():
+            start, length = after[key]
+            out.seek(last + start)
+            require(take(out,length)==path.read_bytes(),"changed native asset")
+        return len(before)-1, len(native)
+
+
+def inspect(api, scene):
+    # Inspect each original instance, including layers skipped during static rendering.
+    totals = dict(layers=0,effects=0,passes=0,parameters=0,maskSlots=0,assignedMasks=0)
+    for obj in scene["objects"]:
+        if not (obj.get("effects") or "particle" in obj):
+            continue
+        stack=api("effect_stack",id=obj["id"])
+        require(len(stack["effects"])==len(obj.get("effects") or []),"missing effects")
+        totals["layers"]+=1
+        for effect in stack["effects"]:
+            totals["effects"]+=1
+            for step in effect["passes"]:
+                totals["passes"]+=1
+                totals["parameters"]+=len(step["parameters"])
+                totals["maskSlots"]+=len(step["masks"])
+                totals["assignedMasks"]+=sum(mask["active"] for mask in step["masks"])
+    return totals
+
+
 def verify(api, pkg, assets, scene, controls):
     api("scene_open",input=str(pkg))
+    existing=inspect(api,scene)
     fixture(api)
     root = str(assets)
     ids = {}
@@ -78,7 +125,7 @@ def verify(api, pkg, assets, scene, controls):
     after=api("scene_get",path="/objects")["value"]
     require(after[:len(before)]==before and len(after)==len(before)+4,"changed source layers")
     api("scene_close")
-    return dict(matchedFrames=2,addedLayers=4,effects=len(edited["effects"]),maskSlot=mask["slot"]),elapsed
+    return dict(matchedFrames=2,addedLayers=4,effects=len(edited["effects"]),maskSlot=mask["slot"],existing=existing),elapsed
 
 
 def main():
@@ -125,9 +172,10 @@ def main():
             scene,images,texts=read_scene(path)
             (cli,lat1),(mcp,lat2) = [verify(api,path,assets,scene,controls) for api in apis]
             require(digest(apis[0].root/"components.pkg")==digest(apis[1].root/"components.pkg"), "different package bytes")
+            unchanged,native=check_assets(path,apis[0].root/"components.pkg",assets)
             for api in apis: (api.root/"components.pkg").unlink()
             require(cli==mcp and original==digest(path) and raw==meta.read_bytes(),"interface or source mismatch")
-            records[label]=dict(**cli,refreshMs=[lat1,lat2])
+            records[label]=dict(**cli,originalFiles=unchanged,nativeFiles=native,refreshMs=[lat1,lat2])
             results = dict(phase=10, exeSha256=signature, captureSha256=helper, samples=len(records), interfaces=["cli","mcp"],
                            verifiedFrames=sum(r["matchedFrames"] for r in records.values())*2, packages=records)
             with tempfile.NamedTemporaryFile(dir=report.parent, delete=False) as f:
