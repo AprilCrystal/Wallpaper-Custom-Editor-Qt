@@ -489,9 +489,9 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                 }
                 result={{"id",*id},{"changed",m_doc->revision()!=revision}};
             } else {
-            if (name == "scene_undo") m_doc->undo();
-            else m_doc->redo();
-            result = m_doc->status();
+                if (name == "scene_undo") m_doc->undo();
+                else m_doc->redo();
+                result = m_doc->status();
             }
         }
         if (m_doc->revision() != revision) {

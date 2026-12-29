@@ -436,7 +436,7 @@ void Document::editComponent(qint64 id, const QString &key, const QJsonValue &va
     const auto path = base + QStringList{key};
     auto patch = existing.isUndefined() ? json::insertMembers(m_raw, base, {{key, value}})
                                          : json::replacement(m_raw, path, value);
-    commit(path, value, {patch}, "Edit " + key, files.isEmpty() ? nullptr : &files);
+    commit(path, value, {patch}, "Edit " + key, files.isEmpty() ? nullptr : &files, true);
 }
 
 void Document::set(ObjectId id, const QString &pointer, const QJsonValue &value)
@@ -586,7 +586,12 @@ QJsonObject Document::exportProject(const QString &newDirectory, const QString &
     auto general = metadata.value("general").toObject();
     if (!general.contains("properties")) general.insert("properties", QJsonObject{});
     if (!general.value("properties").isObject()) throw Error("Expected a project properties object");
-    if (m_raw.contains("Simple_Audio_Bars")) general.insert("supportsaudioprocessing", true);
+    for (const auto &layer : m_scene.value("objects").toArray()) {
+        for (const auto &effect : layer.toObject().value("effects").toArray()) {
+            if (effect.toObject().value("file")=="effects/wpe/Simple_Audio_Bars/effect.json")
+                general.insert("supportsaudioprocessing", true);
+        }
+    }
     metadata.insert("general", general);
     const bool preview = !previewPng.isEmpty(), packed = format == "packed";
     if (preview) metadata.insert("preview", "preview.png");
