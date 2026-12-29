@@ -8,9 +8,6 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 
-from PIL import Image
-import av
-
 SCENE = "scene.json"
 MAX_BLOCK = 256 * 1024 * 1024
 U32 = struct.Struct("<I")
@@ -200,7 +197,12 @@ def lz4_reader(path):
 
 
 def check_pixels(codec, fmt, data, w, h):
+    # Keep the independent PKG index and scene helpers usable without media libraries.
+    from PIL import Image
+
     if codec == "MP4":
+        import av
+
         # Restrict demuxing to an in-memory MP4. Do not play or export media.
         with av.open(io.BytesIO(data), format="mov", options={"protocol_whitelist": "pipe"}) as clip:
             video = clip.streams.video[0]
