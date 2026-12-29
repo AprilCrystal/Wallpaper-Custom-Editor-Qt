@@ -48,6 +48,7 @@ private:
     bool discardChanges();
     void change(Command command);
     void updateActions();
+    void exportProject();
     void assetReport(scene::ObjectId id);
     void runJob(std::function<QJsonObject(scene::Document &)> work,
                 std::function<void(const QJsonObject &)> finished);
@@ -82,7 +83,7 @@ private:
     QHash<qint64, QTreeWidgetItem *> layerItems;
     QJsonObject history;
     Inspector *editor;
-    QAction *undoAction, *redoAction, *saveAction, *soloAction, *assetAction, *clearRoot;
+    QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot;
     QString assetRoot;
     bool exclusive = false;
     Canvas *canvas;

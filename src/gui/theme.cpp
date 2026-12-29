@@ -171,6 +171,12 @@ QTreeWidget#properties::item { border:0; min-height:23px; }
 QLabel#propertyTitle { font-weight:600; }
 QLabel#hero { font-size:@headingpt; font-weight:600; }
 QLabel#sample { background:@control; border:1px solid @line; }
+QDialog#exportDialog QPushButton { min-width:66px; border:1px solid @line; background:@control; }
+QDialog#exportDialog QPushButton:hover { background:@hover; }
+QDialog#exportDialog QPushButton:focus { border-color:@action; }
+QDialog#exportDialog QPushButton#exportConfirm:enabled { background:@selection; color:@accent; border-color:@action; }
+QDialog#exportDialog QPushButton#exportConfirm:focus { border-color:@accent; }
+QDialog#exportDialog QLabel#exportError { color:@hint; font-size:@smallpt; }
 )");
     if (studio) s += QStringLiteral(R"(
 QMenuBar { border:0; padding:1px 6px; }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WallpaperCustomEditor VERSION 0.4.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,7 +73,7 @@ target_link_libraries(wpe-tools PRIVATE wpe_widgets)
 add_dependencies(wpe-tools wpe_media)
 wpe_deploy_runtime(wpe-tools)
 add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/window.cpp src/gui/theme.cpp
-    src/gui/inspector.cpp src/gui/assetdialog.cpp)
+    src/gui/inspector.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
 add_executable(WPE WIN32 src/gui/main.cpp)
 target_link_libraries(WPE PRIVATE wpe_widgets)

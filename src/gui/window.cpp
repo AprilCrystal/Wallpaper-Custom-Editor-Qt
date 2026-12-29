@@ -3,6 +3,7 @@
 #include "canvas.h"
 #include "inspector.h"
 #include "assetdialog.h"
+#include "exportdialog.h"
 #include "scene/assets.h"
 #include <QMessageBox>
 #include <QSettings>
@@ -190,7 +191,7 @@ Window::Window(QString style, QString mode)
     auto *hero = label(tr("画布编辑"), "hero");
     hero->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     heading = tools->addWidget(hero);
-    openButton = button(tr(" 打开…"), "open", tr("打开场景包  Ctrl+O"));
+    openButton = button(tr(" 打开…"), "open", tr("打开项目或场景包  Ctrl+O"));
     connect(openButton, &QPushButton::clicked, this, &Window::choose);
     exportPng = button(tr(" 导出 PNG…"), "export", tr("导出当前图像  Ctrl+Shift+S"));
     connect(exportPng, &QPushButton::clicked, this, &Window::save);
@@ -290,7 +291,7 @@ Window::Window(QString style, QString mode)
     panel->widget()->setEnabled(false);
     for (auto *b : {exportPng, fit, one}) b->setEnabled(false);
     controls->setEnabled(false);
-    canvas->display({}, tr("拖入 scene.pkg 或按 Ctrl+O 打开场景包"));
+    canvas->display({}, tr("拖入 project.json 或 scene.pkg，或按 Ctrl+O 打开"));
     openButton->setFocus();
 }
 
@@ -360,13 +361,15 @@ void Window::menus()
         });
         QObject::connect(menu, &QMenu::aboutToHide, action, [action] { action->setEnabled(true); });
     };
-    link(file, tr("打开场景包…"), openButton, QKeySequence::Open);
+    link(file, tr("打开项目或场景包…"), openButton, QKeySequence::Open);
     saveAction = file->addAction(tr("另存场景包…"), QKeySequence::Save, this, [this] {
         auto path = QFileDialog::getSaveFileName(this, tr("另存为新场景包"), "edited.pkg",
                                                  tr("场景包 (*.pkg)"), nullptr, QFileDialog::DontConfirmOverwrite);
         if (!path.isEmpty()) savePackage(path.endsWith(".pkg", Qt::CaseInsensitive) ? path : path + ".pkg");
     });
     saveAction->setObjectName("savePackage");
+    exportAction = file->addAction(tr("导出项目…"), QKeySequence("Ctrl+Shift+E"), this, &Window::exportProject);
+    exportAction->setObjectName("exportProject");
     undoAction = edit->addAction(tr("撤销"), QKeySequence::Undo, this, [this] {
         change([](scene::Document &doc) { doc.undo(); });
     });
@@ -477,7 +480,8 @@ void Window::menus()
 void Window::choose()
 {
     if (!openButton->isEnabled()) return;
-    const auto path = QFileDialog::getOpenFileName(this, tr("打开场景包"), m_path, tr("场景包 (*.pkg)"));
+    const auto path = QFileDialog::getOpenFileName(this, tr("打开项目或场景包"), m_path,
+        tr("项目或场景包 (project.json *.pkg);;项目 (project.json);;场景包 (*.pkg)"));
     if (!path.isEmpty()) open(path);
 }
 
@@ -944,6 +948,7 @@ void Window::updateActions()
     soloAction->setEnabled(ready && selected.has_value() && !editor->hasDraft());
     soloAction->setText(m_id ? tr("返回画布") : tr("单层预览"));
     saveAction->setEnabled(ready);
+    exportAction->setEnabled(ready);
     if (m_busy) canvas->cancel();
     canvas->locked = m_busy;
     editor->setEnabled(ready);
@@ -965,8 +970,10 @@ void Window::runJob(std::function<QJsonObject(scene::Document &)> work,
         try { result = work(*worker->doc); }
         catch (const pkg::Error &e) { error = QString::fromUtf8(e.what()); }
         const auto info = worker->doc->status();
-        QMetaObject::invokeMethod(this, [this, info, result, error, finished] {
+        const auto cacheState = worker->renderer->textures.status();
+        QMetaObject::invokeMethod(this, [this, info, result, error, cacheState, finished] {
             history = info;
+            updateCache(cacheState);
             exclusive = false;
             progress(false);
             panel->widget()->setEnabled(true);
@@ -997,6 +1004,25 @@ void Window::savePackage(const QString &path)
         return QJsonObject{};
     }, [this, path](const QJsonObject &) {
         status->setText(tr("已保存    ") + path);
+        status->setToolTip(path.toHtmlEscaped());
+    });
+}
+
+void Window::exportProject()
+{
+    if (editor->hasDraft()) {
+        inspectorAction->setChecked(true);
+        QMessageBox::information(this, tr("未应用的文本"),
+            tr("请先在属性面板中应用文本（Ctrl+Enter），然后再导出项目。"));
+        return;
+    }
+    const auto options = showExportDialog(this, m_path);
+    if (!options) return;
+    status->setText(tr("正在导出项目…"));
+    runJob([owner = worker, request = *options](scene::Document &) {
+        return owner->renderer->exportProject(request.directory, request.format, request.title, request.preview);
+    }, [this, path = QDir::toNativeSeparators(options->directory)](const QJsonObject &) {
+        status->setText(tr("已导出项目    ") + path);
         status->setToolTip(path.toHtmlEscaped());
     });
 }
@@ -1107,7 +1133,8 @@ void Window::apply(Reply reply)
         editor->reset();
 
         const QFileInfo file(m_path);
-        const QString filename = file.fileName() == "scene.pkg" ? file.dir().dirName() + "  /  scene.pkg" : file.fileName();
+        const QString filename = file.fileName() == "scene.pkg" || file.fileName() == "project.json"
+            ? file.dir().dirName() + "  /  " + file.fileName() : file.fileName();
         project->setText(filename);
         setWindowTitle(filename + tr("[*] — WPE 壁纸编辑器"));
         all->setIcon(QIcon(QPixmap::fromImage(reply.preview.pixels.scaled(156, 90, Qt::KeepAspectRatio,

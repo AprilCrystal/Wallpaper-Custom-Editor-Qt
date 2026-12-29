@@ -4,6 +4,8 @@
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QDialog>
+#include <QMessageBox>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QPlainTextEdit>
 #include <QStyleHints>
@@ -471,6 +473,130 @@ private slots:
         QTRY_VERIFY(!w.busy());
         QCOMPARE(w.image(), saved);
         QVERIFY(!undo->isEnabled());
+    }
+
+    void projectExport_data()
+    {
+        QTest::addColumn<QString>("layout");
+        QTest::addColumn<QString>("format");
+        QTest::addColumn<bool>("cover");
+        QTest::newRow("studio-packed") << QString("studio") << QString("packed") << true;
+        QTest::newRow("studio-loose") << QString("studio") << QString("loose") << false;
+        QTest::newRow("classic-packed") << QString("classic") << QString("packed") << false;
+        QTest::newRow("classic-loose") << QString("classic") << QString("loose") << true;
+    }
+
+    void projectExport()
+    {
+        QFETCH(QString, layout);
+        QFETCH(QString, format);
+        QFETCH(bool, cover);
+        QTemporaryDir source, dir;
+        QVERIFY(source.isValid() && dir.isValid());
+        const auto path = fixture(source, true);
+        const auto destination = dir.filePath("山湖日落");
+        const auto occupied = dir.filePath("existing");
+        QVERIFY(QDir().mkdir(occupied));
+        pkg::writeNewFile(occupied + "/project.json", "keep");
+        const auto mode = layout == "studio" ? "dark" : "light";
+        gui::Window w(layout, mode);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280, 820);
+        w.show();
+        auto *action = w.findChild<QAction *>("exportProject");
+        QVERIFY(action && !action->isEnabled());
+        QCOMPARE(action->shortcut(), QKeySequence("Ctrl+Shift+E"));
+        QCOMPARE(w.findChild<QAction *>("savePackage")->shortcut(), QKeySequence(QKeySequence::Save));
+        w.open(path);
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(action->isEnabled());
+        auto *layers = w.findChild<QTreeWidget *>("layers");
+        layers->setCurrentItem(layers->topLevelItem(5));
+        auto *text = w.findChild<QPlainTextEdit *>("layerText");
+        text->setPlainText("秋日湖湾");
+        bool warned = false;
+        QTimer::singleShot(0, &w, [&] {
+            auto *dialog = w.findChild<QDialog *>();
+            if (!dialog) return;
+            warned = qobject_cast<QMessageBox *>(dialog) && dialog->windowTitle().contains("未应用");
+            dialog->reject();
+        });
+        action->trigger();
+        QVERIFY(warned && !w.busy());
+        QCOMPARE(text->toPlainText(), QString("秋日湖湾"));
+        w.findChild<QPushButton *>("applyText")->click();
+        QTRY_VERIFY(!w.busy());
+        const auto edited = w.image();
+        QVERIFY(w.isWindowModified());
+        auto *undo = w.findChild<QAction *>("undo");
+        QVERIFY(undo->isEnabled());
+
+        bool submitted = false;
+        QTimer::singleShot(0, &w, [&] {
+            auto *dialog = w.findChild<QDialog *>();
+            QVERIFY(dialog);
+            const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
+            QCOMPARE(dialog->objectName(), QString("exportDialog"));
+            auto *combo = dialog->findChild<QComboBox *>("exportFormat");
+            auto *title = dialog->findChild<QLineEdit *>("exportTitle");
+            auto *output = dialog->findChild<QLineEdit *>("exportDirectory");
+            auto *preview = dialog->findChild<QCheckBox *>("exportPreview");
+            auto *error = dialog->findChild<QLabel *>("exportError");
+            auto *submit = dialog->findChild<QPushButton *>("exportConfirm");
+            QVERIFY(combo && title && output && preview && error && submit);
+            QVERIFY(preview->isChecked() && !submit->isEnabled());
+            QCOMPARE(combo->currentData().toString(), QString("packed"));
+            combo->setCurrentIndex(combo->findData(format));
+            QCOMPARE(combo->currentData().toString(), format);
+            title->setText("山湖日落 · 副本");
+            preview->setChecked(cover);
+            output->setText(occupied);
+            submit->click();
+            QVERIFY(dialog->isVisible() && error->isVisible() && error->text().contains("已存在"));
+            if (cover) {
+                // Capture synthetic paths only, never the system temporary directory.
+                output->setText(QDir::toNativeSeparators("D:/Projects/山湖日落"));
+                capture(*dialog, "export-" + layout);
+            }
+            output->setText(destination);
+            QVERIFY(!error->isVisible() && submit->isEnabled());
+            submit->click();
+            submitted = dialog->result() == QDialog::Accepted;
+        });
+        action->trigger();
+        QVERIFY(submitted && w.busy() && !action->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(), 15000);
+        QVERIFY(w.findChild<QLabel *>("status")->text().startsWith("已导出项目"));
+        QVERIFY(w.isWindowModified() && undo->isEnabled() && action->isEnabled());
+        QCOMPARE(w.image(), edited);
+        QCOMPARE(layers->currentItem(), layers->topLevelItem(5));
+        QFile original(occupied + "/project.json");
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), QByteArray("keep"));
+        const auto descriptor = destination + "/project.json";
+        QFile meta(descriptor);
+        QVERIFY(meta.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(meta.readAll()).object().value("title").toString(), QString("山湖日落 · 副本"));
+        QCOMPARE(QFileInfo::exists(destination + "/scene.pkg"), format == "packed");
+        QCOMPARE(QFileInfo::exists(destination + "/scene.json"), format == "loose");
+        QCOMPARE(QFileInfo::exists(destination + "/wpe-package.json"), format == "loose");
+        QCOMPARE(QFileInfo::exists(destination + "/preview.png"), cover);
+        if (cover) QVERIFY(!QImage(destination + "/preview.png").isNull());
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        QCOMPARE(text->toPlainText(), QString("暮色湖湾"));
+        scene::Document exported(descriptor);
+        QCOMPARE(exported.get(9, "/text/value").toString(), QString("秋日湖湾"));
+        QCOMPARE(exported.get(9, "/text/user").toString(), QString("caption"));
+        gui::Window reopened(layout, mode);
+        reopened.setAttribute(Qt::WA_DontShowOnScreen);
+        reopened.show();
+        reopened.open(descriptor);
+        QTRY_VERIFY_WITH_TIMEOUT(!reopened.busy(), 15000);
+        QCOMPARE(reopened.image(), edited);
+        QVERIFY(!reopened.isWindowModified());
+        QVERIFY(!reopened.findChild<QAction *>("undo")->isEnabled());
     }
 
     void localSamples()
