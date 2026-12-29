@@ -1,0 +1,230 @@
+{
+  "phase": 9,
+  "exeSha256": "b546a12f9d64d7f04a4b87e8ee0d70e2df09a7cddabdc017e1d08eb5f3d824a8",
+  "captureSha256": "31198d1da38160544e6aad2d465dfcaa5dc6c5dcdb1fb2f9398b7a503c28ac7a",
+  "samples": 31,
+  "interfaces": [
+    "cli",
+    "mcp"
+  ],
+  "verifiedFrames": 124,
+  "packages": {
+    "S01": {
+      "layer": 34,
+      "unlocked": 0,
+      "copy": 636,
+      "group": 643,
+      "matchedFrames": 2
+    },
+    "S02": {
+      "layer": 13,
+      "unlocked": 0,
+      "copy": 172,
+      "group": 173,
+      "matchedFrames": 2
+    },
+    "S03": {
+      "layer": 211,
+      "unlocked": 0,
+      "copy": 1068,
+      "group": 1075,
+      "matchedFrames": 2
+    },
+    "S04": {
+      "layer": 13,
+      "unlocked": 1,
+      "copy": 2552,
+      "group": 2577,
+      "matchedFrames": 2
+    },
+    "S05": {
+      "layer": 13,
+      "unlocked": 0,
+      "copy": 67,
+      "group": 70,
+      "matchedFrames": 2
+    },
+    "S06": {
+      "layer": 62,
+      "unlocked": 0,
+      "copy": 105,
+      "group": 106,
+      "matchedFrames": 2
+    },
+    "S07": {
+      "layer": 27,
+      "unlocked": 1,
+      "copy": 278,
+      "group": 279,
+      "matchedFrames": 2
+    },
+    "S08": {
+      "layer": 23,
+      "unlocked": 0,
+      "copy": 174,
+      "group": 177,
+      "matchedFrames": 2
+    },
+    "S09": {
+      "layer": 16,
+      "unlocked": 1,
+      "copy": 366,
+      "group": 377,
+      "matchedFrames": 2
+    },
+    "S10": {
+      "layer": 16,
+      "unlocked": 1,
+      "copy": 1724,
+      "group": 1727,
+      "matchedFrames": 2
+    },
+    "S11": {
+      "layer": 706,
+      "unlocked": 0,
+      "copy": 25997,
+      "group": 26004,
+      "matchedFrames": 2
+    },
+    "S12": {
+      "layer": 2049,
+      "unlocked": 0,
+      "copy": 2052,
+      "group": 2053,
+      "matchedFrames": 2
+    },
+    "S13": {
+      "layer": 417,
+      "unlocked": 0,
+      "copy": 1178,
+      "group": 1179,
+      "matchedFrames": 2
+    },
+    "S14": {
+      "layer": 16,
+      "unlocked": 0,
+      "copy": 694,
+      "group": 695,
+      "matchedFrames": 2
+    },
+    "S15": {
+      "layer": 1166,
+      "unlocked": 0,
+      "copy": 16614,
+      "group": 16615,
+      "matchedFrames": 2
+    },
+    "S16": {
+      "layer": 16,
+      "unlocked": 1,
+      "copy": 189,
+      "group": 206,
+      "matchedFrames": 2
+    },
+    "S17": {
+      "layer": 186,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S18": {
+      "layer": 278,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S19": {
+      "layer": 368,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297277,
+      "matchedFrames": 2
+    },
+    "S20": {
+      "layer": 1205,
+      "unlocked": 0,
+      "copy": 96163,
+      "group": 96166,
+      "matchedFrames": 2
+    },
+    "S21": {
+      "layer": 16,
+      "unlocked": 0,
+      "copy": 1008,
+      "group": 1009,
+      "matchedFrames": 2
+    },
+    "S22": {
+      "layer": 16,
+      "unlocked": 0,
+      "copy": 31835,
+      "group": 31838,
+      "matchedFrames": 2
+    },
+    "S23": {
+      "layer": 311,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297277,
+      "matchedFrames": 2
+    },
+    "S24": {
+      "layer": 131,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S25": {
+      "layer": 346,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S26": {
+      "layer": 1136,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297275,
+      "matchedFrames": 2
+    },
+    "S27": {
+      "layer": 10859,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S28": {
+      "layer": 30,
+      "unlocked": 0,
+      "copy": 386,
+      "group": 387,
+      "matchedFrames": 2
+    },
+    "S29": {
+      "layer": 221,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S30": {
+      "layer": 192,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    },
+    "S31": {
+      "layer": 314,
+      "unlocked": 0,
+      "copy": 1297272,
+      "group": 1297273,
+      "matchedFrames": 2
+    }
+  }
+}
