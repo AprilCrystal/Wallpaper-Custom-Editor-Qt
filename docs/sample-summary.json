@@ -1,0 +1,976 @@
+{
+  "packages": [
+    {
+      "bytes": 9053444,
+      "direct_layers": 11,
+      "edited_origin_id": 34,
+      "entries": 102,
+      "index_bytes": 5163,
+      "objects": 16,
+      "pkg": "PKGV0011",
+      "resolution": [
+        1920,
+        1080
+      ],
+      "sample": "S01",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 100,
+      "textures": 33,
+      "unedited_identical": true,
+      "untouched_entries_verified": 101,
+      "video_layers": 0
+    },
+    {
+      "bytes": 56096523,
+      "direct_layers": 1,
+      "edited_origin_id": 13,
+      "entries": 10,
+      "index_bytes": 413,
+      "objects": 5,
+      "pkg": "PKGV0018",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S02",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 7,
+      "textures": 1,
+      "unedited_identical": true,
+      "untouched_entries_verified": 9,
+      "video_layers": 1
+    },
+    {
+      "bytes": 15183408,
+      "direct_layers": 28,
+      "edited_origin_id": 211,
+      "entries": 152,
+      "index_bytes": 6753,
+      "objects": 38,
+      "pkg": "PKGV0018",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S03",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 150,
+      "textures": 55,
+      "unedited_identical": true,
+      "untouched_entries_verified": 151,
+      "video_layers": 0
+    },
+    {
+      "bytes": 37758896,
+      "direct_layers": 1,
+      "edited_origin_id": 13,
+      "entries": 68,
+      "index_bytes": 3262,
+      "objects": 11,
+      "pkg": "PKGV0019",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S04",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 64,
+      "textures": 10,
+      "unedited_identical": true,
+      "untouched_entries_verified": 67,
+      "video_layers": 0
+    },
+    {
+      "bytes": 122271451,
+      "direct_layers": 1,
+      "edited_origin_id": 13,
+      "entries": 15,
+      "index_bytes": 871,
+      "objects": 3,
+      "pkg": "PKGV0018",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S05",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 10,
+      "textures": 4,
+      "unedited_identical": true,
+      "untouched_entries_verified": 14,
+      "video_layers": 1
+    },
+    {
+      "bytes": 35755340,
+      "direct_layers": 2,
+      "edited_origin_id": 62,
+      "entries": 11,
+      "index_bytes": 591,
+      "objects": 6,
+      "pkg": "PKGV0021",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S06",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 10,
+      "textures": 2,
+      "unedited_identical": true,
+      "untouched_entries_verified": 10,
+      "video_layers": 1
+    },
+    {
+      "bytes": 121806343,
+      "direct_layers": 4,
+      "edited_origin_id": 27,
+      "entries": 21,
+      "index_bytes": 892,
+      "objects": 13,
+      "pkg": "PKGV0019",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S07",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 20,
+      "textures": 3,
+      "unedited_identical": true,
+      "untouched_entries_verified": 20,
+      "video_layers": 2
+    },
+    {
+      "bytes": 42120782,
+      "direct_layers": 10,
+      "edited_origin_id": 21,
+      "entries": 24,
+      "index_bytes": 1213,
+      "objects": 24,
+      "pkg": "PKGV0019",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S08",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 20,
+      "textures": 5,
+      "unedited_identical": true,
+      "untouched_entries_verified": 23,
+      "video_layers": 0
+    },
+    {
+      "bytes": 34660821,
+      "direct_layers": 2,
+      "edited_origin_id": 16,
+      "entries": 45,
+      "index_bytes": 2076,
+      "objects": 12,
+      "pkg": "PKGV0019",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S09",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 44,
+      "textures": 7,
+      "unedited_identical": true,
+      "untouched_entries_verified": 44,
+      "video_layers": 0
+    },
+    {
+      "bytes": 29016788,
+      "direct_layers": 7,
+      "edited_origin_id": 16,
+      "entries": 65,
+      "index_bytes": 2821,
+      "objects": 13,
+      "pkg": "PKGV0020",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S10",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 63,
+      "textures": 19,
+      "unedited_identical": true,
+      "untouched_entries_verified": 64,
+      "video_layers": 0
+    },
+    {
+      "bytes": 28771314,
+      "direct_layers": 26,
+      "edited_origin_id": 706,
+      "entries": 192,
+      "index_bytes": 7684,
+      "objects": 35,
+      "pkg": "PKGV0021",
+      "resolution": [
+        2560,
+        1440
+      ],
+      "sample": "S11",
+      "scene_size_delta": 2,
+      "scene_version": 1,
+      "shifted_entries": 187,
+      "textures": 66,
+      "unedited_identical": true,
+      "untouched_entries_verified": 191,
+      "video_layers": 0
+    },
+    {
+      "bytes": 39896455,
+      "direct_layers": 1,
+      "edited_origin_id": 2049,
+      "entries": 30,
+      "index_bytes": 1633,
+      "objects": 11,
+      "pkg": "PKGV0020",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S12",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 28,
+      "textures": 3,
+      "unedited_identical": true,
+      "untouched_entries_verified": 29,
+      "video_layers": 1
+    },
+    {
+      "bytes": 29687437,
+      "direct_layers": 22,
+      "edited_origin_id": 417,
+      "entries": 155,
+      "index_bytes": 8364,
+      "objects": 41,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S13",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 149,
+      "textures": 38,
+      "unedited_identical": true,
+      "untouched_entries_verified": 154,
+      "video_layers": 0
+    },
+    {
+      "bytes": 60760800,
+      "direct_layers": 24,
+      "edited_origin_id": 16,
+      "entries": 151,
+      "index_bytes": 6491,
+      "objects": 65,
+      "pkg": "PKGV0024",
+      "resolution": [
+        4096,
+        2296
+      ],
+      "sample": "S14",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 144,
+      "textures": 38,
+      "unedited_identical": true,
+      "untouched_entries_verified": 150,
+      "video_layers": 0
+    },
+    {
+      "bytes": 64693302,
+      "direct_layers": 21,
+      "edited_origin_id": 1166,
+      "entries": 131,
+      "index_bytes": 6363,
+      "objects": 71,
+      "pkg": "PKGV0020",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S15",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 128,
+      "textures": 17,
+      "unedited_identical": true,
+      "untouched_entries_verified": 130,
+      "video_layers": 2
+    },
+    {
+      "bytes": 9639894,
+      "direct_layers": 1,
+      "edited_origin_id": 16,
+      "entries": 16,
+      "index_bytes": 883,
+      "objects": 1,
+      "pkg": "PKGV0021",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S16",
+      "scene_size_delta": 2,
+      "scene_version": 4,
+      "shifted_entries": 13,
+      "textures": 9,
+      "unedited_identical": true,
+      "untouched_entries_verified": 15,
+      "video_layers": 0
+    },
+    {
+      "bytes": 34639352,
+      "direct_layers": 20,
+      "edited_origin_id": 186,
+      "entries": 103,
+      "index_bytes": 5524,
+      "objects": 61,
+      "pkg": "PKGV0023",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S17",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 98,
+      "textures": 21,
+      "unedited_identical": true,
+      "untouched_entries_verified": 102,
+      "video_layers": 0
+    },
+    {
+      "bytes": 77327966,
+      "direct_layers": 30,
+      "edited_origin_id": 278,
+      "entries": 126,
+      "index_bytes": 6725,
+      "objects": 70,
+      "pkg": "PKGV0021",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S18",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 119,
+      "textures": 25,
+      "unedited_identical": true,
+      "untouched_entries_verified": 125,
+      "video_layers": 1
+    },
+    {
+      "bytes": 39717641,
+      "direct_layers": 30,
+      "edited_origin_id": 368,
+      "entries": 154,
+      "index_bytes": 7850,
+      "objects": 102,
+      "pkg": "PKGV0022",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S19",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 147,
+      "textures": 24,
+      "unedited_identical": true,
+      "untouched_entries_verified": 153,
+      "video_layers": 0
+    },
+    {
+      "bytes": 36719664,
+      "direct_layers": 12,
+      "edited_origin_id": 1205,
+      "entries": 113,
+      "index_bytes": 5906,
+      "objects": 23,
+      "pkg": "PKGV0021",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S20",
+      "scene_size_delta": 2,
+      "scene_version": 4,
+      "shifted_entries": 106,
+      "textures": 29,
+      "unedited_identical": true,
+      "untouched_entries_verified": 112,
+      "video_layers": 0
+    },
+    {
+      "bytes": 29499494,
+      "direct_layers": 1,
+      "edited_origin_id": 16,
+      "entries": 7,
+      "index_bytes": 330,
+      "objects": 3,
+      "pkg": "PKGV0021",
+      "resolution": [
+        2560,
+        1440
+      ],
+      "sample": "S21",
+      "scene_size_delta": 2,
+      "scene_version": 4,
+      "shifted_entries": 6,
+      "textures": 1,
+      "unedited_identical": true,
+      "untouched_entries_verified": 6,
+      "video_layers": 1
+    },
+    {
+      "bytes": 82551266,
+      "direct_layers": 4,
+      "edited_origin_id": 16,
+      "entries": 58,
+      "index_bytes": 3152,
+      "objects": 11,
+      "pkg": "PKGV0021",
+      "resolution": [
+        7000,
+        3938
+      ],
+      "sample": "S22",
+      "scene_size_delta": 2,
+      "scene_version": 4,
+      "shifted_entries": 56,
+      "textures": 12,
+      "unedited_identical": true,
+      "untouched_entries_verified": 57,
+      "video_layers": 0
+    },
+    {
+      "bytes": 42783163,
+      "direct_layers": 34,
+      "edited_origin_id": 292,
+      "entries": 200,
+      "index_bytes": 9837,
+      "objects": 77,
+      "pkg": "PKGV0021",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S23",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 199,
+      "textures": 55,
+      "unedited_identical": true,
+      "untouched_entries_verified": 199,
+      "video_layers": 1
+    },
+    {
+      "bytes": 70298007,
+      "direct_layers": 16,
+      "edited_origin_id": 131,
+      "entries": 76,
+      "index_bytes": 4162,
+      "objects": 54,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S24",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 73,
+      "textures": 19,
+      "unedited_identical": true,
+      "untouched_entries_verified": 75,
+      "video_layers": 1
+    },
+    {
+      "bytes": 88485413,
+      "direct_layers": 4,
+      "edited_origin_id": 346,
+      "entries": 54,
+      "index_bytes": 2653,
+      "objects": 41,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S25",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 52,
+      "textures": 6,
+      "unedited_identical": true,
+      "untouched_entries_verified": 53,
+      "video_layers": 2
+    },
+    {
+      "bytes": 138271614,
+      "direct_layers": 26,
+      "edited_origin_id": 1136,
+      "entries": 134,
+      "index_bytes": 6457,
+      "objects": 103,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S26",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 128,
+      "textures": 25,
+      "unedited_identical": true,
+      "untouched_entries_verified": 133,
+      "video_layers": 1
+    },
+    {
+      "bytes": 35886929,
+      "direct_layers": 34,
+      "edited_origin_id": 10859,
+      "entries": 189,
+      "index_bytes": 8040,
+      "objects": 75,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S27",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 188,
+      "textures": 52,
+      "unedited_identical": true,
+      "untouched_entries_verified": 188,
+      "video_layers": 0
+    },
+    {
+      "bytes": 30246034,
+      "direct_layers": 11,
+      "edited_origin_id": 16,
+      "entries": 65,
+      "index_bytes": 2610,
+      "objects": 16,
+      "pkg": "PKGV0022",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S28",
+      "scene_size_delta": 2,
+      "scene_version": 5,
+      "shifted_entries": 61,
+      "textures": 15,
+      "unedited_identical": true,
+      "untouched_entries_verified": 64,
+      "video_layers": 0
+    },
+    {
+      "bytes": 336160071,
+      "direct_layers": 7,
+      "edited_origin_id": 221,
+      "entries": 54,
+      "index_bytes": 3076,
+      "objects": 41,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S29",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 49,
+      "textures": 9,
+      "unedited_identical": true,
+      "untouched_entries_verified": 53,
+      "video_layers": 5
+    },
+    {
+      "bytes": 65349890,
+      "direct_layers": 16,
+      "edited_origin_id": 192,
+      "entries": 111,
+      "index_bytes": 5661,
+      "objects": 39,
+      "pkg": "PKGV0022",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S30",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 109,
+      "textures": 18,
+      "unedited_identical": true,
+      "untouched_entries_verified": 110,
+      "video_layers": 1
+    },
+    {
+      "bytes": 37601462,
+      "direct_layers": 44,
+      "edited_origin_id": 314,
+      "entries": 199,
+      "index_bytes": 8554,
+      "objects": 148,
+      "pkg": "PKGV0024",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "sample": "S31",
+      "scene_size_delta": 2,
+      "scene_version": 3,
+      "shifted_entries": 195,
+      "textures": 65,
+      "unedited_identical": true,
+      "untouched_entries_verified": 198,
+      "video_layers": 0
+    }
+  ],
+  "stats": {
+    "alpha": {
+      "animation+script+scriptproperties+value": 2,
+      "animation+script+value": 10,
+      "animation+value": 16,
+      "float": 143,
+      "user+value": 76
+    },
+    "angles": {
+      "animation+value": 5,
+      "script+scriptproperties+value": 1,
+      "script+value": 8,
+      "str": 900
+    },
+    "blocks": {
+      "lz4": 928,
+      "plain": 1070
+    },
+    "color": {
+      "animation+script+scriptproperties+value": 1,
+      "animation+value": 1,
+      "script+scriptproperties+value": 7,
+      "script+value": 81,
+      "str": 139,
+      "user+value": 292
+    },
+    "direct_features": {
+      "has_effect": 281,
+      "has_parent": 265,
+      "is_sheet": 28
+    },
+    "direct_origin": {
+      "NoneType": 28,
+      "dict": 27,
+      "str": 396
+    },
+    "direct_shader": {
+      "genericimage2": 75,
+      "genericimage3": 6,
+      "genericimage4": 370
+    },
+    "direct_texture": {
+      "JPEG": 6,
+      "MP4": 21,
+      "PNG": 129,
+      "raw_0": 26,
+      "raw_4": 224,
+      "raw_6": 24,
+      "raw_7": 21
+    },
+    "direct_user_refs": {
+      "resolved": 1391,
+      "unresolved": 15
+    },
+    "extensions": {
+      ".frag": 258,
+      ".json": 1500,
+      ".mdl": 38,
+      ".mp3": 30,
+      ".otf": 36,
+      ".tex": 686,
+      ".ttf": 23,
+      ".vert": 258,
+      ".wav": 2
+    },
+    "external_materials": {
+      "materials/util/solidlayer_instance_4.json": 12
+    },
+    "external_models": {
+      "models/util/composelayer.json": 39,
+      "models/util/fullscreenlayer.json": 13,
+      "models/util/projectlayer.json": 1,
+      "models/util/solidlayer.json": 79
+    },
+    "fields": {
+      "alignment": 100,
+      "alpha": 247,
+      "anchor": 137,
+      "angles": 914,
+      "animationlayers": 36,
+      "attachment": 13,
+      "backgroundbrightness": 135,
+      "backgroundcolor": 135,
+      "blockalign": 135,
+      "brightness": 224,
+      "camera": 11,
+      "castshadow": 414,
+      "clampuvs": 49,
+      "color": 521,
+      "colorBlendMode": 169,
+      "config": 3,
+      "copybackground": 91,
+      "dependencies": 18,
+      "depthtest": 127,
+      "disablepropagation": 629,
+      "effects": 477,
+      "font": 317,
+      "fov": 11,
+      "horizontalalign": 317,
+      "id": 1229,
+      "image": 598,
+      "instance": 12,
+      "instanceoverride": 116,
+      "ledsource": 51,
+      "limitrows": 317,
+      "limituseellipsis": 317,
+      "limitwidth": 317,
+      "locktransforms": 90,
+      "maxrows": 317,
+      "maxtime": 29,
+      "maxwidth": 317,
+      "mintime": 29,
+      "model": 3,
+      "muteineditor": 29,
+      "name": 1229,
+      "opaquebackground": 135,
+      "origin": 1122,
+      "padding": 317,
+      "parallaxDepth": 738,
+      "parent": 728,
+      "particle": 119,
+      "path": 11,
+      "perspective": 51,
+      "playbackmode": 29,
+      "pointsize": 317,
+      "queuemode": 11,
+      "scale": 781,
+      "shape": 4,
+      "size": 899,
+      "solid": 252,
+      "sound": 29,
+      "spacing": 182,
+      "startsilent": 29,
+      "text": 317,
+      "verticalalign": 317,
+      "visible": 795,
+      "volume": 29,
+      "zoom": 11
+    },
+    "json_dirs": {
+      "effects": 224,
+      "materials": 758,
+      "models": 361,
+      "particles": 115,
+      "scripts": 11
+    },
+    "links": {
+      "effect": 837,
+      "effect_material": 295,
+      "particle": 119,
+      "particle_material": 115,
+      "puppet": 45,
+      "sound": 32
+    },
+    "model_versions": {
+      "MDLV0019": 11,
+      "MDLV0021": 3,
+      "MDLV0023": 24
+    },
+    "origin": {
+      "animation+script+scriptproperties+value": 3,
+      "animation+value": 8,
+      "script+scriptproperties+value": 265,
+      "script+value": 17,
+      "str": 829
+    },
+    "plain_block_target": {
+      "nonzero": 482,
+      "zero": 588
+    },
+    "project_controls": {
+      "bool": 442,
+      "color": 240,
+      "combo": 67,
+      "group": 63,
+      "scenetexture": 15,
+      "slider": 457,
+      "text": 174,
+      "textinput": 47
+    },
+    "project_type": {
+      "type_lowercase": 16,
+      "type_mixed_case": 15
+    },
+    "scale": {
+      "animation+value": 2,
+      "script+scriptproperties+value": 300,
+      "script+value": 46,
+      "str": 388,
+      "user+value": 45
+    },
+    "scene_keys": {
+      "camera": 31,
+      "general": 31,
+      "objects": 31,
+      "version": 31
+    },
+    "scene_versions": {
+      "1": 10,
+      "3": 16,
+      "4": 4,
+      "5": 1
+    },
+    "shader_pair": {
+      "external_or_partial": 465,
+      "local": 293
+    },
+    "size": {
+      "str": 899
+    },
+    "sprites": {
+      "files": 25,
+      "frames": 667,
+      "zero_duration_records": 89
+    },
+    "tex4_extra": {
+      "0": 170
+    },
+    "tex_dims": {
+      "same": 409,
+      "unequal": 277
+    },
+    "tex_flags": {
+      "0": 16,
+      "2": 620,
+      "34": 25,
+      "6": 22,
+      "7": 3
+    },
+    "tex_format": {
+      "0": 218,
+      "4": 210,
+      "6": 4,
+      "7": 12,
+      "8": 51,
+      "9": 191
+    },
+    "tex_images": {
+      "1": 684,
+      "2": 1,
+      "7": 1
+    },
+    "tex_layout": {
+      "TEXB0003": 516,
+      "TEXB0004": 170
+    },
+    "tex_payload": {
+      "JPEG": 7,
+      "MP4": 25,
+      "PNG": 123,
+      "raw_0": 63,
+      "raw_4": 210,
+      "raw_6": 4,
+      "raw_7": 12,
+      "raw_8": 51,
+      "raw_9": 191
+    },
+    "text": {
+      "script+scriptproperties+value": 240,
+      "script+value": 33,
+      "str": 23,
+      "user+value": 21
+    },
+    "top_levels_checked": {
+      "JPEG": 7,
+      "MP4": 25,
+      "PNG": 123,
+      "raw_0": 63,
+      "raw_4": 217,
+      "raw_6": 4,
+      "raw_7": 12,
+      "raw_8": 51,
+      "raw_9": 191
+    },
+    "totals": {
+      "bytes": 1882710964,
+      "entries": 2831,
+      "non_ascii_paths": 769,
+      "objects": 1229,
+      "packages": 31,
+      "shifted_entries": 2723,
+      "video_only": 4,
+      "visibility_patch_scenes": 26
+    },
+    "unresolved_shaders": {
+      "genericimage2": 52,
+      "genericimage3": 5,
+      "genericimage4": 293,
+      "genericparticle": 115
+    },
+    "unresolved_user_fields": {
+      "parallaxDepth": 1,
+      "scale": 1,
+      "visible": 13
+    },
+    "versions": {
+      "PKGV0011": 1,
+      "PKGV0018": 3,
+      "PKGV0019": 4,
+      "PKGV0020": 3,
+      "PKGV0021": 8,
+      "PKGV0022": 3,
+      "PKGV0023": 1,
+      "PKGV0024": 8
+    },
+    "video_codec": {
+      "h264": 24,
+      "hevc": 1
+    },
+    "video_dims": {
+      "same": 25
+    },
+    "visible": {
+      "bool": 65,
+      "script+scriptproperties+user+value": 11,
+      "script+scriptproperties+value": 18,
+      "script+user+value": 10,
+      "script+value": 31,
+      "user+value": 660
+    }
+  }
+}

@@ -1,0 +1,33 @@
+# Local Wallpaper Engine projects, captures and workshop inventory
+/docs/sample-audit.json
+/samples/
+/workspace/
+/exports/
+/unpacked/
+*.pkg
+*.tex
+
+# Qt, CMake and compiled outputs
+/build*/
+/cmake-build-*/
+/out/
+/dist/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+*.user
+*.user.*
+*.exe
+*.dll
+*.pdb
+
+# Local tools, credentials and IDE state
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+.vs/
+.idea/
+Thumbs.db
