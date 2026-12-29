@@ -123,6 +123,24 @@ public:
         } while (depth > 0);
     }
 
+    QHash<qint64, QByteArray> objects(const QJsonArray &before)
+    {
+        if (current() != '[') throw Error("Expected objects array");
+        QHash<qint64,QByteArray> original;
+        ++pos;
+        space();
+        for (const auto &item : before) {
+            const auto start = pos;
+            skipValue();
+            original.insert(item.toObject().value("id").toInteger(), bytes.mid(start,pos-start));
+            space();
+            if (current()==',') { ++pos; space(); }
+        }
+        if (current()!=']') throw Error("Ambiguous object array");
+        ++pos;
+        return original;
+    }
+
     qsizetype pos = 0;
 
 private:
@@ -149,6 +167,25 @@ private:
     const QByteArray &bytes;
 };
 } // namespace
+
+Patch reorderObjects(const QByteArray &raw, const QJsonArray &before, const QJsonArray &after)
+{
+    Cursor cursor(raw);
+    cursor.descend("objects");
+    const auto start = cursor.pos;
+    const auto original = cursor.objects(before);
+    QHash<qint64,QJsonObject> known;
+    for (auto v : before) known.insert(v.toObject().value("id").toInteger(),v.toObject());
+    QByteArray encoded("[");
+    for (auto v : after) {
+        const auto obj=v.toObject();
+        const auto id=obj.value("id").toInteger();
+        if (encoded.size()>1) encoded+=',';
+        if (known.value(id)==obj) encoded+=original.value(id);
+        else encoded+=QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    }
+    return {start,raw.mid(start,cursor.pos-start),encoded+']'};
+}
 
 Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonValue &value)
 {

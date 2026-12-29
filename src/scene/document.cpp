@@ -250,7 +250,7 @@ QJsonObject Document::tree() const
         const auto obj = layer(i);
         nodes.append(QJsonObject{{"id", node.id}, {"order", i}, {"name", obj.value("name")},
                                  {"kind", kind(obj)}, {"parent", obj.value("parent")},
-                                 {"children", ids(node.children)}});
+                                 {"locked", locked(node.id)}, {"children", ids(node.children)}});
     }
     return {{"roots", ids(m_roots)}, {"nodes", nodes}};
 }
@@ -266,6 +266,8 @@ QStringList Document::resolve(ObjectId id, const QString &pointer, bool edit) co
 {
     auto path = json::splitPointer(pointer);
     if (edit) {
+        if (id && (locked(*id) || path.value(0)=="locktransforms"))
+            throw Error("Use layer_lock to unlock this layer before editing");
         if (path.isEmpty() || (id && (path.first() == "id" || path.first() == "parent")) ||
             (!id && path.first() != "general" && path.first() != "camera"))
             throw Error("Edit an object property, camera or general setting, not an identity or hierarchy field");
@@ -344,11 +346,8 @@ private:
 void Document::apply(const QList<json::Patch> &patches, bool forward, int i,
                      const std::optional<pkg::Archive::Tail> &tail)
 {
-    if (i == -2) beginResetModel();
-    if (tail) {
-        beginResetModel();
-        tail->apply(forward);
-    }
+    if (i <= -2 || tail) beginResetModel();
+    if (tail) tail->apply(forward);
     if (forward) {
         for (const auto &p : patches)
             m_raw.replace(p.offset, p.before.size(), p.after);
@@ -357,7 +356,7 @@ void Document::apply(const QList<json::Patch> &patches, bool forward, int i,
             m_raw.replace(it->offset, it->after.size(), it->before);
     }
     m_scene = QJsonDocument::fromJson(m_raw).object();
-    if (tail) {
+    if (tail || i == -3) {
         buildTree();
         ++m_revision;
         endResetModel();
@@ -376,7 +375,7 @@ void Document::change(const QStringList &path, const QJsonValue &value, const QS
 }
 
 void Document::commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
-                      const QString &label, const QMap<QString, QByteArray> *files)
+                      const QString &label, const QMap<QString, QByteArray> *files, bool structural)
 {
     if (patches.isEmpty()) return;
     // Every span addresses the original bytes. Applying from right to left
@@ -395,7 +394,7 @@ void Document::commit(const QStringList &path, const QJsonValue &expected, QList
     const int i = path.first() == "objects" ? (path.size()==1 ? -2 : path[1].toInt()) : -1;
     std::optional<pkg::Archive::Tail> tail;
     if (files) tail.emplace(m_archive->prepareAppend(*files, size));
-    m_history.push(new Edit(*this, std::move(patches), i, label, std::move(tail)));
+    m_history.push(new Edit(*this, std::move(patches), structural ? -3 : i, label, std::move(tail)));
 }
 
 void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteArray> &files)
@@ -413,6 +412,7 @@ void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteA
 void Document::appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files)
 {
     const int i = order(id);
+    if (locked(id)) throw Error("Layer is locked");
     const auto effects = layer(i).value("effects");
     if (!effects.isUndefined() && !effects.isArray()) throw Error("Expected an effects array");
     const QStringList path{"objects", QString::number(i)};
@@ -450,6 +450,7 @@ void Document::setLayerGroup(const QMap<qint64,QJsonObject> &changes)
     QList<json::Patch> patches;
     for (auto entry = changes.cbegin(); entry != changes.cend(); ++entry) {
         const auto id = entry.key();
+        if (locked(id)) throw Error("Layer is locked");
         const auto &fields = entry.value();
         if (fields.isEmpty())
             throw Error("Expected at least one layer property");

@@ -20,6 +20,51 @@ static QByteArray readBytes(const QString &path)
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
+    void arrangeLayers()
+    {
+        Sample sample;
+        Document doc(sample.pkg);
+        QAbstractItemModelTester check(&doc,QAbstractItemModelTester::FailureReportingMode::QtTest);
+        auto initial=doc.get({},"");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.arrange({9,4},"group"));
+        QVERIFY(!doc.dirty());
+        const auto group=doc.arrange({9,12},"group","Pair").first();
+        QCOMPARE(doc.get(group,"/parent").toInteger(),4);
+        QCOMPARE(doc.get(9,"/parent").toInteger(),group);
+        QCOMPARE(doc.get(12,"/parent").toInteger(),group);
+        auto copy=doc.arrange({group,9},"duplicate");
+        QCOMPARE(copy.size(),1);
+        auto root=copy.first();
+        QVERIFY(root!=group);
+        QCOMPARE(doc.get(root,"/parent").toInteger(),4);
+        QCOMPARE(doc.status().value("objects").toInt(),7);
+        doc.arrange(copy,"back");
+        QCOMPARE(doc.get({},"/objects/0/id").toInteger(),root);
+        auto child=doc.get({},"/objects/1/id").toInteger();
+        QCOMPARE(doc.get(child,"/parent").toInteger(),root);
+        QCOMPARE(doc.get(child,"/visible"),doc.get(9,"/visible"));
+        doc.arrange(copy,"lock");
+        auto status=doc.status();
+        QVERIFY(doc.locked(child));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.arrange(copy,"delete"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.set(child,"/origin","1 1 1"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.setLayerGroup({{9,{{"origin","4 5 6"}}},{child,{{"origin","0 0 0"}}}}));
+        QCOMPARE(doc.get(9,"/origin").toString(),QString("-1 2 3"));
+        QCOMPARE(doc.status(),status);
+        const auto file=sample.tmp.filePath("group.pkg");
+        doc.save(file);
+        Document reopened(file);
+        QCOMPARE(reopened.get({},""),doc.get({},""));
+        QVERIFY(reopened.locked(child));
+        doc.arrange(copy,"unlock");
+        doc.arrange(copy,"delete");
+        QCOMPARE(doc.status().value("objects").toInt(),4);
+        for (int i=0;i<6;++i) doc.undo();
+        QCOMPARE(doc.get({},""),initial);
+        doc.redo();
+        QCOMPARE(doc.get(9,"/parent").toInteger(),group);
+    }
+
     void blankDocument()
     {
         for (const auto &color : {"black", "00aaff", "#123", "#12345678", "#FFEE00\n", "#00XX00"})

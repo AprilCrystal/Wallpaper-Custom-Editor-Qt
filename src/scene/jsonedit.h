@@ -14,6 +14,7 @@ struct Patch {
     QByteArray before;
     QByteArray after;
 };
+Patch reorderObjects(const QByteArray &raw, const QJsonArray &before, const QJsonArray &after);
 Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonValue &value);
 Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields);
 Patch appendObject(const QByteArray &raw, const QStringList &path, const QJsonObject &object);
