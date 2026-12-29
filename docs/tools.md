@@ -1,10 +1,50 @@
-# WPE Tools 0.6 · CLI 和 MCP
+# WPE Tools 0.7 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **41 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **45 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
-## 第一次编辑
+## 从图片创建壁纸
+
+无需已有场景包。在 `wpe-tools.exe` 所在目录打开 PowerShell 7，准备一张本地图片。以下示例新建 1920 × 1080 场景，导入图片，按选中层调整不透明度，最后导出包含 `scene.pkg` 和 `project.json` 的完整项目。把图片路径和输出目录换成自己的路径，输出目录须尚未创建。
+
+```powershell
+$image = (Resolve-Path '.\input\sky.png').Path
+$target = Join-Path $HOME 'WPE-sky'
+$calls = @(
+    @{ name = 'scene_new'; arguments = @{ title = '云海'; width = 1920; height = 1080; background = '#172435' } }
+    @{ name = 'image_import'; arguments = @{ path = $image; name = '远景' } }
+    @{ name = 'canvas_opacity'; arguments = @{ opacity = 0.9 } }
+    @{ name = 'project_export'; arguments = @{ output = $target } }
+)
+$calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
+```
+
+如需给图层添加效果，先查本机模板。把 `$assets` 指向实际的 Wallpaper Engine 资产目录。模板目录与图片输入都可保持只读。
+
+```powershell
+$assets = (Resolve-Path '.\assets').Path
+$query = @{ root = $assets } | ConvertTo-Json -Compress
+$catalog = .\wpe-tools.exe effect_list $query | ConvertFrom-Json
+$catalog.effects | Select-Object name, parameters
+```
+
+例如，本机列出了 `scroll` 且参数中包含 `speedx` 时，可以打开刚才的项目，找到图片层并向新目录导出添加了滚动效果的版本。静态合成用于检查构图，动态效果需通过[原生播放器预览](#原生播放器预览5-个)确认。
+
+```powershell
+$tree = .\wpe-tools.exe --open $target scene_tree | ConvertFrom-Json
+$layer = ($tree.nodes | Where-Object kind -eq 'image' | Select-Object -First 1).id
+$calls = @(
+    @{ name = 'scene_open'; arguments = @{ input = $target } }
+    @{ name = 'effect_add'; arguments = @{
+        id = $layer; root = $assets; name = 'scroll'; parameters = @{ speedx = 0.3 }
+    } }
+    @{ name = 'project_export'; arguments = @{ output = (Join-Path $HOME 'WPE-sky-scroll'); title = '流云' } }
+)
+$calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
+```
+
+## 编辑已有项目
 
 在 EXE 所在目录打开 PowerShell，先查看场景中的图层 ID 和名称。将示例文件路径换成自己的输入。
 
@@ -68,7 +108,7 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 - `--root` 指定可读写目录，省略时使用进程当前目录。相对路径相对于该目录解析。`--read-root` 可重复指定额外的输入目录。请用绝对路径访问附加目录，并让它们与可写目录互不包含。
 - 默认禁止 MCP 启动原生预览。**授权后，客户端可通过播放器执行场景脚本并播放声音。** 仅对可信本地项目和可信客户端启用。需要时由服务启动者在 `args` 末尾追加 `"--player", "D:/Steam/steamapps/common/wallpaper_engine/wallpaper64.exe"`，替换成实际正在运行的播放器路径。每个进程只能指定一次。客户端在工具调用中传入 `player` 会被拒绝，`--read-root` 也不会授权启动播放器。
 - 服务不监听网络端口。客户端初始化后调用 `tools/list` 和 `tools/call`。所有工具返回 JSON 对象，兼容版本还返回 `structuredContent`。工具调用失败时检查 `isError`。[MCP 会话规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) [stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) [工具接口](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
-- 同一进程中先调用 `scene_open`，后续查询和编辑使用当前文档。建议先读取 `scene_tree`、`scene_bindings` 及相关属性，保存前核对 `scene_status`。
+- 同一进程中用 `scene_new` 创建文档，或用 `scene_open` 打开已有项目。后续查询和编辑使用当前文档。建议先读取 `scene_tree`、`scene_bindings` 及相关属性，保存前核对 `scene_status`。
 
 例如，客户端完成初始化并打开场景后，可以发送下面的请求。将 `16` 替换为真实图层 ID。CLI 的 `session` 接口直接接收其中的 `params` 对象。
 
@@ -80,7 +120,26 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、打开和关闭文档、`native_status` 和 `native_stop` 外，均需先打开场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+
+### 创建场景、导入图片和应用效果（4 个）
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `scene_new` | title, width, height, background, discard? | 创建空场景并返回文档状态。标题去除首尾空白后须非空，宽高分别为 16 至 8192 的整数，背景用 `#RRGGBB`。清空选择和历史，初始 `dirty` 为假 |
+| `image_import` | path, name? | 添加并选中图片层。返回 `id`、`name`、包内的 `texture`、`material`、`model` 路径，以及图片 `width`、`height`、初始倍率 `scale` |
+| `effect_list` | root | 无需打开场景。返回可用模板数组 `effects`。每项含模板名 `name`、显示标题 `title` 和参数列表 `parameters` |
+| `effect_add` | id, root, name, parameters? | 为指定图片层追加效果并选中该层，返回图层 `id`、从零起算的效果 `index`、模板 `name`、`effectId`、`passId`、`addedFiles` 和 `parameters` |
+
+`image_import.path` 是磁盘文件路径。支持 PNG、JPEG、BMP，按图片内容识别格式。单个输入文件上限 256 MiB，图片宽高各不超过 8192 像素，像素总数不超过 32 × 1024 × 1024。省略图层名时采用去掉最后一个扩展名的文件名。导入后图片居中，较大的图片按比例缩小以适应画布，较小的图片保留原尺寸。模型、材质和 RGBA 贴图会写入场景包，导出后无需原始图片。
+
+效果库的 `root` 每次调用都要传入，建议选择包含 `effects/` 的 `assets` 目录。程序按模板和依赖文件筛选本机可用的效果。使用列表中的名称，例如 `scroll`，传入 `{"speedx":0.3}` 可覆盖单个默认参数。参数值为数值或字符串，向量用空格分隔的字符串，例如 `"1 1"`。未知参数、类型错误、超出模板范围、目标层不支持该效果或依赖路径存在内容冲突时会拒绝添加。相同文件可复用。
+
+`effect_list` 中每个参数都给出名称 `name`、标签 `label` 和默认值 `value`，有范围限制时还会给出 `min`、`max`。`effect_add` 中的 `parameters` 使用名称作为键。省略参数会采用默认值，调用成功后返回最终采用的全部参数值。
+
+图片导入与添加效果各占一次撤销。撤销和重做时，图层、效果、所需资源与贴图索引一同更新，清空失效缓存并保留缓存预算。若撤销移除了当前选中的图层，选择随之清空。失败的调用不写入历史。
+
+MCP 使用与其他文件操作相同的路径限制。位于工作区外的图片目录和模板目录需要在启动服务时分别加入 `--read-root`。给目录授予读取权限后，仍需在工具调用中显式传入 `path` 或 `root`。请使用真实的本地文件和目录，避免符号链接和目录联接。
 
 ### 包、场景文档与项目（18 个）
 
@@ -109,9 +168,9 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 只需要场景包时，调用 `scene_save`，在 `output` 中写明文件名。CLI 和 MCP 不会自动追加 `.pkg`。需要项目目录时，调用 `project_export`，将 `output` 指向新目录，同时生成新的 `project.json`。两种操作都要求上级目录已存在，目标路径尚未创建。
 
-`project_export` 省略 `title` 时使用新目录名。`preview: false` 可跳过封面。返回的 `output` 是请求中的目录，`project` 为 `project.json`，`entry` 为 `scene.pkg` 或 `scene.json`，另有 `format`、`title`、`preview` 和包内条目数 `files`。参见[两种项目结构、元数据与错误处理](export.md)。
+`project_export` 省略 `title` 时，当前会话中新建的场景沿用创建时的标题，打开的已有项目使用新目录名。`preview: false` 可跳过封面。返回的 `output` 是请求中的目录，`project` 为 `project.json`，`entry` 为 `scene.pkg` 或 `scene.json`，另有 `format`、`title`、`preview` 和包内条目数 `files`。参见[两种项目结构、元数据与错误处理](export.md)。
 
-项目导出后仍在编辑源文档。若导出前已有未保存修改，`scene_status` 的 `dirty` 仍为真。同一会话内要打开另一个文档或关闭当前文档，先用 `scene_save` 另存新包，或在确认可以放弃当前会话的修改后，向 `scene_open` 或 `scene_close` 传入 `discard: true`。
+项目导出后仍在编辑源文档。若导出前已有未保存修改，`scene_status` 的 `dirty` 仍为真。同一会话内要新建、切换或关闭文档，先用 `scene_save` 另存新包，或在确认可以放弃当前会话的修改后，向 `scene_new`、`scene_open` 或 `scene_close` 传入 `discard: true`。
 
 ### 画布（7 个）
 
@@ -201,7 +260,7 @@ CLI 的 `player` 必须是本地 `wallpaper64.exe` 或 `wallpaper32.exe` 的完�
 
 帧元数据包括取帧序号 `frame`、以 100 纳秒为单位的 `timestamp100ns`、尺寸 `width` 和 `height`、捕获数据校验值 `sourceHash` 和校验结果 `sourceMatch`。`rgbaSha256` 对转换后的 RGBA8 像素计算。`sourceMatch` 校验传输中的帧数据，不能用来判断文档是否有更新。
 
-编辑后，预览继续播放启动时的快照。`native_status` 返回 `stale: true` 时，重新调用 `native_start` 即可刷新。撤销到相同场景内容会清除过期标记。选层、另存和导出不会刷新预览。成功切换或关闭文档会清理旧预览。播放器未运行、平台不支持、窗口已关闭或取帧超时都会返回错误，工具不会用静态图代替原生帧。清理失败时可再次调用 `native_stop`。
+编辑后，预览继续播放启动时的快照。`native_status` 返回 `stale: true` 时，重新调用 `native_start` 即可刷新。过期检查同时比较场景和资源版本，撤销到原快照状态会清除过期标记。选层、另存和导出不会刷新预览。成功新建、切换或关闭文档会清理旧预览。播放器未运行、平台不支持、窗口已关闭或取帧超时都会返回错误，工具不会用静态图代替原生帧。清理失败时可再次调用 `native_stop`。
 
 ### 预览参数和错误
 

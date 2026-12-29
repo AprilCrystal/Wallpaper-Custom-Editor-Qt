@@ -24,6 +24,7 @@ private:
     std::unique_ptr<Renderer> m_renderer;
     QString m_player;
     QJsonValue m_nativeScene;
+    quint64 m_nativeAssetVersion = 0;
     NativePreview m_native;
 };
 

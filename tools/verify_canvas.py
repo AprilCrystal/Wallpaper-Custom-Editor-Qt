@@ -23,7 +23,7 @@ TOLERANCE = 0.01  # native canvas pixels, including deep parent transforms
 
 class Pair:
     """Isolate writable roots. The same relative save path works in both processes."""
-    def __init__(self, stack, exe, work, samples):
+    def __init__(self, stack, exe, work, samples, *extra_read_roots):
         self.i = 0
         self.cli_root, self.mcp_root = work / "cli", work / "mcp"
         env = os.environ.copy()
@@ -40,7 +40,8 @@ class Pair:
             return p
 
         self.cli = launch(self.cli_root, "session")
-        self.mcp = launch(self.mcp_root, "mcp", "--root", self.mcp_root, "--read-root", samples)
+        roots = [arg for path in (samples, *extra_read_roots) for arg in ("--read-root", path)]
+        self.mcp = launch(self.mcp_root, "mcp", "--root", self.mcp_root, *roots)
         self.rpc("initialize", protocolVersion="2025-11-25", capabilities={},
                  clientInfo=dict(name="canvas-check", version="1"))
         self.send(self.mcp, dict(jsonrpc="2.0", method="notifications/initialized"))
@@ -59,7 +60,7 @@ class Pair:
         require(reply.get("id") == self.i and "result" in reply, "invalid MCP response")
         return reply["result"]
 
-    def __call__(self, name, *, fail=False, **arguments):
+    def __call__(self, name, /, *, fail=False, **arguments):
         message = dict(name=name, arguments=arguments)
         self.send(self.cli, message)
         result = json.loads(self.cli.stdout.readline())

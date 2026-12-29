@@ -2,11 +2,14 @@
 #include "tools.h"
 #include "gui/window.h"
 #include "scene/assets.h"
+#include "scene/authoring.h"
+#include "scene/effects.h"
 
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <algorithm>
 
 namespace wpe {
 using pkg::Error;
@@ -35,6 +38,21 @@ QJsonArray definitions(bool mcp)
         {{"input", file}, {"entry", file}, {"output", file}}, {"input", "entry", "output"});
     add("pkg_unpack", "Unpack a PKG into a new workspace.", {{"input", file}, {"output", file}}, {"input", "output"});
     add("pkg_pack", "Pack a workspace into a new PKG.", {{"input", file}, {"output", file}}, {"input", "output"});
+    const QJsonObject dimension{{"type", "integer"}, {"minimum", 16}, {"maximum", 8192}};
+    const QJsonObject color{{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}};
+    add("scene_new", "Create a blank scene with a title, pixel dimensions and #RRGGBB background. "
+                     "Explicit discard is required to replace an unsaved document.",
+        {{"title", file}, {"width", dimension}, {"height", dimension}, {"background", color}, {"discard", boolean}},
+        {"title", "width", "height", "background"});
+    add("image_import", "Import a local PNG, JPEG or BMP as a new selected layer. Omit name for the file stem.",
+        {{"path", file}, {"name", str}}, {"path"});
+    add("effect_list", "List available native effect templates and parameters from an explicit local assets root.",
+        {{"root", file}}, {"root"});
+    const QJsonObject parameter{{"type", QJsonArray{"number", "string"}}};
+    const QJsonObject parameters{{"type", "object"}, {"additionalProperties", parameter}};
+    add("effect_add", "Apply a template returned by effect_list to a layer and select that layer. "
+                      "Supply parameter overrides as a JSON object using the template's keys.",
+        {{"id", id}, {"root", file}, {"name", file}, {"parameters", parameters}}, {"id", "root", "name"});
     add("scene_open", "Open a PKG, workspace, exported project directory or project.json. Auto-detect metadata or specify project.",
         {{"input", file}, {"project", file}, {"discard", boolean}}, {"input"});
     add("scene_status", "Get document versions, counts, dirty state and undo/redo availability.");
@@ -54,7 +72,8 @@ QJsonArray definitions(bool mcp)
         {{"output", file}}, {"output"});
     add("project_export", "Export an independent scene project to a new directory without changing undo or saved state. "
                           "Use packed (default) for scene.pkg or loose for editable scene.json and assets. "
-                          "Title defaults to the directory name. Generate a static PNG cover unless preview is false.",
+                          "Title defaults to a new scene's title or the export directory name for opened scenes. "
+                          "Generate a static PNG cover unless preview is false.",
         {{"output", file}, {"title", str}, {"preview", boolean},
          {"format", QJsonObject{{"type","string"}, {"enum",QJsonArray{"packed","loose"}}}}}, {"output"});
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
@@ -118,7 +137,7 @@ QJsonArray definitions(bool mcp)
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
                         "Only use trusted local projects. This executes scene scripts and may play audio. " + player,
         native, required);
-    add("native_status", "Check if this session's native preview is active and if its scene snapshot is stale.");
+    add("native_status", "Check if this session's native preview is active and if its scene or assets changed.");
     add("native_focus", "Request foreground focus for this session's active native preview so the user can interact "
                         "with it directly. Windows may deny focus. Check foreground in the response.");
     add("native_frame", "Capture a frame from this session's active native preview. Default timeout 10000 ms. "
@@ -147,7 +166,8 @@ void validate(const QJsonObject &schema, const QJsonObject &args)
     }
     const auto properties = schema.value("properties").toObject();
     for (auto it = args.begin(); it != args.end(); ++it) {
-        const auto spec = properties.value(it.key()).toObject();
+        const auto spec = properties.contains(it.key()) ? properties.value(it.key()).toObject()
+                                                        : schema.value("additionalProperties").toObject();
         const auto type = spec.value("type");
         const auto v = it.value();
         bool valid = matches(type.toString(), v);
@@ -215,6 +235,7 @@ QJsonObject Tools::stopNative()
 {
     auto result = m_native.stop();
     m_nativeScene = QJsonValue();
+    m_nativeAssetVersion = 0;
     return result;
 }
 
@@ -263,9 +284,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const bool discard = args.value("discard").toBool();
     if (name == "native_status") {
         auto result = m_native.status();
-        // Compare the actual scene so undoing back to the preview's content
-        // clears stale, and saving or selecting a layer never sets it.
-        result.insert("stale", result.value("active").toBool() && m_doc && m_doc->get({}, "") != m_nativeScene);
+        // Two imports can have identical JSON but different pixels. Both the
+        // scene and the undoable asset version must match the live snapshot.
+        result.insert("stale", result.value("active").toBool() && m_doc &&
+            (m_doc->assetVersion() != m_nativeAssetVersion || m_doc->get({}, "") != m_nativeScene));
         return result;
     }
     if (name == "native_stop") return stopNative();
@@ -291,7 +313,9 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         }
         return {{"output", args.value("output")}};
     }
-    if (name == "scene_close" || name == "scene_open") {
+    if (name == "effect_list")
+        return {{"effects", scene::effectTemplates(path(args.value("root").toString()))}};
+    if (name == "scene_close" || name == "scene_open" || name == "scene_new") {
         if (m_doc && m_doc->dirty() && !discard)
             throw Error("Unsaved changes. Save first or explicitly discard.");
         if (name == "scene_close") {
@@ -301,25 +325,35 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             m_selected.reset();
             return {{"closed", true}};
         }
-        const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
-        const auto source = input();
-        auto document = std::make_unique<scene::Document>(source, project);
+        QString filename;
+        std::unique_ptr<scene::Document> document;
+        if (name == "scene_new") {
+            filename = args.value("title").toString().trimmed();
+            document = std::make_unique<scene::Document>(args.value("title").toString(),
+                args.value("width").toInt(), args.value("height").toInt(), args.value("background").toString());
+        } else {
+            const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
+            const auto source = input();
+            filename = QFileInfo(source).fileName();
+            document = std::make_unique<scene::Document>(source, project);
+        }
         auto renderer = std::make_unique<Renderer>(*document);
         stopNative();
-        m_filename = QFileInfo(source).fileName();
+        m_filename = filename;
         m_renderer = std::move(renderer);
         m_doc = std::move(document);
         m_selected.reset();
         return m_doc->status();
     }
     if (!m_doc)
-        throw Error("Open a scene first");
+        throw Error("Open or create a scene first");
     if (name == "native_focus") return m_native.focus();
     if (name == "native_start") {
         const auto player = playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
         const QSize size(args.value("width").toInt(640), args.value("height").toInt(360));
         auto result = m_native.start(*m_doc, player, size, m_root);
         m_nativeScene = m_doc->get({}, "");
+        m_nativeAssetVersion = m_doc->assetVersion();
         return result;
     }
     if (name == "project_export") {
@@ -331,6 +365,37 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name == "image_import" || name == "effect_add" || name == "scene_undo" || name == "scene_redo") {
+        const auto revision = m_doc->revision();
+        const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
+        QJsonObject result;
+        if (name == "image_import") {
+            result = scene::importImage(*m_doc, path(args.value("path").toString()), args.value("name").toString());
+            m_selected = result.value("id").toInteger();
+        } else if (name == "effect_add") {
+            result = scene::addEffect(*m_doc, *id, path(args.value("root").toString()),
+                                      args.value("name").toString(), args.value("parameters").toObject());
+            m_selected = id;
+        } else {
+            if (name == "scene_undo") m_doc->undo();
+            else m_doc->redo();
+            result = m_doc->status();
+        }
+        if (m_doc->revision() != revision) {
+            // Resource paths can be reused after undo. Drop headers and pixels
+            // together, keeping the user's cache budget for the new archive.
+            m_renderer = std::make_unique<Renderer>(*m_doc);
+            m_renderer->textures.setLimit(int(budget));
+            if (m_selected) {
+                const auto objects = m_doc->get({}, "/objects").toArray();
+                if (std::none_of(objects.begin(), objects.end(), [this](const QJsonValue &obj) {
+                        return obj.toObject().value("id").toInteger() == *m_selected;
+                    }))
+                    m_selected.reset();
+            }
+        }
+        return result;
+    }
     if (name.startsWith("asset_")) {
         const auto root = args.contains("root") ? path(args.value("root").toString()) : QString();
         scene::AssetCatalog catalog(*m_doc, root);
@@ -408,8 +473,6 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name == "scene_get") return {{"value", m_doc->get(id, pointer)}};
     if (name == "scene_set") m_doc->set(id, pointer, args.value("value"));
     if (name == "scene_bind") m_doc->bind(id, pointer, args.value("user"));
-    if (name == "scene_undo") m_doc->undo();
-    if (name == "scene_redo") m_doc->redo();
     if (name == "scene_save") m_doc->save(output());
     return m_doc->status();
 }

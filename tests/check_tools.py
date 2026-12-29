@@ -21,8 +21,8 @@ def run(exe, *args, lines=()):
     return [json.loads(line) for line in out.stdout.splitlines()]
 
 
-def request(name, **args):
-    return {"name": name, "arguments": args}
+def request(tool, **args):
+    return {"name": tool, "arguments": args}
 
 
 def rpc(i, method, **params):
@@ -212,9 +212,162 @@ def check_native(results, errors, work, mcp):
         assert "wallpaper64.exe" in errors["reject_missing_player"]
 
 
+def authoring_requests(work):
+    # Keep the shader fixture local. Only its parameter declarations are read.
+    directory = work / "authoring/assets/effects/scroll"
+    dependencies = ["materials/effects/scroll.json", "shaders/effects/scroll.frag", "shaders/effects/scroll.vert"]
+    for subdir in ("materials/effects", "shaders/effects"):
+        (directory / subdir).mkdir(parents=True)
+    (directory / "effect.json").write_text(json.dumps(dict(
+        version=1, name="Example", passes=[{"material": dependencies[0]}], dependencies=dependencies)))
+    (directory / dependencies[0]).write_text('{"passes":[{"shader":"effects/scroll"}]}')
+    (directory / dependencies[1]).write_text("// fixture only")
+    (directory / dependencies[2]).write_text(
+        'uniform float g_X; // {"material":"speedx","label":"X speed","default":0.2,"range":[-2,2]}\n')
+    fresh = dict(title="测试作品", width=64, height=48, background="#2468AC")
+    effect = dict(root="authoring/assets", id=1, name="scroll")
+    return {
+        "close_before_create": request("scene_close"),
+        "templates": request("effect_list", root="authoring/assets"),
+        "reject_no_doc": request("image_import", path="scene.png"),
+        "fresh": request("scene_new", **fresh),
+        "empty_controls": request("scene_controls"),
+        "empty_tex": request("tex_list"),
+        "empty_render": request("scene_preview", metadataOnly=True),
+        "reject_short": request("scene_new", **dict(fresh, height=15)),
+        "reject_huge": request("scene_new", **dict(fresh, width=8193)),
+        "reject_fractional": request("scene_new", **dict(fresh, width=16.5)),
+        "reject_background": request("scene_new", **dict(fresh, background="red")),
+        "reject_filename": request("image_import", path="original.pkg"),
+        "still_empty": request("scene_status"),
+        "authoring_budget": request("cache_set", limitMiB=1),
+        # scene.png was created by the existing preview fixture, without Pillow.
+        "added_image": request("image_import", path="scene.png", name="导入图层"),
+        "image_status": request("scene_status"),
+        "image_state": request("canvas_state"),
+        "image_tex": request("tex_list"),
+        "image_pixels": request("layer_preview", id=1, metadataOnly=True),
+        "populated_cache": request("cache_status"),
+        "reject_replace": request("scene_new", **fresh),
+        "reject_invalid_replace": request("scene_new", **dict(fresh, title="  ", discard=True)),
+        "reject_not_found": request("effect_add", **dict(effect, name="unavailable")),
+        "reject_effect_path": request("effect_add", **dict(effect, name="../scroll")),
+        "reject_wrong_layer": request("effect_add", **dict(effect, id=99)),
+        "reject_wrong_params": request("effect_add", parameters=[], **effect),
+        "reject_nested_param": request("effect_add", parameters={"speedx": {"value": 1}}, **effect),
+        "reject_bad_param": request("effect_add", parameters={"speedx": True}, **effect),
+        "reject_unknown_param": request("effect_add", parameters={"unknown": 1}, **effect),
+        "reject_out_of_range": request("effect_add", parameters={"speedx": 10}, **effect),
+        "unchanged_image": request("scene_status"),
+        "still_selected": request("canvas_state"),
+        "unchanged_cache": request("cache_status"),
+        "clear_selection": request("canvas_select"),
+        "added_effect": request("effect_add", parameters={"speedx": 0.3}, **effect),
+        "effect_state": request("canvas_state"),
+        "effect_cache": request("cache_status"),
+        "effect_status": request("scene_status"),
+        "with_effect": request("scene_get", id=1),
+        "effect_graph": request("scene_resources", id=1),
+        "undo_effect": request("scene_undo"),
+        "undo_graph": request("scene_resources", id=1),
+        "undo_image": request("scene_undo"),
+        "removed_selection": request("canvas_state"),
+        "removed_tex": request("tex_list"),
+        "reject_gone": request("layer_preview", id=1, metadataOnly=True),
+        "redo_image": request("scene_redo"),
+        "restored_tex": request("tex_list"),
+        "restored_pixels": request("layer_preview", id=1, metadataOnly=True),
+        "redo_effect": request("scene_redo"),
+        "restored_graph": request("scene_resources", id=1),
+        "reused_effect": request("effect_add", **effect),
+        "undo_reused_effect": request("scene_undo"),
+        "created_project": request("project_export", output="created", format="loose", preview=False),
+        "save_new": request("scene_save", output="created.pkg"),
+        "reopen_new": request("scene_open", input="created.pkg"),
+        "persisted_effect": request("scene_get", id=1),
+        "persisted_pixels": request("layer_preview", id=1, metadataOnly=True),
+        "more_images": request("image_import", path="scene.png"),
+        "replace": request("scene_new", discard=True, **fresh),
+        "reset_new": request("canvas_state"),
+        "back_to_fixture": request("scene_open", input="edited.pkg"),
+    }
+
+
+def check_authoring(results, png_hash):
+    assert [item["name"] for item in results["templates"]["effects"]] == ["scroll"]
+    assert results["templates"]["effects"][0]["parameters"] == [
+        dict(name="speedx", label="X speed", value=0.2, min=-2, max=2)]
+    assert results["fresh"] == results["still_empty"] == results["replace"]
+    assert not results["fresh"]["dirty"] and results["fresh"]["objects"] == 0
+    assert results["empty_controls"]["controls"] == {}
+    assert results["empty_tex"] == results["removed_tex"] == {"entries": []}
+    assert results["empty_render"]["rgbaSha256"] == hashlib.sha256(bytes.fromhex("2468acff") * 64 * 48).hexdigest()
+    added = results["added_image"]
+    assert (added["id"], added["name"], added["width"], added["height"]) == (1, "导入图层", 4, 4)
+    assert results["more_images"]["name"] == "scene"
+    assert results["image_state"] == results["still_selected"] == results["effect_state"]
+    assert results["image_state"]["id"] == 1
+    assert (results["image_state"]["canvasX"], results["image_state"]["canvasY"]) == (32, 24)
+    assert results["image_status"] == results["unchanged_image"]
+    assert results["image_status"]["dirty"] and results["image_status"]["undoCount"] == 1
+    assert results["image_tex"] == results["restored_tex"]
+    assert [e["entry"] for e in results["image_tex"]["entries"]] == [added["texture"]]
+    for case in ("image_pixels", "restored_pixels", "persisted_pixels"):
+        assert results[case]["rgbaSha256"] == png_hash
+    assert results["populated_cache"] == results["unchanged_cache"]
+    assert results["populated_cache"]["images"] == 1
+    assert results["effect_cache"]["images"] == results["effect_cache"]["headers"] == 0
+    assert results["effect_cache"]["limitBytes"] == 1024 * 1024
+    fx = results["added_effect"]
+    assert (fx["id"], fx["index"], fx["name"]) == (1, 0, "scroll")
+    assert math.isclose(fx["parameters"]["speedx"], 0.3, abs_tol=1e-6)
+    reused = results["reused_effect"]
+    assert fx["addedFiles"] == 4 and reused["addedFiles"] == 0 and reused["index"] == 1
+    assert reused["parameters"] == {"speedx": 0.2}
+    assert len({fx["effectId"], fx["passId"], reused["effectId"], reused["passId"]}) == 4
+    assert results["undo_effect"]["undoCount"] == results["redo_image"]["undoCount"] == 1
+    assert results["effect_status"]["undoCount"] == results["redo_effect"]["undoCount"] == 2
+    assert not results["undo_image"]["dirty"] and results["undo_image"]["objects"] == 0
+    assert results["removed_selection"] == results["reset_new"] == {"selected": False}
+    assert results["effect_graph"] == results["restored_graph"]
+    assert any(e["kind"] == "effect" and e["status"] == "local" for e in results["effect_graph"]["edges"])
+    assert not any(e["kind"] == "effect" for e in results["undo_graph"]["edges"])
+    assert results["with_effect"] == results["persisted_effect"]
+    assert results["created_project"]["title"] == "测试作品"
+    assert not results["save_new"]["dirty"] and results["reopen_new"]["objects"] == 1
+
+
+def check_read_root(exe, work, source):
+    # Reuse the CLI fixture as a separate read-only source. Grant read access
+    # for this server only and reject even in-root links where supported.
+    library = str(source / "authoring/assets")
+    calls = [
+        request("effect_list", root=library),
+        request("scene_new", title="New", width=128, height=72, background="#001122"),
+        request("image_import", path=str(source / "scene.png")),
+        request("effect_add", id=1, name="scroll", root=library),
+        request("scene_save", output=str(source / "denied.pkg")),
+    ]
+    try:
+        (work / "alias.png").symlink_to(work / "scene.png")
+        calls.append(request("image_import", path="alias.png"))
+        (work / "alias-assets").symlink_to(work / "authoring/assets", target_is_directory=True)
+        calls.append(request("effect_list", root="alias-assets"))
+        calls.append(request("effect_add", id=1, name="scroll", root="alias-assets"))
+    except (OSError, NotImplementedError):
+        pass  # Creating symlinks may require Windows Developer Mode.
+    operations = [rpc(1, "initialize", clientInfo=dict(name="read-root", version="1"),
+                      capabilities={}, protocolVersion="2025-11-25"),
+                  rpc(None, "notifications/initialized")]
+    operations.extend(rpc(i + 2, "tools/call", **call) for i, call in enumerate(calls))
+    replies = run(exe, "mcp", "--root", str(work), "--read-root", str(source), lines=operations)
+    assert [r["result"]["isError"] for r in replies[1:]] == [False] * 4 + [True] * (len(calls) - 4)
+    assert not (source / "denied.pkg").exists()
+
+
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 41
+    assert len(advertised) == len(tools) == 45
     assert set(tools) == {c["name"] for c in calls}
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
@@ -230,7 +383,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 41
+        assert len(server) == len(remote) == 45
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]
@@ -298,6 +451,7 @@ def exercise(exe, root, mcp):
         request("scene_status"),
     ]
     editor = editor_requests(work, files, raw, mcp)
+    editor.update(authoring_requests(work))
     calls.extend(editor.values())
     advertised = run(exe, "tools")[0]["tools"]
     check_catalog(advertised, calls)
@@ -310,7 +464,11 @@ def exercise(exe, root, mcp):
                               capabilities={}, protocolVersion="2025-11-25"),
                           rpc(None, "notifications/initialized"), rpc(2, "tools/list"),
                           rpc(3, "ping"), rpc(4, "unknown")]
-            limited = [request("pkg_list", input="../outside.pkg"),
+            # The preceding CLI run produced valid inputs outside this MCP root.
+            limited = [request("image_import", path="../命令/scene.png"),
+                       request("effect_list", root="../命令/authoring/assets"),
+                       request("effect_add", id=7, name="scroll", root="../命令/authoring/assets"),
+                       request("pkg_list", input="../outside.pkg"),
                        request("scene_preview", output="../outside.png"),
                        request("native_frame", output="../outside-native.png", timeoutMs=100),
                        request("scene_save", output="../outside.pkg"),
@@ -333,6 +491,7 @@ def exercise(exe, root, mcp):
             assert not (root / "outside-native.png").exists()
             assert not (root / "outside-assets").exists()
             assert not (work / "denied-assets").exists()
+            check_read_root(exe, work, root / "命令")
             results, errors = [], []
             for r in replies[5:-len(limited)]:
                 body = r["result"]
@@ -362,6 +521,7 @@ def exercise(exe, root, mcp):
         assert len(results) == len(calls)
         edits = dict(zip(editor, results[-len(editor):]))
         check_editor(edits, work, files, entry)
+        check_authoring(edits, results[35]["rgbaSha256"])
         check_native(edits, dict(zip(editor, errors[-len(editor):])), work, mcp)
         results = results[:-len(editor)]
         assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49, 52, 53]
@@ -388,7 +548,8 @@ def exercise(exe, root, mcp):
         assert not results[26]["hasProject"] and not results[26]["dirty"]
         assert json.loads((work / "copy.json").read_bytes()) == raw
         assert (work / "unpacked/files/scene.json").read_bytes() == (files / "scene.json").read_bytes()
-        return results, edits, (work / "after.pkg").read_bytes(), (work / "edited.pkg").read_bytes()
+        return (results, edits, (work / "after.pkg").read_bytes(), (work / "edited.pkg").read_bytes(),
+                (work / "created.pkg").read_bytes())
     finally:
         os.chdir(before)
 
