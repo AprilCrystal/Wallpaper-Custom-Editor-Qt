@@ -41,6 +41,16 @@ struct Reply {
     QHash<qint64, QImage> thumbnails;
     QJsonObject cache;
     Preview preview;
+    void render(scene::Document &doc, Renderer &renderer, const std::function<void(int)> &progress = {})
+    {
+        nodes = doc.tree().value("nodes").toArray();
+        textures = renderer.textures.list();
+        preview = renderer.scene(0, progress, [&](qint64 id, const Preview &layer) {
+            if (thumbnails.size() < 1024)
+                thumbnails.insert(id, layer.pixels.scaled(96, 58, Qt::KeepAspectRatio, Qt::FastTransformation));
+        });
+        cache = renderer.textures.status();
+    }
 };
 
 namespace {
@@ -813,13 +823,7 @@ void Window::load(const QString &path)
                 auto doc = std::make_unique<scene::Document>(path);
                 auto renderer = std::make_unique<Renderer>(*doc);
                 renderer->textures.setLimit(mib);
-                reply.nodes = doc->tree().value("nodes").toArray();
-                reply.textures = renderer->textures.list();
-                reply.preview = renderer->scene(0, report, [&](qint64 id, const Preview &layer) {
-                    if (reply.thumbnails.size() < 1024)
-                        reply.thumbnails.insert(id, layer.pixels.scaled(96, 58, Qt::KeepAspectRatio,
-                                                                        Qt::FastTransformation));
-                });
+                reply.render(*doc, *renderer, report);
                 worker->renderer = std::move(renderer);
                 worker->doc = std::move(doc);
                 reply.path = path;
@@ -1022,4 +1026,25 @@ void Window::dropEvent(QDropEvent *event)
     }
 }
 
+Preview Window::snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
+                         const QString &layout, const QString &mode, QSize size)
+{
+    // No desktop capture or preference writes. Render only our own widget tree.
+    Window window(layout, mode);
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(size);
+    Reply reply;
+    reply.path = filename;
+    reply.render(doc, renderer);
+    window.panel->widget()->setEnabled(true);
+    window.apply(std::move(reply));
+    window.show();
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    auto pixels = window.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    if (pixels.isNull()) throw pkg::Error("Unable to capture Qt workspace");
+    return {pixels, {{"layout", layout}, {"theme", mode},
+                     {"resolvedTheme", window.theme.surface.lightness() > 128 ? "light" : "dark"},
+                     {"width", window.width()}, {"height", window.height()},
+                     {"devicePixelRatio", window.devicePixelRatioF()}}};
+}
 } // namespace wpe::gui

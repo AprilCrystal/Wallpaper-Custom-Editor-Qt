@@ -1,11 +1,13 @@
 # Wallpaper Custom Editor Qt
 
-WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器项目。目前可通过命令行或 MCP 打开 `scene.pkg`，查看图层树和资源依赖，编辑属性和控件关联，撤销、重做并另存场景。真实贴图预览与画布交互将在后续阶段实现。
+WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.exe`，拖入 `scene.pkg` 即可查看真实贴图合成的静态场景。左侧可切换图层和 TEX，支持图集切帧、内嵌视频定位取帧和 PNG 导出。外观菜单提供工作室和经典两套布局，每套均支持深色、浅色或跟随系统。
 
 ## 当前进度
 
-阶段 2 已完成。CLI 和 MCP 共用 17 个工具。两个入口在 31 个场景包上得到了相同的测试结果，覆盖 1,229 个对象、728 条父子关系、5,632 条资源引用和 2,511 个带绑定的对象直接属性。修改后重新保存，包内另外 2,800 个文件逐字节未变。原生播放器兼容性尚待验证。
+阶段 3 已实现。CLI 和 MCP 共用 26 个工具。在 31 个场景包中，636 个静态 TEX、25 个图集首帧和 25 个视频首帧的原尺寸 RGBA 与参考解码逐字节一致。还核对了所有图集末帧、451 条基础图层资源路径及 31 次静态合成。图形窗口用于查看与导出。修改属性、绑定、撤销、重做及另存可用现有 CLI/MCP。画布直接编辑属于阶段 4，特效、脚本与原生播放器最终画面尚未对照。
 
+- [图形窗口、快捷键、预览示例和限制](docs/preview.md)
+- [阶段 3 逐包验证结果](docs/phase3-validation.json)
 - [场景操作、MCP 配置与 CLI 示例](docs/tools.md)
 - [阶段 2 逐包验证结果](docs/phase2-validation.json)
 - [命令行用法、目录结构与格式限制](docs/pkg-cli.md)
@@ -16,11 +18,12 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器项目。目前�
 
 ## 构建与测试
 
-以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core 和 Qt Gui，默认启用的单元测试还需要 Qt Test。CMake 检测到 Python 3.9+ 时还会加入两种接口的一致性测试。
+以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core、Gui、Widgets、JPEG 插件和 LZ4，默认启用的单元测试还需要 Qt Test。CMake 检测到 Python 3.9+ 时还会加入两种接口的一致性测试。
 
 ```powershell
 $env:Path = "C:\msys64\ucrt64\bin;$env:Path"
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/msys64/ucrt64 -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe
+$ffmpeg = python -B -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/msys64/ucrt64 -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe "-DWPE_FFMPEG:FILEPATH=$ffmpeg"
 cmake --build build/release --parallel 4
 ctest --test-dir build/release --output-on-failure
 cmake --install build/release --prefix dist/wpe-tools
@@ -28,7 +31,19 @@ cmake --install build/release --prefix dist/wpe-tools
 cpack --config build/release/CPackConfig.cmake -B build/packages
 ```
 
-Windows 构建会在可执行文件旁复制 DLL。安装目录及 ZIP 中包含 `wpe-tools.exe`、原有的 `wpe-pkg.exe`、依赖库、说明和许可。测试所需的 `Qt6Test.dll` 留在构建目录。移动工具时请保留整个安装目录。
+示例使用本机已安装的 `imageio-ffmpeg` 查找独立 FFmpeg，也可以直接提供独立可执行文件的绝对路径。省略该配置后，使用全新构建目录可生成不含视频取帧后端的版本。[FFmpeg 说明](docs/ffmpeg-notice.md)
+
+Windows 构建会在可执行文件旁复制 DLL。安装目录及 ZIP 中包含 `WPE.exe`、`wpe-tools.exe`、原有的 `wpe-pkg.exe`、Qt 插件、依赖库、说明和许可。测试所需的 `Qt6Test.dll` 留在构建目录。移动工具时请保留整个安装目录。
+
+## 验证真实贴图
+
+验证脚本需要 Python、Pillow、PyAV、NumPy 和 LZ4，WPE 自身无需 Python。脚本在两个独立会话中逐项通过 CLI 与 MCP 解码，在内存中比对完整图像的 RGBA 摘要，报告只记录匿名统计。设置 `WPE_TEST_SAMPLES` 后可附加运行真实窗口打开测试。
+
+```powershell
+python -B tools/verify_textures.py dist/wpe-tools/wpe-tools.exe 'D:\samples' 'C:/msys64/ucrt64/bin/liblz4.dll' --report build/phase3-report.json
+$env:WPE_TEST_SAMPLES = 'D:\samples'
+ctest --test-dir build/release -R viewer --output-on-failure
+```
 
 ## 验证场景文档
 

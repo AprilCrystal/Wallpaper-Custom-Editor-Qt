@@ -34,7 +34,7 @@ class Endpoint:
             self.rpc("initialize", protocolVersion="2025-11-25", capabilities={},
                      clientInfo=dict(name="texture-check", version="1"))
             self.send(dict(jsonrpc="2.0", method="notifications/initialized"))
-            require(len(self.rpc("tools/list")["tools"]) >= 25, "missing MCP tools")
+            require(len(self.rpc("tools/list")["tools"]) >= 26, "missing MCP tools")
 
     def send(self, msg):
         self.p.stdin.write(json.dumps(msg).encode() + b"\n")

@@ -1,6 +1,6 @@
-# WPE Tools 0.2 · CLI 和 MCP
+# WPE Tools 0.3 · CLI 和 MCP
 
-`wpe-tools.exe` 提供 17 个操作，直接运行 CLI 或由 MCP 客户端启动均可。它使用 Qt 的场景文档模型，每个进程持有一份当前文档和一条撤销历史。使用便携包时，请解压整个目录并保留随附的 DLL。
+`wpe-tools.exe` 提供 26 个操作，直接运行 CLI 或由 MCP 客户端启动均可。它使用 Qt 的场景文档模型，每个进程持有一份当前文档、一条撤销历史和一份贴图缓存。使用便携包时，请解压整个目录并保留随附的 DLL 和插件。[查看图形窗口与贴图示例](preview.md)。
 
 ## 第一次编辑
 
@@ -79,6 +79,24 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 | `scene_redo` | 无 | 重做一步，返回状态 |
 | `scene_save` | output | 另存为新的 PKG 并标记当前状态已保存，保留撤销历史 |
 | `scene_close` | discard? | 关闭当前文档，释放工作区快照和历史 |
+| `tex_list` | 无 | 返回 `entries`，每项含包内路径 `entry` 和字节数 `bytes`，不解码 |
+| `tex_info` | entry | 只查头部、实际尺寸、存储尺寸、格式、标记、页面和图集帧数 |
+| `tex_preview` | entry, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 解码单张 TEX，返回图像和帧信息 |
+| `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 沿模型和材质定位图层原图，返回模型、材质、贴图路径或纯色填充和诊断 |
+| `scene_preview` | maxEdge?, output?, metadataOnly? | 按当前文档默认值静态合成，返回绘制、隐藏、失败计数和诊断 |
+| `ui_preview` | layout?, theme?, width?, height?, output?, metadataOnly? | 在隐藏的 Qt 窗口绘制当前场景及完整界面，返回界面 PNG、布局、主题和像素比 |
+| `cache_status` | 无 | 获取贴图缓存预算、用量、图片数、头部数及命中、未命中、淘汰、绕过计数 |
+| `cache_set` | limitMiB | 设定 0 至 2048 MiB 的预算，立即淘汰超额图片，返回新状态 |
+| `cache_clear` | 无 | 清除当前会话的图片和头部缓存并返回状态，保留累计计数 |
+
+### 预览参数和错误
+
+- `ui_preview` 的 `layout` 可选 `studio` 或 `classic`，`theme` 可选 `dark`、`light`、`system`。默认工作室深色，1280 × 820 逻辑像素。宽 700 至 2560，高 480 至 1600。返回 `resolvedTheme` 及 `devicePixelRatio`。此工具只绘制当前工具进程自己的控件，不截取桌面，不改动桌面应用的设置。
+
+- `entry` 使用 `tex_list` 返回的精确包内路径。图集的 `frame` 从 0 起算，视频的 `timeMs` 为非负毫秒。两者默认均为 0，表示首帧。越界的帧或不适用于对应格式的非零参数会报错。
+- `maxEdge` 默认 1600，取值 0 至 32768。0 表示原尺寸，正数只缩小不放大。`width`、`height` 为原始预览尺寸，`renderWidth`、`renderHeight` 为结果尺寸。`rgbaSha256` 按实际结果从上到下、从左到右的非预乘 RGBA8 字节计算。
+- 默认 CLI 返回 `pngBase64`，MCP 通过独立的 `image/png` 内容块返回同一张 PNG，元数据另以文本和兼容版本的结构化字段返回。使用 `output` 可写入新的 PNG 文件，使用 `metadataOnly: true` 可只取尺寸、摘要及诊断。两者互斥。仅需读取头部时使用 `tex_info`。
+- 单图解码、读取或输出失败不会更改场景及撤销历史。合成中遇到问题时继续绘制可用图层，查看 `issues` 中的 `id`、`code`、可选 `detail`，以及 `failed` 计数。引擎内置图层和特效限制单独列出。预览可能改变缓存计数。
 
 ## 编辑与资源边界
 

@@ -84,6 +84,11 @@ def exercise(exe, root, mcp):
         request("scene_undo"), request("scene_preview", metadataOnly=True),
         request("scene_redo"), request("scene_preview", metadataOnly=True),
         request("scene_preview", output="scene.png", metadataOnly=True),
+        request("ui_preview", layout="classic", theme="light", width=840, height=550, output="view.png"),
+        request("ui_preview", layout="studio", theme="system", metadataOnly=True),
+        request("ui_preview", layout="invalid"),
+        request("ui_preview", width=10),
+        request("scene_status"),
     ]
     advertised = run(exe, "tools")[0]["tools"]
     assert {t["name"] for t in advertised} == {c["name"] for c in calls}
@@ -126,7 +131,11 @@ def exercise(exe, root, mcp):
             assert run(exe, "--open", "original.pkg", "scene_tree")[0] == results[6]
             assert run(exe, "run", "-", lines=[[calls[4], calls[5]]]) == results[4:6]
             assert run(exe, "--open", "original.pkg", "scene_get", '{"id":7,"path":"/name"}') == [{"value": "云"}]
-        assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49]
+        assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49, 52, 53]
+        assert results[50]["layout"] == "classic" and results[50]["resolvedTheme"] == "light"
+        assert (work / "view.png").read_bytes().startswith(b"\x89PNG")
+        assert results[51]["layout"] == "studio" and results[51]["resolvedTheme"] in ("dark", "light")
+        assert results[54] == results[47]
         assert results[30]["entries"] == [{"entry": entry, "bytes": len(tex)}]
         assert results[31]["codec"] == "RGBA8" and results[32]["images"] == 0
         assert results[33]["rgbaSha256"] == results[34]["rgbaSha256"] == hashlib.sha256(rgba).hexdigest()

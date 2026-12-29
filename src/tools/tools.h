@@ -15,6 +15,7 @@ public:
 private:
     QString path(const QString &value, bool output = false) const;
     QString m_root;
+    QString m_filename;
     QStringList m_readRoots;
     std::unique_ptr<scene::Document> m_doc;
     std::unique_ptr<Renderer> m_renderer;

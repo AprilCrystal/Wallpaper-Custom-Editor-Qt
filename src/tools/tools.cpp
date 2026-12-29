@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
+#include "gui/window.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -60,6 +61,14 @@ QJsonArray definitions()
     const QString options = " maxEdge defaults to 1600 (0 = native). Return PNG inline, write a new output file,"
                             " or use metadataOnly for dimensions, RGBA SHA-256 and diagnostics.";
     add("scene_preview", "Composite visible layers with static defaults." + options, view);
+    auto ui = view;
+    ui.remove("maxEdge");
+    ui.insert("layout", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"studio", "classic"}}});
+    ui.insert("theme", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"dark", "light", "system"}}});
+    ui.insert("width", QJsonObject{{"type", "integer"}, {"minimum", 700}, {"maximum", 2560}});
+    ui.insert("height", QJsonObject{{"type", "integer"}, {"minimum", 480}, {"maximum", 1600}});
+    add("ui_preview", "Render the current scene in a hidden Qt workspace. Default studio, dark, 1280x820 logical pixels. "
+                      "Return PNG, save to a new file or request metadataOnly. Does not change desktop preferences.", ui);
     view.insert("frame", number(65535));
     view.insert("timeMs", number(2147483647));
     view.insert("id", id);
@@ -100,6 +109,8 @@ void validate(const QJsonObject &schema, const QJsonObject &args)
         for (const auto &option : type.toArray())
             valid |= matches(option.toString(), v);
         if (!valid || (v.isString() && v.toString().size() < spec.value("minLength").toInt())
+            || (spec.contains("enum") && !spec.value("enum").toArray().contains(v))
+            || (spec.contains("minimum") && v.toInteger() < spec.value("minimum").toInteger())
             || (spec.contains("maximum") && v.toInteger() > spec.value("maximum").toInteger()))
             throw Error("Unknown or invalid argument: " + it.key());
         if (v.isObject())
@@ -208,7 +219,9 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             return {{"closed", true}};
         }
         const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
-        auto document = std::make_unique<scene::Document>(input(), project);
+        const auto source = input();
+        auto document = std::make_unique<scene::Document>(source, project);
+        m_filename = QFileInfo(source).fileName();
         m_renderer = std::make_unique<Renderer>(*document);
         m_doc = std::move(document);
         return m_doc->status();
@@ -231,8 +244,18 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const bool metadata = args.value("metadataOnly").toBool();
         if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
         const auto dest = args.contains("output") ? output() : QString();
-        auto preview = name == "scene_preview" ? m_renderer->scene(edge)
-            : id ? m_renderer->layer(*id, edge, frame, time) : m_renderer->texture(entry, edge, frame, time);
+        Preview preview;
+        if (name == "ui_preview") {
+            preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
+                args.value("layout").toString("studio"), args.value("theme").toString("dark"),
+                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)));
+        } else if (name == "scene_preview") {
+            preview = m_renderer->scene(edge);
+        } else if (id) {
+            preview = m_renderer->layer(*id, edge, frame, time);
+        } else {
+            preview = m_renderer->texture(entry, edge, frame, time);
+        }
         auto result = preview.meta;
         const auto &image = preview.pixels;
         const QByteArrayView rgba(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
 
-#include <QCoreApplication>
+#include <QApplication>
 #include <QDir>
 #include <QJsonDocument>
 #include <iostream>
@@ -106,7 +106,14 @@ int run(QStringList args)
 
 int main(int argc, char **argv)
 {
-    QCoreApplication app(argc, argv);
+#if defined(Q_OS_LINUX)
+    if (qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+        && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
+    QApplication app(argc, argv);
+    app.setStyle("Fusion");
+    app.setQuitOnLastWindowClosed(false);
 #ifdef Q_OS_WIN
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
