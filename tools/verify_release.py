@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase8",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase9",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -55,6 +55,7 @@ def main():
 
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
+                    "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
                     "canvas_selection", "canvas_nudge", "canvas_view",
                     "canvas_guides", "canvas_align", "native_mode", "native_zoom", "native_click", "native_drag", "native_refresh",
                     "scene_new", "image_import", "effect_list", "effect_add"}

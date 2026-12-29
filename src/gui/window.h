@@ -67,6 +67,8 @@ private:
     void filter();
     void select(QTreeWidgetItem *item, bool revealInspector = true);
     void pickLayers(scene::ObjectId hit, bool toggle);
+    QHash<QString,QAction *> layerActions;
+    void arrangeLayers(QString operation);
     void showGroup();
     bool eventFilter(QObject *, QEvent *) override;
     void cache(int limit);

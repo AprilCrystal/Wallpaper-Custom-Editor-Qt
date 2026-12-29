@@ -125,6 +125,8 @@ def editor_requests(work, files, raw, mcp):
         "reject_zoom": request("native_zoom", factor=1.2),
         "reject_click": request("native_click"),
         "reject_drag": request("native_drag", dx=1, dy=0),
+        "reject_pick": request("native_pick", x=1, y=2),
+        "reject_live_transform": request("native_transform", rotation=5),
         "reject_refresh": request("native_refresh"),
         "reject_target": request("native_click", hwnd=42),
         "reject_focus": request("native_focus"),
@@ -152,7 +154,20 @@ def editor_requests(work, files, raw, mcp):
         "close": request("scene_close"),
         "native_closed": request("native_status"),
         "native_stopped_again": request("native_stop"),
-        "reopen_final": request("scene_open", input="edited.pkg"),
+        "structure_open": request("scene_open",input="edited.pkg"),
+        "duplicate_layer": request("layer_duplicate", id=8),
+        "add_original": request("canvas_select",id=8,toggle=True),
+        "group_layer": request("layer_group",name="Pair"),
+        "order_layer": request("layer_order",direction="front"),
+        "lock_group": request("layer_lock",locked=True),
+        "locked_child": request("canvas_state",id=7),
+        "reject_locked_move": request("canvas_drag",id=7,dx=2,dy=1),
+        "reject_locked_delete": request("layer_delete"),
+        "unlock_group": request("layer_lock",locked=False),
+        "delete_group": request("layer_delete"),
+        "restore_group": request("scene_undo"),
+        "restored_tree": request("scene_tree"),
+        "reopen_final": request("scene_open", input="edited.pkg", discard=True),
     }
 
 
@@ -172,6 +187,12 @@ def check_editor(results, work, files, entry):
             assert math.isclose(item[key], expected, abs_tol=1e-6), (case, key, item)
 
     assert results["group_ids"] == {"ids":[7,8]}
+    assert results["duplicate_layer"]["changed"] and results["order_layer"]["changed"]
+    group, = results["group_layer"]["ids"]
+    assert results["locked_child"]["locked"] and results["delete_group"] == {"ids":[], "changed":True}
+    assert results["restore_group"]["objects"] == 8
+    tree = {node["id"]:node for node in results["restored_tree"]["nodes"]}
+    assert tree[8]["parent"]==group and tree[7]["parent"]==8 and not tree[7]["locked"]
     assert results["group_removed"]["id"] == 7
     assert results["group_view"] == dict(dx=-10,dy=15,zoom=1.2)
     assert results["group_reset"] == dict(dx=0,dy=0,zoom=1)
@@ -425,7 +446,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 55
+    assert len(advertised) == len(tools) == 62
     assert set(tools) == {c["name"] for c in calls}
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
@@ -441,7 +462,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 55
+        assert len(server) == len(remote) == 62
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]

@@ -87,6 +87,12 @@ QJsonArray definitions(bool mcp)
         {"dx","dy"});
     add("canvas_select", "Select by ID or hit-test original top-left pixel x,y. Omit all to deselect.",
         {{"id",layer},{"x",real},{"y",real},{"toggle",boolean}});
+    add("layer_duplicate", "Duplicate complete subtrees. Use id or the current selection. Select the new roots.",{{"id",layer}});
+    add("layer_delete", "Delete selected subtrees or one by id. Retain shared assets.",{{"id",layer}});
+    add("layer_group", "Group selected siblings without changing their draw order or coordinates.",{{"name",QJsonObject{{"type","string"}}}});
+    add("layer_lock", "Set edit lock on the selection or id. Children inherit the parent lock.",{{"id",layer},{"locked",boolean}},{"locked"});
+    add("layer_order", "Move selected subtrees or id in draw order. Front draws last.",
+        {{"id",layer},{"direction",QJsonObject{{"type","string"},{"enum",QJsonArray{"up","down","front","back"}}}}},{"direction"});
     add("canvas_selection", "List selected IDs in selection order, last is primary.");
     add("canvas_nudge", "Move the selection by one scene pixel in the given direction, bypassing snap. Reload a live edit session.",
         {{"direction",QJsonObject{{"type","string"},{"enum",QJsonArray{"up","down","left","right"}}}},
@@ -165,6 +171,10 @@ QJsonArray definitions(bool mcp)
         {{"x",real},{"y",real},{"toggle",boolean},{"timeoutMs",bounded(0,30000,0)}});
     add("native_drag", "Edit: move selected layer by canvas dx,dy and refresh. Interact: read or await a real drag.",
         {{"dx",real},{"dy",real},{"timeoutMs",bounded(0,30000,0)}});
+    add("native_pick", "Probe an aligned live edit frame by scene coordinates. Returns source frame/document/none and temporary dx,dy. Does not select.",
+        {{"x",real},{"y",real}},{"x","y"});
+    add("native_transform","Set selected layer local scales and/or rotation in degrees in one live edit and reload.",
+        {{"scaleX",real},{"scaleY",real},{"rotation",real}});
     add("native_refresh", "Reload the interactive preview from the current document and retain the viewport.");
     add("native_stop", "Close only this session's native preview and release its temporary project.");
     return tools;
@@ -413,6 +423,23 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name.startsWith("layer_") && name!="layer_preview") {
+        if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
+        auto op=name.mid(6);
+        if (op=="order") op=args.value("direction").toString();
+        if (op=="lock" && !args.value("locked").toBool()) op="unlock";
+        const auto revision=m_doc->revision();
+        m_group=m_doc->arrange(id ? QList<qint64>{*id} : selection(),op,args.value("name").toString());
+        m_selected=m_group.isEmpty() ? scene::ObjectId{} : scene::ObjectId(m_group.last());
+        const bool changed=revision!=m_doc->revision();
+        if (m_surface) {
+            if (changed) refresh();
+            else outline();
+        }
+        QJsonArray ids;
+        for (auto member : m_group) ids.append(member);
+        return {{"ids",ids},{"changed",changed}};
+    }
     if (name == "image_import" || name == "effect_add" || name == "scene_undo" || name == "scene_redo") {
         const auto revision = m_doc->revision();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);

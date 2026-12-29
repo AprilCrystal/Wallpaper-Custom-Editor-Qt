@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QScopedValueRollback>
 #include <QWheelEvent>
+#include <QtMath>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -327,6 +328,7 @@ struct LiveSurface::Bridge {
 LiveSurface::LiveSurface(QWidget *parent) : QWidget(parent)
 {
     setObjectName("nativeSurface");
+    setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setAccessibleName(tr("Wallpaper Engine 原生画布"));
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -376,7 +378,7 @@ void LiveSurface::detach()
     frame = {};
     timestamp = 0;
     moving = false;
-    selection.clear();
+    setSelection(nullptr);
     extra.clear();
     rightDrag.reset();
     unsetCursor();
@@ -395,6 +397,7 @@ void LiveSurface::present(const Preview &preview)
 
 void LiveSurface::setEditing(bool edit)
 {
+    cancelGesture();
     editMode = edit;
     if (edit) setFocus();
     rightDrag.reset();
@@ -404,10 +407,87 @@ void LiveSurface::setEditing(bool edit)
     notify();
 }
 
-void LiveSurface::setSelection(QPolygonF polygon)
+void LiveSurface::setSelection(const Layer *layer)
 {
-    selection = std::move(polygon);
+    cancelGesture();
+    active.reset();
+    hitOffset={};
+    if (layer && !layer->locked) { active=*layer; draft=layer->pose; }
+    setHitOffset({});
+}
+
+void LiveSurface::setHitOffset(QPointF offset)
+{
+    hitOffset=offset;
+    selection=active && !active->rect.isEmpty()
+        ? active->imageMatrix().map(QPolygonF(active->rect)).translated(offset) : QPolygonF{};
     update();
+}
+
+bool LiveSurface::cancelGesture()
+{
+    if (!moving) return false;
+    moving=false;
+    grip=Grip::None;
+    delta={};
+    if (active) draft=active->pose;
+    unsetCursor();
+    update();
+    return true;
+}
+
+// Handle positions are in physical viewport pixels. Rotation and scaling are
+// measured in the layer parent's space, including reflected/nonuniform parents.
+QPolygonF LiveSurface::handles() const
+{
+    if (!editMode || !active || selection.isEmpty() || !extra.isEmpty() || !active->visible ||
+        !active->world.isInvertible() || geometry.scene.isEmpty() || geometry.content.isEmpty()) return {};
+    const auto matrix=QTransform::fromScale(1,-1)*draft.matrix()*active->parent;
+    auto points=matrix.map(QPolygonF(active->rect)).mid(0,4);
+    for (auto &pt : points) {
+        pt+=delta+hitOffset;
+        pt=QPointF(pt.x()*geometry.content.width()/geometry.scene.width(),
+                   pt.y()*geometry.content.height()/geometry.scene.height())+geometry.content.topLeft();
+    }
+    const auto middle=(points[0]+points[1])/2;
+    QLineF stem((points[0]+points[2])/2,middle);
+    if (stem.length()<.01) return {};
+    const double reach=24*devicePixelRatioF();
+    stem.setLength(stem.length()+reach);
+    auto knob=stem.p2();
+    if (!QRectF(QPointF(),geometry.area).adjusted(7,7,-7,-7).contains(knob))
+        knob=middle*2-knob;
+    points<<middle<<knob;
+    return points;
+}
+
+LiveSurface::Grip LiveSurface::gripAt(QPointF point) const
+{
+    const auto h=handles();
+    if (h.isEmpty()) return Grip::None;
+    const auto radius=9*devicePixelRatioF();
+    if (QLineF(point,h[5]).length()<=radius) return Grip::Rotate;
+    for (int i=0;i<4;++i)
+        if (QLineF(point,h[i]).length()<=radius) return Grip::Scale;
+    return Grip::None;
+}
+
+QJsonObject LiveSurface::transformAt(QPointF point)
+{
+    if (!active || grip==Grip::None) return {};
+    draft=active->pose;
+    const auto anchor=active->anchor()+hitOffset;
+    const auto a=active->localDelta(start-anchor), b=active->localDelta(point-anchor);
+    if (QLineF({},a).length()<.001 || QLineF(start,point).length()<.01) return {};
+    if (grip==Grip::Scale) {
+        const auto factor=qBound(.001,QLineF({},b).length()/QLineF({},a).length(),1000.);
+        draft.sx*=factor;
+        draft.sy*=factor;
+        return {{"scaleX",draft.sx},{"scaleY",draft.sy}};
+    }
+    if (QLineF({},b).length()<.001) return {};
+    draft.rotation+=qRadiansToDegrees(std::atan2(a.x()*b.y()-a.y()*b.x(),QPointF::dotProduct(a,b)));
+    return {{"rotation",draft.rotation}};
 }
 
 void LiveSurface::zoomTo(double factor, QPoint anchor)
@@ -572,7 +652,7 @@ void LiveSurface::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::SmoothPixmapTransform, frame.size() != geometry.content.size());
     p.drawImage(geometry.content, frame);
     if (!editMode || geometry.scene.isEmpty()) return;
-    guides.paint(p,geometry.content,ratio,moving ? &guideMove : nullptr);
+    guides.paint(p,geometry.content,ratio,moving && grip==Grip::None ? &guideMove : nullptr);
     if (selection.isEmpty()) return;
     auto draw = [&](const QPolygonF &shape) {
         QPolygonF polygon;
@@ -591,7 +671,17 @@ void LiveSurface::paintEvent(QPaintEvent *)
     };
     for (const auto &shape : extra) { p.setBrush(Qt::NoBrush); draw(shape); }
     p.setBrush(Qt::NoBrush);
-    draw(selection);
+    const auto h=handles();
+    if (h.isEmpty()) { draw(selection); return; }
+    p.setRenderHint(QPainter::Antialiasing);
+    for (const auto &pen : {QPen(QColor(255,255,255,220),ratio*3),QPen(QColor("#326eae"),ratio*1.5)}) {
+        p.setPen(pen);
+        p.drawPolygon(h.constData(),4);
+        p.drawLine(h[4],h[5]);
+    }
+    p.setBrush(Qt::white);
+    for (int i=0;i<4;++i) p.drawRect(QRectF(h[i]-QPointF(4,4)*ratio,QSizeF(8,8)*ratio));
+    p.drawEllipse(h[5],5*ratio,5*ratio);
 }
 
 void LiveSurface::mousePressEvent(QMouseEvent *event)
@@ -604,14 +694,16 @@ void LiveSurface::mousePressEvent(QMouseEvent *event)
     }
     if (!editMode || !bridge->aligned || event->button()!=Qt::LeftButton) return;
     const auto position = event->position() * devicePixelRatioF();
-    if (!geometry.visible().contains(position.toPoint())) return;
+    const bool toggle=event->modifiers().testFlag(Qt::ControlModifier);
+    grip=toggle ? Grip::None : gripAt(position);
+    if (grip==Grip::None && !geometry.visible().contains(position.toPoint())) return;
     start = geometry.map(position);
     delta = {};
     guideMove = {};
-    const bool toggle=event->modifiers().testFlag(Qt::ControlModifier);
+    if (grip!=Grip::None) { moving=true; return; }
     if (pick) pick(start,toggle);
     if (toggle) return;
-    moving = !selection.isEmpty();
+    moving = active.has_value();
 }
 
 void LiveSurface::mouseMoveEvent(QMouseEvent *event)
@@ -622,7 +714,14 @@ void LiveSurface::mouseMoveEvent(QMouseEvent *event)
         rightDrag=point;
         return;
     }
-    if (moving) {
+    if (!moving && editMode) {
+        const auto handle=gripAt(event->position()*devicePixelRatioF());
+        setCursor(handle==Grip::Rotate ? Qt::CrossCursor : handle==Grip::Scale ? Qt::SizeFDiagCursor : Qt::ArrowCursor);
+    }
+    if (moving && grip!=Grip::None) {
+        transformAt(geometry.map(event->position()*devicePixelRatioF()));
+        update();
+    } else if (moving) {
         guideMove = guides.move(geometry.map(event->position() * devicePixelRatioF()) - start,viewScale());
         delta = guideMove.delta;
         update();
@@ -633,6 +732,12 @@ void LiveSurface::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button()==Qt::RightButton) { rightDrag.reset(); unsetCursor(); return; }
     if (!moving || event->button() != Qt::LeftButton) return;
+    if (grip!=Grip::None) {
+        const auto fields=transformAt(geometry.map(event->position()*devicePixelRatioF()));
+        cancelGesture();
+        if (!fields.isEmpty() && transformLayer) transformLayer(fields);
+        return;
+    }
     moving = false;
     const auto motion = guides.move(geometry.map(event->position() * devicePixelRatioF()) - start,viewScale()).delta;
     delta = {};
@@ -653,7 +758,8 @@ void LiveSurface::wheelEvent(QWheelEvent *event)
 
 void LiveSurface::keyPressEvent(QKeyEvent *e)
 {
-    if (editMode && !moving && !rightDrag && !selection.isEmpty() && moveBy && bridge && bridge->aligned) {
+    if (e->key()==Qt::Key_Escape && cancelGesture()) return;
+    if (editMode && !moving && !rightDrag && active && moveBy && bridge && bridge->aligned) {
         const int dx=(e->key()==Qt::Key_Right)-(e->key()==Qt::Key_Left);
         const int dy=(e->key()==Qt::Key_Down)-(e->key()==Qt::Key_Up);
         if (dx || dy) {

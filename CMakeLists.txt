@@ -107,7 +107,7 @@ target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
-add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/layout.cpp src/preview/guides.cpp src/native/preview.cpp)
+add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/native/preview.cpp)
 target_link_libraries(wpe_preview PUBLIC wpe_scene wpe_texture)
 if(WIN32)
     target_link_libraries(wpe_preview PRIVATE user32)

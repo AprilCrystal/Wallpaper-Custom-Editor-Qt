@@ -21,7 +21,7 @@ struct Layer {
     QTransform parent, world;
     QRectF rect;
     double opacity = 1;
-    bool visible = true;
+    bool visible = true, locked = false;
     QImage proxy;
     QSize nativeSize;
     QByteArray mask;
@@ -34,6 +34,13 @@ struct Layer {
 
 // World matrices map local Y-up coordinates into native Y-down canvas pixels.
 // Image matrices additionally flip the local image axis for upright pixels.
+struct LivePick {
+    scene::ObjectId id;
+    QPointF offset;
+    bool matched=false;
+    QJsonObject json() const;
+};
+
 struct Layout {
     static Layout from(const QJsonObject &root);
     static Layout from(const scene::Document &doc) { return from(doc.get({}, "").toObject()); }
@@ -48,6 +55,7 @@ struct Layout {
     QList<qint64> moveRoots(const QList<qint64> &ids) const;
     void cacheImage(qint64 id, const QImage &image);
     scene::ObjectId pick(QPointF point) const;
+    LivePick pickLive(QPointF point,const QImage &frame) const;
 };
 QJsonValue plain(QJsonValue v);
 QRectF layerBounds(const QJsonObject &obj, QSize native);

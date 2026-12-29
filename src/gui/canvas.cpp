@@ -74,7 +74,7 @@ const Layer *Canvas::selection() const
 QPolygonF Canvas::handles() const
 {
     const auto *l = selection();
-    if (group.size()>1 || !l || l->rect.isEmpty() || !l->visible || !l->world.isInvertible()) return {};
+    if (group.size()>1 || !l || l->locked || l->rect.isEmpty() || !l->visible || !l->world.isInvertible()) return {};
     const auto matrix = l->imageMatrix() * viewportTransform();
     auto points = matrix.map(QPolygonF(l->rect)).mid(0, 4);
     const auto middle = (points.at(0) + points.at(1)) / 2;
@@ -223,7 +223,7 @@ bool Canvas::cancel()
 void Canvas::keyPressEvent(QKeyEvent *e)
 {
     if (e->key() == Qt::Key_Escape && cancel()) return;
-    if (!locked && selection() && gesture == Gesture::None && edited) {
+    if (!locked && selection() && !selection()->locked && gesture == Gesture::None && edited) {
         const int step = e->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
         const int dx = (e->key() == Qt::Key_Right) - (e->key() == Qt::Key_Left);
         const int dy = (e->key() == Qt::Key_Down) - (e->key() == Qt::Key_Up);

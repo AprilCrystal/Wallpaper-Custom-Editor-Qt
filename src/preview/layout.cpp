@@ -96,6 +96,7 @@ QJsonObject Layer::state() const
                     {"scaleX",pose.sx},{"scaleY",pose.sy},{"rotation",pose.rotation},
                     {"visible",pose.visible},{"opacity",pose.opacity},{"canvasX",c.x()},{"canvasY",c.y()},
                     {"effectiveVisible",visible && opacity > 0}};
+    out.insert("locked",locked);
     if (plain(object.value("text")).isString()) out.insert("text", plain(object.value("text")));
     QJsonArray corners;
     for (const auto &pt : imageMatrix().map(QPolygonF(rect)).mid(0, 4))
@@ -141,6 +142,7 @@ void Layout::update()
         auto &l = layers[i];
         const int p = index.value(l.object.value("parent").toInteger(-1), -1);
         l.parent = p < 0 ? root : layers.at(p).world;
+        l.locked = l.object.value("locktransforms").toBool() || (p>=0 && layers.at(p).locked);
         l.visible = l.pose.visible && (p < 0 || layers.at(p).visible);
         l.opacity = l.pose.opacity * (p < 0 ? 1 : layers.at(p).opacity);
         l.world = l.pose.matrix() * l.parent;
@@ -195,7 +197,7 @@ scene::ObjectId Layout::pick(QPointF point) const
 {
     if (point.x() < 0 || point.y() < 0 || point.x() >= size.width() || point.y() >= size.height()) return {};
     for (auto it = layers.crbegin(); it != layers.crend(); ++it)
-        if (it->hit(point)) return it->id;
+        if (!it->locked && it->hit(point)) return it->id;
     return {};
 }
 

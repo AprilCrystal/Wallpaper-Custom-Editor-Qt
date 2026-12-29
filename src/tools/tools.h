@@ -39,6 +39,7 @@ private:
     QString m_activePlayer, m_interactionError;
     QSize m_initialSize;
     std::optional<QPointF> m_motion;
+    QJsonObject m_transform;
     bool stale() const;
     void pump();
     void outline();

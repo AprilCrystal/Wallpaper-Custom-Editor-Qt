@@ -49,6 +49,14 @@ void Tools::pump()
     QApplication::processEvents();
     if (!m_surface) return;
     if (!m_surface->isVisible()) { stopNative(); return; }
+    if (!m_transform.isEmpty()) {
+        const auto fields=std::exchange(m_transform,{});
+        if (!stale() && m_surface->editing() && m_selected) {
+            editLayer(*m_doc,*m_selected,fields);
+            refresh();
+        }
+        return;
+    }
     if (const auto motion = std::exchange(m_motion, {})) {
         if (!stale() && m_surface->editing() && m_selected) {
             moveLayers(*m_doc,selection(),*motion);
@@ -75,7 +83,7 @@ void Tools::outline()
 {
     m_surface->guides.options = m_guides;
     m_surface->extra.clear();
-    QPolygonF polygon;
+    m_surface->setSelection(nullptr);
     if (m_surface->editing() && m_selected) {
         Layout layout;
         m_renderer->scene(64, {}, {}, &layout);
@@ -85,11 +93,9 @@ void Tools::outline()
             m_surface->extra.append(layer.imageMatrix().map(QPolygonF(layer.rect)));
         }
         if (layout.index.contains(*m_selected)) {
-            const auto &layer = layout.at(*m_selected);
-            polygon = layer.imageMatrix().map(QPolygonF(layer.rect));
+            m_surface->setSelection(&layout.at(*m_selected));
         }
     }
-    m_surface->setSelection(polygon);
 }
 
 QJsonObject Tools::refresh()
@@ -99,6 +105,7 @@ QJsonObject Tools::refresh()
     const auto previous = m_surface ? m_surface->viewport() : gui::Viewport{};
     if (m_surface) m_surface->detach();
     m_motion.reset();
+    m_transform={};
     try {
         auto result = m_native.start(*m_doc, m_activePlayer, m_initialSize, m_root, true);
         if (!m_surface) {
@@ -115,6 +122,7 @@ QJsonObject Tools::refresh()
             };
             // Defer reloading until Qt has released the mouse.
             m_surface->moveBy = [this](QPointF delta) { m_motion = delta; };
+            m_surface->transformLayer=[this](QJsonObject fields){ m_transform=fields; };
             m_surface->show();
             m_surface->raise();
             m_surface->activateWindow();
@@ -156,6 +164,21 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         outline();
         return m_surface->state();
     }
+    if (name=="native_pick" || name=="native_transform") {
+        if (!m_surface->editing() || stale()) throw Error("Enter a current live edit view first");
+        if (name=="native_pick") {
+            if (!m_surface->state().value("aligned").toBool()) throw Error("Wait for an aligned frame");
+            Layout layout;
+            m_renderer->scene(64, {}, {}, &layout);
+            return layout.pickLive({x.toDouble(),y.toDouble()},m_surface->currentFrame()).json();
+        }
+        if (!m_selected || selection().size()!=1 || args.isEmpty())
+            throw Error("Select one layer and specify scaleX, scaleY or rotation");
+        const auto layer=editLayer(*m_doc,*m_selected,args);
+        auto result=refresh();
+        result.insert("layer",layer);
+        return result;
+    }
     const bool click = name == "native_click";
     if (!m_surface->editing()) {
         if (args.size() > int(args.contains("timeoutMs")))
@@ -181,10 +204,12 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         if (args.contains("timeoutMs") || x.isUndefined() || y.isUndefined()) throw Error("Edit pick requires x and y");
         Layout layout;
         m_renderer->scene(64, {}, {}, &layout);
-        const auto id=layout.pick({x.toDouble(),y.toDouble()});
+        const auto hit=layout.pickLive({x.toDouble(),y.toDouble()},m_surface->currentFrame());
+        const auto id=hit.id;
         if (args.value("toggle").toBool() || !id || !selection().contains(*id))
             select(id,args.value("toggle").toBool());
         outline();
+        if (hit.matched && id==m_selected) m_surface->setHitOffset(hit.offset);
         return m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
     }
     if (args.size()!=2 || !args.contains("dx") || !args.contains("dy") || !m_selected)

@@ -49,12 +49,14 @@ public:
     std::unique_ptr<scene::Document> doc;
     std::unique_ptr<Renderer> renderer;
     NativePreview player;
+    std::optional<QList<qint64>> newSelection;
 };
 
 struct Reply {
     QString path, error, editError;
     QString newTitle;
     bool structural = false;
+    std::optional<QList<qint64>> newSelection;
     QJsonObject history;
     Layout layout;
     QJsonArray nodes, textures;
@@ -187,7 +189,21 @@ Window::Window(QString style, QString mode)
     layout->addWidget(canvas, 1);
     liveSurface = new LiveSurface;
     liveSurface->changed = [this] { nativeStatus(); };
-    liveSurface->pick = [this](QPointF point,bool toggle) { pickLayers(canvas->pick(point),toggle); };
+    liveSurface->pick = [this](QPointF point,bool toggle) {
+        auto hit=canvas->sceneLayout().pickLive(point,liveSurface->currentFrame());
+        pickLayers(hit.id,toggle);
+        if (hit.matched && hit.id==selected) {
+            liveSurface->setHitOffset(hit.offset);
+            status->setText(tr("按原生帧定位    选框为点击时位置，变换写入基础属性"));
+        } else if (selected && canvas->selection() &&
+                   canvas->selection()->object.value("origin").toObject().contains("script")) {
+            status->setText(tr("按文档位置选中    此图层的位置由脚本控制"));
+        }
+    };
+    liveSurface->transformLayer = [this](QJsonObject fields) {
+        if (!selected || stopping || !liveSurface->editing()) return;
+        change([id=*selected,fields](scene::Document &doc) { editLayer(doc,id,fields); });
+    };
     liveSurface->moveBy = [this](QPointF motion) {
         if (!selected || stopping || !liveSurface->editing()) return;
         change([ids=canvas->group,motion](scene::Document &doc) { moveLayers(doc,ids,motion); });
@@ -292,6 +308,7 @@ Window::Window(QString style, QString mode)
         status->setText(message);
     });
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (nativeMode && liveSurface->cancelGesture()) return;
         if (nativeMode) { stopNative(); return; }
         if (canvas->cancel()) return;
         if (issues->isChecked()) issues->setChecked(false);
@@ -406,6 +423,23 @@ void Window::menus()
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
     effectAction->setToolTip(tr("选中图片图层后添加 Wallpaper Engine 效果"));
+    layers->setContextMenuPolicy(Qt::ActionsContextMenu);
+    auto operation=[&](QString key,QString text,QString shortcut) {
+        auto *action=layerMenu->addAction(text,QKeySequence(shortcut),this,[this,key]{ arrangeLayers(key); });
+        action->setObjectName("layer_"+key);
+        layers->addAction(action);
+        layerActions.insert(key,action);
+    };
+    layerMenu->addSeparator();
+    operation("duplicate",tr("复制图层"),"Ctrl+J");
+    operation("delete",tr("删除图层"),"Delete");
+    operation("group",tr("编组"),"Ctrl+Alt+G");
+    operation("lock",tr("锁定图层"),"Ctrl+Shift+L");
+    layerMenu->addSeparator();
+    operation("front",tr("置于顶层"),"Ctrl+Shift+]");
+    operation("up",tr("上移一层"),"Ctrl+]");
+    operation("down",tr("下移一层"),"Ctrl+[");
+    operation("back",tr("置于底层"),"Ctrl+Shift+[");
     link(file, tr("打开项目或场景包…"), openButton, QKeySequence::Open);
     saveAction = file->addAction(tr("另存场景包…"), QKeySequence::Save, this, [this] {
         auto path = QFileDialog::getSaveFileName(this, tr("另存为新场景包"), "edited.pkg",
@@ -719,6 +753,7 @@ void Window::pickLayers(scene::ObjectId hit, bool toggle)
         canvas->group=ids;
     }
     showGroup();
+    updateActions();
 }
 
 bool Window::eventFilter(QObject *watched,QEvent *event)
@@ -757,7 +792,7 @@ void Window::nativeSelect(scene::ObjectId id)
         const auto &peer=canvas->sceneLayout().at(other);
         liveSurface->extra.append(peer.imageMatrix().map(QPolygonF(peer.rect)));
     }
-    liveSurface->setSelection(layer ? layer->imageMatrix().map(QPolygonF(layer->rect)) : QPolygonF{});
+    liveSurface->setSelection(layer);
     title->setText(item ? m_title : tr("选择图层"));
     showGroup();
     refreshInspector();
@@ -773,7 +808,9 @@ void Window::nativeStatus()
     if (!editing) title->setText(liveSurface->direct() ? tr("原生交互") : tr("原生镜像"));
     QString text;
     if (!aligned) text = tr("正在对齐原生画面…");
-    else if (editing) text = tr("Ctrl+点击多选    方向键微调    右键平移    Ctrl+Z 撤销");
+    else if (editing) text = canvas->selection() && canvas->selection()->locked
+                ? tr("图层已锁定    图层菜单或 Ctrl+Shift+L 解锁")
+                : tr("方柄缩放    圆柄旋转    Ctrl+点击多选    右键平移");
     else if (liveSurface->direct())
         text = liveSurface->state().value("wheel").toBool()
              ? tr("拖动壁纸    Ctrl+滚轮缩放    右键平移    F6 编辑")
@@ -1287,7 +1324,9 @@ void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
         item->setData(0, Qt::UserRole + 1, int(symbol));
         item->setIcon(0, theme.icon(symbol));
         item->setData(0, Qt::UserRole, id);
-        item->setText(1, QString::number(id));
+        const bool locked=node.value("locked").toBool();
+        item->setText(1, locked ? tr("锁  %1").arg(id) : QString::number(id));
+        if (locked) item->setToolTip(1,tr("已锁定，先解锁图层或其父层"));
         item->setTextAlignment(1, Qt::AlignCenter);
         items.insert(id, item);
     }
@@ -1393,6 +1432,15 @@ void Window::closeEvent(QCloseEvent *event)
     QMainWindow::closeEvent(event);
 }
 
+void Window::arrangeLayers(QString operation)
+{
+    if (!selected || canvas->group.isEmpty()) return;
+    if (operation=="lock" && canvas->selection() && canvas->selection()->locked) operation="unlock";
+    change([backend=worker,ids=canvas->group,operation](scene::Document &doc) {
+        backend->newSelection=doc.arrange(ids,operation);
+    });
+}
+
 void Window::change(Command command)
 {
     if (nativeMode && !stopping && liveSurface->editing() && !liveFrame.pixels.isNull()) {
@@ -1419,7 +1467,7 @@ void Window::updateActions()
     newAction->setEnabled(!m_busy && !nativeMode);
     importAction->setEnabled(ready && !editor->hasDraft());
     const auto *layer = canvas->selection();
-    effectAction->setEnabled(importAction->isEnabled() && selected && layer &&
+    effectAction->setEnabled(importAction->isEnabled() && selected && layer && !layer->locked &&
                              layer->id == *selected && plain(layer->object.value("image")).isString());
     const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
     const auto caption = nativeMode ? tr("停止预览") : tr("动态预览");
@@ -1450,6 +1498,13 @@ void Window::updateActions()
         tabs->setEnabled(true);
     }
     const bool allowHistory = ready || (liveReady && liveSurface->editing());
+    const bool editable=allowHistory && layer && selected && !editor->hasDraft() && !m_id && m_entry.isEmpty();
+    for (auto it=layerActions.cbegin();it!=layerActions.cend();++it) {
+        auto key=it.key();
+        it.value()->setEnabled(editable && (!layer->locked || key=="lock" || key=="duplicate")
+                               && (key!="group" || canvas->group.size()>=2));
+    }
+    layerActions.value("lock")->setText(layer && layer->locked ? tr("解锁图层") : tr("锁定图层"));
     undoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canUndo").toBool());
     redoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canRedo").toBool());
     assetAction->setEnabled(ready);
@@ -1461,7 +1516,7 @@ void Window::updateActions()
     exportAction->setEnabled(ready);
     if (m_busy) canvas->cancel();
     canvas->locked = m_busy || nativeMode;
-    editor->setEnabled(ready);
+    editor->setEnabled(ready && !(layer && layer->locked));
     setWindowModified(history.value("dirty").toBool() || editor->hasDraft());
 }
 
@@ -1647,6 +1702,7 @@ void Window::load(const QString &path, Command command, Factory create)
                         const auto revision = worker->doc->revision();
                         try { command(*worker->doc); }
                         catch (const pkg::Error &e) { reply.editError = QString::fromUtf8(e.what()); }
+                        reply.newSelection=std::exchange(worker->newSelection,{});
                         if (worker->doc->revision() != revision) {
                             reply.structural = true;
                             r.textures.clear();
@@ -1704,7 +1760,10 @@ void Window::apply(Reply reply)
     }
     if (!reply.path.isEmpty() || reply.structural) {
         if (reply.structural) {
-            if (reply.nodes.size() > objectCount)
+            if (reply.newSelection) {
+                canvas->group=*reply.newSelection;
+                selected=canvas->group.isEmpty() ? scene::ObjectId{} : scene::ObjectId(canvas->group.last());
+            } else if (reply.nodes.size() > objectCount)
                 selected = reply.nodes.last().toObject().value("id").toInteger();
             else if (selected && !reply.layout.index.contains(*selected)) selected.reset();
             editor->reset();

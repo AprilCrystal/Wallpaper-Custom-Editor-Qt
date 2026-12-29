@@ -39,7 +39,12 @@ public:
     double zoom() const { return geometry.zoom; }
     Viewport viewport() const { return geometry; }
     void restore(const Viewport &saved);
-    void setSelection(QPolygonF polygon);
+    void setSelection(const Layer *layer);
+    QPolygonF handles() const;
+    const QImage &currentFrame() const { return frame; }
+    std::function<void(QJsonObject)> transformLayer;
+    void setHitOffset(QPointF offset);
+    bool cancelGesture();
     Guides guides;
     double viewScale() const { return geometry.content.width()/devicePixelRatioF()/qMax(1,geometry.scene.width()); }
     QList<QPolygonF> extra;
@@ -70,6 +75,13 @@ private:
     std::optional<QPoint> rightDrag;
     GuideMove guideMove;
     QPolygonF selection;
+    std::optional<Layer> active;
+    enum class Grip { None, Scale, Rotate };
+    Grip grip = Grip::None;
+    QPointF hitOffset;
+    Pose draft;
+    Grip gripAt(QPointF physical) const;
+    QJsonObject transformAt(QPointF scenePoint);
     void sync();
     void notify();
 };
