@@ -1,6 +1,6 @@
-# WPE Tools 0.7 · CLI 和 MCP
+# WPE Tools 0.10 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **62 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **71 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -42,6 +42,21 @@ $calls = @(
     @{ name = 'project_export'; arguments = @{ output = (Join-Path $HOME 'WPE-sky-scroll'); title = '流云' } }
 )
 $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
+```
+
+## 添加音频条和遮罩
+
+以下 JSON 逐行传给 `wpe-tools.exe session`。先把 `assets` 改为本机库路径，准备一张 `mask.png`。全新场景的第一层 ID 为 1，编辑已有项目时请用返回的 ID。MCP 调用使用相同名称和参数。
+
+```jsonl
+{"name":"scene_new","arguments":{"title":"频谱","width":1280,"height":720,"background":"#192434"}}
+{"name":"component_list","arguments":{"root":"assets"}}
+{"name":"component_add","arguments":{"root":"assets","name":"audio-bars"}}
+{"name":"effect_update","arguments":{"id":1,"index":0,"parameters":{"Bar Count":24,"Lower/Upper Bar Bounds":"0.2 1"},"combos":{"RESOLUTION":32}}}
+{"name":"effect_add","arguments":{"id":1,"root":"assets","name":"opacity"}}
+{"name":"effect_stack","arguments":{"id":1}}
+{"name":"effect_mask","arguments":{"id":1,"index":1,"slot":1,"path":"mask.png"}}
+{"name":"project_export","arguments":{"output":"spectrum","format":"packed"}}
 ```
 
 ## 编辑已有项目
@@ -120,7 +135,25 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`canvas_guides`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+
+### 组件与效果栈（9 个）
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `component_list` | root | 无需文档，返回本机可导入的 `components`，包括名称、类型、标题和文件数 |
+| `component_add` | root, name | 追加并选中组件，返回 `id`、`name`、`addedFiles`。从列表取名，例如 `snow/1`、`interactive/0`、`cursor-follow`、`audio-bars` |
+| `particle_update` | id, parameters | 设置单个粒子层的实例参数。size、speed、count、rate、lifetime 取 0–10，alpha 取 0–1，colorn 为三个 0–1 值组成的空格分隔字符串 |
+| `component_follow` | id, enabled | 在无位置绑定的根图层开启鼠标位置脚本，或关闭 WPE 创建的跟随绑定 |
+| `effect_stack` | id | 返回 effects、particle、follow、canFollow 和工程内遮罩 textures。查看 passes 下的 parameters、ranges、combos、options、masks |
+| `effect_update` | id, index, pass?, parameters?, combos?, visible? | 至少提供一项修改。保留原参数键的大小写和尾随空格。向量传空格分隔的字符串。着色器选项传 options 中对应的数值 |
+| `effect_move` | id, index, to | 将指定实例移动到目标序号 |
+| `effect_remove` | id, index | 移除该实例并保留共享资源 |
+| `effect_mask` | id, index, pass?, slot, path? / texture? / clear? | 三选一。导入本机图片、引用 textures 列出的包内键，或传 clear=true 恢复默认。slot 取自当前通道 masks 列表 |
+
+效果 index、通道 pass 和目标序号 to 从 0 开始。省略 pass 取 0。效果顺序改变后需要重新查询。slot 沿用原生采样器编号，0 保留给输入图像。编辑工具返回图层 id 和 changed。类型错误、越界、未声明的选项、冲突依赖和锁定层会拒绝写入。MCP 的库目录与外部图片需要 `--read-root` 授权。
+
+通过 `native_start` 的 `interactive=true` 打开动态画布，再调用 `native_mode` 传 `mode="edit"`。上述修改和 `effect_add` 成功后自动刷新，使用 `native_status` 检查对齐和过期状态。普通取帧模式仍需重新启动快照，`scene_undo` 和 `scene_redo` 后按需调用 `native_refresh`。
 
 ### 创建场景、导入图片和应用效果（4 个）
 
