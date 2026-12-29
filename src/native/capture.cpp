@@ -145,16 +145,19 @@ public:
         return result.as<IDirect3DDevice>();
     }
 
-    void copy(const Capture::Direct3D11CaptureFrame &frame, Crop area)
+    bool copy(const Capture::Direct3D11CaptureFrame &frame, Crop area)
     {
         using Access = ::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
         com_ptr<ID3D11Texture2D> texture;
         check_hresult(frame.Surface().as<Access>()->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()));
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
-        if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||
-            desc.Width < area.x + area.width || desc.Height < area.y + area.height)
-            throw std::runtime_error("Invalid capture texture or client rectangle");
+        if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1)
+            throw std::runtime_error("Invalid capture texture format");
+        // A queued surface can still have the previous allocation after
+        // ContentSize and the HWND have already reached the new zoom level.
+        if (desc.Width < area.x + area.width || desc.Height < area.y + area.height)
+            return false;
         if (!staging || width != area.width || height != area.height) {
             width = area.width;
             height = area.height;
@@ -181,6 +184,7 @@ public:
             source += data.RowPitch;
         }
         context->Unmap(staging.get(), 0);
+        return true;
     }
 
     void stamp(uint64_t ticks)
@@ -252,6 +256,7 @@ void stream(const Target &target, HANDLE pipe)
     });
     auto next = Clock::now(), ping = next;
     uint64_t last = 0;
+    int shortFrames = 0;
     while (!*closed) {
         std::this_thread::sleep_until(next);
         if (*closed) break;
@@ -286,7 +291,13 @@ void stream(const Target &target, HANDLE pipe)
             frame.Close();
             continue;
         }
-        reader.copy(frame, *crop);
+        if (!reader.copy(frame, *crop)) {
+            frame.Close();
+            if (++shortFrames > 8) throw std::runtime_error("Capture surface did not reach client size");
+            if (shortFrames % PoolSize == 0) pool.Recreate(device, PixelFormat, PoolSize, size);
+            continue;
+        }
+        shortFrames = 0;
         frame.Close();
         reader.stamp(uint64_t(ticks));
         if (*closed || !target.matches()) break;

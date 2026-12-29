@@ -1,6 +1,6 @@
 # WPE Tools 0.7 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **45 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **50 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -227,10 +227,15 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
-| `native_start` | CLI 必填 `player`，MCP 禁止 `player`。两者均支持 `width?`、`height?` | 为当前场景创建独立预览窗口，返回 `active`、`windowName`、`source` 和已取帧数 `frame`。重复启动会替换本会话的预览。默认 640 × 360，宽 320 至 1920，高 180 至 1080，均为整数 |
+| `native_start` | CLI 必填 `player`，MCP 禁止 `player`。两者均支持 `width?`、`height?`、`interactive?` | 为当前场景创建独立预览窗口，返回 `active`、`windowName`、`source` 和已取帧数 `frame`。重复启动会替换本会话的预览。默认 640 × 360，宽 320 至 1920，高 180 至 1080，均为整数 |
 | `native_status` | 无 | `active` 表示预览是否仍在运行。`stale` 表示活动预览所用场景与当前编辑内容是否不同 |
 | `native_focus` | 无 | 请求将本会话正在播放的预览窗口移到前台，便于直接点击。返回 `active`、`windowName` 和布尔值 `foreground`。未播放时调用会报错 |
 | `native_frame` | timeoutMs?, output?, metadataOnly? | 获取活动窗口的新帧。等待上限为 100 至 30000 整数毫秒，默认 10000。支持内联 PNG、写入新文件或只返回元数据 |
+| `native_mode` | mode | `interact` 直接操作壁纸，`edit` 在动态画面上编辑图层。返回视口状态 |
+| `native_zoom` | factor?, x?, y? | 空对象恢复适应窗口。指定相对倍率 0.25 至 4，锚点为视口左上角起算的物理像素整数，x 和 y 须成对出现。返回实际倍率和裁剪范围 |
+| `native_click` | x?, y?, timeoutMs? | 编辑时传 x、y 选层，返回图层状态或 `selected: false`。交互时读取最近一次真实左键点击 |
+| `native_drag` | dx?, dy?, timeoutMs? | 编辑时传 dx、dy 移动选层并重载原生画面，返回窗口、视口和 `layer`。交互时读取最近一次真实拖拽 |
+| `native_refresh` | 无 | 重新用当前文档建立原生快照，保留模式和视口。返回新窗口状态 |
 | `native_stop` | 无 | 关闭本会话的预览窗口并清理临时项目，成功时返回 `active: false`。可重复调用 |
 
 下面的 PowerShell 示例在一次 CLI 会话内打开项目、取一帧并关闭预览。替换播放器和场景的实际路径，并为图片选择尚未使用的文件名。
@@ -256,11 +261,30 @@ CLI 的 `player` 必须是本地 `wallpaper64.exe` 或 `wallpaper32.exe` 的完�
 {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"native_stop","arguments":{}}}
 ```
 
-需要直接操作壁纸时，在同一个 CLI `session` 或 MCP 会话中，于 `native_start` 成功后发送 `{"name":"native_focus","arguments":{}}`，在操作完成后再调用 `native_stop`。MCP 将这个对象放入 `tools/call` 的 `params`。工具只请求激活原来的窗口，不接收其他窗口名或模拟点击。Windows 可能拒绝切换焦点，返回 `foreground: false` 时请手动切到该窗口。
+### 在工具会话中使用交互画布
+
+默认 `interactive` 为 false，此时只创建原生窗口，仍可用 `native_focus` 请求激活。上述五个新增工具需要在同一 CLI session 或 MCP 会话中显式设置 `interactive: true`。画布由本进程创建，客户端不能指定 HWND。启动后等待 `native_status.viewport.aligned` 为 true，再核对模式和可用输入。关闭画布会结束本次播放。
+
+- `viewport.direct` 为 true 时，真实鼠标操作直接进入播放器。计数器 `clicks`、`drags` 和最近一次事件只涉及命中本会话原生窗口的左键，坐标为播放器窗口客户区物理像素。两个操作都不向系统注入输入。无参数或 `timeoutMs: 0` 读取最近一次事件。1 至 30000 整数毫秒等待下一次事件。返回 `observed`、`count`、`direct` 和 `event`，未观察到事件时最后一项为 null。交互模式拒绝坐标参数。窗口未激活时应先选择对应 Qt 窗口。
+- `viewport.wheel` 表示已注册画布滚轮或启用编辑模式。倍率 `zoom` 以适应画布为 1，受最长边 3072 和最小尺寸限制。默认锚点在可见内容中央。`client` 与 `visible` 分别是相对视口的原生内容矩形与可见交集。取帧和导出 PNG 使用原生客户区尺寸，不包含编辑轮廓。
+- 编辑模式下，点击和位移均以原场景像素计，原点为左上角，向右、向下为正。可用 `canvas_select` 按 ID 选择。坐标命中使用静态布局和透明度遮罩。编辑模式拒绝 `timeoutMs`。每次移动记一个撤销步骤，重载后需等待新帧。若播放器重载失败，已提交的编辑可用 `scene_undo` 撤销。后台错误由 `native_status.interactionError` 报告。
+- 下面使用 CLI session 格式，先打开可信场景，播放器路径需替换为本机值。MCP 调用用相同的名称与参数，删除 `player`。示例假设中央有可选图层，未命中时先按 ID 选择。
+
+```jsonl
+{"name":"native_start","arguments":{"player":"D:/Steam/steamapps/common/wallpaper_engine/wallpaper64.exe","interactive":true}}
+{"name":"native_status","arguments":{}}
+{"name":"native_zoom","arguments":{"factor":1.2}}
+{"name":"native_mode","arguments":{"mode":"edit"}}
+{"name":"native_click","arguments":{"x":960,"y":540}}
+{"name":"native_drag","arguments":{"dx":20,"dy":-10}}
+{"name":"scene_undo","arguments":{}}
+{"name":"native_refresh","arguments":{}}
+{"name":"native_stop","arguments":{}}
+```
 
 帧元数据包括取帧序号 `frame`、以 100 纳秒为单位的 `timestamp100ns`、尺寸 `width` 和 `height`、捕获数据校验值 `sourceHash` 和校验结果 `sourceMatch`。`rgbaSha256` 对转换后的 RGBA8 像素计算。`sourceMatch` 校验传输中的帧数据，不能用来判断文档是否有更新。
 
-编辑后，预览继续播放启动时的快照。`native_status` 返回 `stale: true` 时，重新调用 `native_start` 即可刷新。过期检查同时比较场景和资源版本，撤销到原快照状态会清除过期标记。选层、另存和导出不会刷新预览。成功新建、切换或关闭文档会清理旧预览。播放器未运行、平台不支持、窗口已关闭或取帧超时都会返回错误，工具不会用静态图代替原生帧。清理失败时可再次调用 `native_stop`。
+使用普通场景工具编辑后，预览继续播放启动时的快照。`native_status` 返回 `stale: true` 时，交互画布可调用 `native_refresh`，普通窗口则重新调用 `native_start`。过期检查同时比较场景和资源版本，撤销到原快照状态会清除过期标记。选层、另存和导出不会刷新预览。成功新建、切换或关闭文档会清理旧预览。播放器未运行、平台不支持、窗口已关闭或取帧超时都会返回错误，工具不会用静态图代替原生帧。清理失败时可再次调用 `native_stop`。
 
 ### 预览参数和错误
 
