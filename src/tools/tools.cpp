@@ -126,6 +126,7 @@ QJsonArray definitions(bool mcp)
         return QJsonObject{{"type", "integer"}, {"minimum", low}, {"maximum", high}, {"default", fallback}};
     };
     QJsonObject native{{"width", bounded(320, 1920, 640)}, {"height", bounded(180, 1080, 360)}};
+    native.insert("interactive", boolean);
     QJsonArray required;
     if (!mcp) {
         native.insert("player", file);
@@ -135,7 +136,7 @@ QJsonArray definitions(bool mcp)
         ? "Requires an operator-authorized player at MCP startup (--player)."
         : "Supply the full local path to wallpaper64.exe or wallpaper32.exe in player.";
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
-                        "Only use trusted local projects. This executes scene scripts and may play audio. " + player,
+                        "Set interactive=true for a Qt canvas. Only use trusted local projects. This executes scene scripts and may play audio. " + player,
         native, required);
     add("native_status", "Check if this session's native preview is active and if its scene or assets changed.");
     add("native_focus", "Request foreground focus for this session's active native preview so the user can interact "
@@ -143,6 +144,15 @@ QJsonArray definitions(bool mcp)
     add("native_frame", "Capture a frame from this session's active native preview. Default timeout 10000 ms. "
                         "Return PNG inline, write a new file or use metadataOnly for frame metadata and RGBA SHA-256.",
         {{"timeoutMs", bounded(100, 30000, 10000)}, {"output", file}, {"metadataOnly", boolean}});
+    add("native_mode", "Switch the interactive viewport between real player input and document editing.",
+        {{"mode", QJsonObject{{"type","string"},{"enum",QJsonArray{"interact","edit"}}}}}, {"mode"});
+    add("native_zoom", "Set fit-relative zoom at optional viewport pixel x,y. Omit arguments to fit.",
+        {{"factor",QJsonObject{{"type","number"},{"minimum",.25},{"maximum",4}}},{"x",real},{"y",real}});
+    add("native_click", "Edit: pick by original canvas x,y. Interact: read the last actual click, or wait for the next with timeoutMs. Never injects input.",
+        {{"x",real},{"y",real},{"timeoutMs",bounded(0,30000,0)}});
+    add("native_drag", "Edit: move selected layer by canvas dx,dy and refresh. Interact: read or await a real drag.",
+        {{"dx",real},{"dy",real},{"timeoutMs",bounded(0,30000,0)}});
+    add("native_refresh", "Reload the interactive preview from the current document and retain the viewport.");
     add("native_stop", "Close only this session's native preview and release its temporary project.");
     return tools;
 }
@@ -233,6 +243,9 @@ const QJsonArray &Tools::list() const
 
 QJsonObject Tools::stopNative()
 {
+    m_surface.reset();
+    m_motion.reset();
+    m_interactionError.clear();
     auto result = m_native.stop();
     m_nativeScene = QJsonValue();
     m_nativeAssetVersion = 0;
@@ -278,6 +291,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (schema.isEmpty())
         throw Error("Unknown tool: " + name);
     validate(schema, args);
+    if (m_surface && name != "native_stop") pump();
 
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
@@ -286,8 +300,9 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         auto result = m_native.status();
         // Two imports can have identical JSON but different pixels. Both the
         // scene and the undoable asset version must match the live snapshot.
-        result.insert("stale", result.value("active").toBool() && m_doc &&
-            (m_doc->assetVersion() != m_nativeAssetVersion || m_doc->get({}, "") != m_nativeScene));
+        result.insert("stale", result.value("active").toBool() && stale());
+        if (m_surface) result.insert("viewport", m_surface->state());
+        if (!m_interactionError.isEmpty()) result.insert("interactionError",m_interactionError);
         return result;
     }
     if (name == "native_stop") return stopNative();
@@ -351,11 +366,18 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name == "native_start") {
         const auto player = playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
         const QSize size(args.value("width").toInt(640), args.value("height").toInt(360));
+        stopNative();
+        if (args.value("interactive").toBool()) {
+            m_activePlayer = player;
+            m_initialSize = size;
+            return refresh();
+        }
         auto result = m_native.start(*m_doc, player, size, m_root);
         m_nativeScene = m_doc->get({}, "");
         m_nativeAssetVersion = m_doc->assetVersion();
         return result;
     }
+    if (name.startsWith("native_") && name != "native_frame") return interact(name,args);
     if (name == "project_export") {
         auto result = m_renderer->exportProject(output(), args.value("format").toString("packed"),
                                                  args.value("title").toString(), args.value("preview").toBool(true));
@@ -438,6 +460,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (name == "native_frame") {
             preview = m_native.frame(args.value("timeoutMs").toInt(10000));
             if (preview.pixels.isNull()) throw Error("No frame from native preview");
+            if (m_surface) m_surface->present(preview);
         } else if (name == "ui_preview") {
             preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),

@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#include "tools.h"
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QThread>
+#include <future>
+#include <iostream>
+
+namespace wpe {
+using pkg::Error;
+
+bool Tools::stale() const
+{
+    return m_doc && (m_doc->assetVersion() != m_nativeAssetVersion || m_doc->get({}, "") != m_nativeScene);
+}
+
+// Only stdin runs off the GUI thread. Keep the real HWND and the frame pipe
+// responsive while a CLI session or an MCP client is waiting for a human.
+bool Tools::readLine(std::string &line)
+{
+    if (!m_surface) return bool(std::getline(std::cin,line));
+    auto input = std::async(std::launch::async, [&line] { return bool(std::getline(std::cin,line)); });
+    while (input.wait_for(std::chrono::milliseconds(12)) != std::future_status::ready) {
+        if (!m_surface) break;
+        try { pump(); }
+        catch (const Error &e) {
+            try { stopNative(); } catch (const Error &) {}
+            m_interactionError = QString::fromUtf8(e.what());
+        }
+    }
+    return input.get();
+}
+
+void Tools::pump()
+{
+    QApplication::processEvents();
+    if (!m_surface) return;
+    if (!m_surface->isVisible()) { stopNative(); return; }
+    if (const auto motion = std::exchange(m_motion, {})) {
+        interact("native_drag", {{"dx",motion->x()},{"dy",motion->y()}});
+        return;
+    }
+    const auto next = m_native.frame(0);
+    if (!next.pixels.isNull()) m_surface->present(next);
+}
+
+void Tools::outline()
+{
+    QPolygonF polygon;
+    if (m_surface->editing() && m_selected) {
+        const auto layout = Layout::from(*m_doc);
+        if (layout.index.contains(*m_selected)) {
+            const auto &layer = layout.at(*m_selected);
+            polygon = layer.imageMatrix().map(QPolygonF(layer.rect));
+        }
+    }
+    m_surface->setSelection(polygon);
+}
+
+QJsonObject Tools::refresh()
+{
+    const auto size = Layout::from(*m_doc).size;
+    const bool edit = m_surface && m_surface->editing();
+    const auto previous = m_surface ? m_surface->viewport() : gui::Viewport{};
+    if (m_surface) m_surface->detach();
+    m_motion.reset();
+    try {
+        auto result = m_native.start(*m_doc, m_activePlayer, m_initialSize, m_root, true);
+        if (!m_surface) {
+            m_surface = std::make_unique<gui::LiveSurface>();
+            m_surface->setMinimumSize(200,120);
+            m_surface->resize(m_initialSize / m_surface->devicePixelRatioF());
+            m_surface->setWindowTitle("WPE · Wallpaper Engine");
+            m_surface->pick = [this](QPointF point) {
+                try { interact("native_click", {{"x",point.x()},{"y",point.y()}}); }
+                catch (const Error &e) {
+                    m_surface->setSelection({});
+                    m_interactionError = QString::fromUtf8(e.what());
+                }
+            };
+            // Defer reloading until Qt has released the mouse.
+            m_surface->moveBy = [this](QPointF delta) { m_motion = delta; };
+            m_surface->show();
+            m_surface->raise();
+            m_surface->activateWindow();
+        }
+        m_surface->attach(m_native.target(),size,edit);
+        m_surface->restore(previous);
+        outline();
+        m_nativeScene = m_doc->get({}, "");
+        m_nativeAssetVersion = m_doc->assetVersion();
+        m_interactionError.clear();
+        result.insert("viewport",m_surface->state());
+        return result;
+    } catch (...) {
+        stopNative();
+        throw;
+    }
+}
+
+QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
+{
+    if (!m_surface) throw Error("Start a native preview with interactive=true first");
+    if (name == "native_refresh") return refresh();
+    const auto x = args.value("x"), y = args.value("y");
+    if (name == "native_zoom") {
+        if (args.isEmpty()) m_surface->resetZoom();
+        else {
+            if (!args.contains("factor") || x.isUndefined() != y.isUndefined())
+                throw Error("Specify factor and optionally both viewport coordinates");
+            const QPoint anchor(x.toInt(-1),y.toInt(-1));
+            if (!x.isUndefined() && !m_surface->viewport().visible().contains(anchor))
+                throw Error("Expected visible integer viewport coordinates");
+            m_surface->zoomTo(args.value("factor").toDouble(),anchor);
+        }
+        return m_surface->state();
+    }
+    if (name == "native_mode") {
+        if (args.value("mode") == "edit" && stale()) throw Error("Refresh the stale preview before editing");
+        m_surface->setEditing(args.value("mode") == "edit");
+        outline();
+        return m_surface->state();
+    }
+    const bool click = name == "native_click";
+    if (!m_surface->editing()) {
+        if (args.size() > int(args.contains("timeoutMs")))
+            throw Error("Real interaction is observation only. Switch to edit mode for coordinates");
+        const int timeout = args.value("timeoutMs").toInt();
+        const auto key = click ? "clicks" : "drags";
+        const int count = m_surface->state().value(key).toInt();
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeout && m_surface && m_surface->state().value(key).toInt() == count) {
+            QThread::msleep(10);
+            pump();
+        }
+        if (!m_surface) throw Error("Preview closed");
+        const auto state = m_surface->state();
+        const auto current = state.value(key).toInt();
+        const bool observed = current > (timeout ? count : 0);
+        return {{"observed",observed},{"count",current},{"direct",m_surface->direct()},
+                {"event",observed ? state.value(click ? "lastClick" : "lastDrag") : QJsonValue::Null}};
+    }
+    if (stale()) throw Error("Refresh the stale preview before editing");
+    if (click) {
+        if (args.size()!=2 || x.isUndefined() || y.isUndefined()) throw Error("Edit pick requires x and y");
+        Layout layout;
+        m_renderer->scene(64, {}, {}, &layout);
+        m_selected = layout.pick({x.toDouble(),y.toDouble()});
+        const auto result = m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
+        outline();
+        return result;
+    }
+    if (args.size()!=2 || !args.contains("dx") || !args.contains("dy") || !m_selected)
+        throw Error("Edit drag requires a selected layer and dx,dy");
+    const auto layer = editLayer(*m_doc,*m_selected,args);
+    auto result = refresh();
+    result.insert("layer",layer);
+    return result;
+}
+} // namespace wpe

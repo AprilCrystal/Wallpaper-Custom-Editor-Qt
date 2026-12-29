@@ -98,7 +98,7 @@ int serveMcp(Tools &tools)
 {
     Protocol protocol(tools);
     std::string line;
-    while (std::getline(std::cin, line)) {
+    while (tools.readLine(line)) {
         const auto response = protocol.process(QByteArray::fromStdString(line));
         if (!response.isEmpty())
             std::cout << QJsonDocument(response).toJson(QJsonDocument::Compact).toStdString() << std::endl;

@@ -75,7 +75,7 @@ int run(QStringList args)
         print({{"tools", tools.list()}});
     } else if (args == QStringList{"session"}) {
         std::string line;
-        while (std::getline(std::cin, line)) {
+        while (tools.readLine(line)) {
             try {
                 const auto request = scene::json::object(QByteArray::fromStdString(line), "request");
                 print({{"result", invoke(tools, request)}});

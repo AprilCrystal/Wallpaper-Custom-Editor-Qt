@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+#include "native/preview.h"
+#include <QAbstractNativeEventFilter>
+#include <QTimer>
+#include <QWidget>
+
+namespace wpe::gui {
+// Geometry is always in physical pixels, relative to the Qt client viewport.
+// Never derive the native input position by scaling an already scaled Qt point.
+struct Viewport {
+    QSize scene, area;
+    QRect content;
+    double zoom = 1;
+    void fit(QSize viewport);
+    void setZoom(double factor, QPoint point);
+    QPointF map(QPointF point) const;
+    QRect visible() const { return content.intersected(QRect({}, area)); }
+};
+
+class LiveSurface final : public QWidget, private QAbstractNativeEventFilter {
+public:
+    explicit LiveSurface(QWidget *parent = nullptr);
+    ~LiveSurface() override;
+    void attach(NativeTarget target, QSize scene, bool edit = false);
+    void detach();
+    void present(const Preview &preview);
+    void setEditing(bool edit);
+    void zoomTo(double factor, QPoint anchor = {-1, -1});
+    void resetZoom();
+    QJsonObject state() const;
+    bool direct() const;
+    bool editing() const { return editMode; }
+    double zoom() const { return geometry.zoom; }
+    Viewport viewport() const { return geometry; }
+    void restore(const Viewport &saved);
+    void setSelection(QPolygonF polygon);
+    std::function<void(QPointF)> pick;
+    std::function<void(QPointF)> moveBy;
+    std::function<void()> changed;
+    QColor backdrop{32,35,38};
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void wheelEvent(QWheelEvent *) override;
+    void hideEvent(QHideEvent *) override;
+    bool nativeEventFilter(const QByteArray &, void *, qintptr *) override;
+
+private:
+    struct Bridge;
+    std::unique_ptr<Bridge> bridge;
+    Viewport geometry;
+    QTimer watch;
+    QImage frame;
+    qint64 timestamp = 0;
+    bool editMode = false, moving = false;
+    QPointF start, delta;
+    QPolygonF selection;
+    void sync();
+    void notify();
+};
+} // namespace wpe::gui

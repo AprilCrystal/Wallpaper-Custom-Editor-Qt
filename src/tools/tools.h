@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #pragma once
 
-#include "native/preview.h"
+#include "gui/livesurface.h"
+#include "preview/layout.h"
 #include "preview/preview.h"
 
 namespace wpe {
@@ -11,6 +12,7 @@ public:
     Tools() = default;
     Tools(const QString &root, const QStringList &readRoots, const QString &player = {});
     const QJsonArray &list() const;
+    bool readLine(std::string &line);
     QJsonObject call(const QString &name, const QJsonObject &args);
 
 private:
@@ -26,6 +28,15 @@ private:
     QJsonValue m_nativeScene;
     quint64 m_nativeAssetVersion = 0;
     NativePreview m_native;
+    std::unique_ptr<gui::LiveSurface> m_surface;
+    QString m_activePlayer, m_interactionError;
+    QSize m_initialSize;
+    std::optional<QPointF> m_motion;
+    bool stale() const;
+    void pump();
+    void outline();
+    QJsonObject refresh();
+    QJsonObject interact(const QString &name, const QJsonObject &args);
 };
 
 int serveMcp(Tools &tools);

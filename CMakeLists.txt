@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.7.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.8.0 LANGUAGES CXX)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -116,14 +116,17 @@ endif()
 add_executable(wpe-pkg src/cli/main.cpp)
 target_link_libraries(wpe-pkg PRIVATE wpe_pkg)
 wpe_deploy_runtime(wpe-pkg)
-add_executable(wpe-tools src/tools/main.cpp src/tools/tools.cpp src/tools/mcp.cpp)
+add_executable(wpe-tools src/tools/main.cpp src/tools/tools.cpp src/tools/mcp.cpp src/tools/interaction.cpp)
 target_compile_definitions(wpe-tools PRIVATE WPE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(wpe-tools PRIVATE wpe_widgets)
 add_dependencies(wpe-tools wpe_media)
 wpe_deploy_runtime(wpe-tools)
-add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/window.cpp src/gui/theme.cpp
+add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/livesurface.cpp src/gui/window.cpp src/gui/theme.cpp
     src/gui/inspector.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
+if(WIN32)
+    target_link_libraries(wpe_widgets PRIVATE user32 gdi32)
+endif()
 add_executable(WPE WIN32 src/gui/main.cpp)
 target_link_libraries(WPE PRIVATE wpe_widgets)
 add_dependencies(WPE wpe_media)

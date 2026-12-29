@@ -14,6 +14,7 @@ public:
     void setLayers(Layout layout, scene::ObjectId selected);
     void select(scene::ObjectId id);
     const Layer *selection() const;
+    scene::ObjectId pick(QPointF point) const { return current.pick(point); }
     bool cancel();
     bool locked = false;
     std::function<void(scene::ObjectId)> picked;

@@ -5,6 +5,13 @@
 #include <atomic>
 
 namespace wpe {
+// A value snapshot for UI-thread geometry checks. Never accepted from a client.
+struct NativeTarget {
+    quintptr handle = 0;
+    quint32 pid = 0;
+    QString token, executable;
+    bool valid() const;
+};
 // Used synchronously by tools or on the GUI's document worker. Only cancel()
 // may be called from another thread. Frame acquisition never edits the model.
 class NativePreview final {
@@ -14,7 +21,8 @@ public:
     NativePreview(const NativePreview &) = delete;
     NativePreview &operator=(const NativePreview &) = delete;
     QJsonObject start(scene::Document &doc, const QString &player, QSize size,
-                      const QString &scratchRoot = {}, quintptr surface = 0);
+                      const QString &scratchRoot = {}, bool borderless = false);
+    NativeTarget target() const;
     QJsonObject status() const;
     QJsonObject focus();
     Preview frame(int timeoutMs);

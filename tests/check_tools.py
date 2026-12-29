@@ -104,6 +104,12 @@ def editor_requests(work, files, raw, mcp):
         "reject_small": request("native_start", width=319, **player),
         "reject_large": request("native_start", height=1081, **player),
         "reject_scratch": request("native_start", scratchRoot="..", **player),
+        "reject_mode": request("native_mode", mode="edit"),
+        "reject_zoom": request("native_zoom", factor=1.2),
+        "reject_click": request("native_click"),
+        "reject_drag": request("native_drag", dx=1, dy=0),
+        "reject_refresh": request("native_refresh"),
+        "reject_target": request("native_click", hwnd=42),
         "reject_focus": request("native_focus"),
         "reject_window": request("native_focus", windowName="other"),
         "reject_fast": request("native_frame", timeoutMs=99),
@@ -367,11 +373,11 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 45
+    assert len(advertised) == len(tools) == 50
     assert set(tools) == {c["name"] for c in calls}
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
-    assert set(cli["properties"]) == {"width", "height", "player"}
+    assert set(cli["properties"]) == {"width", "height", "player", "interactive"}
     focus = tools["native_focus"]["inputSchema"]
     assert not focus["properties"] and not focus["required"] and not focus["additionalProperties"]
     frame = tools["native_frame"]["inputSchema"]["properties"]
@@ -383,11 +389,11 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 45
+        assert len(server) == len(remote) == 50
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]
-        assert mcp["properties"] == {key: cli["properties"][key] for key in ("width", "height")}
+        assert mcp["properties"] == {key: cli["properties"][key] for key in ("width", "height", "interactive")}
 
 
 def exercise(exe, root, mcp):

@@ -2,6 +2,7 @@
 #pragma once
 #include "preview/preview.h"
 #include "theme.h"
+#include "livesurface.h"
 #include <QThread>
 #include <QMainWindow>
 #include <atomic>
@@ -80,6 +81,8 @@ private:
     bool choosePlayer();
     void toggleNative();
     void nextNativeFrame(quint64 ticket);
+    void nativeStatus();
+    void nativeSelect(scene::ObjectId id);
 
     QString layoutName, colorMode;
     Theme theme;
@@ -92,6 +95,12 @@ private:
     QSize sceneExtent;
     LiveSurface *liveSurface;
     QPushButton *nativeToggle;
+    QComboBox *modeSwitch;
+    Command pendingEdit;
+    std::optional<Viewport> resumeView;
+    QString activePlayer;
+    int savedScale = 100;
+    bool savedFit = false;
     QAction *nativeAction, *nativeFocus, *playerAction, *clearPlayer;
     QString playerPath, savedDimensions, savedStatus, savedTip;
     bool nativeMode = false, stopping = false, closeAfterStop = false;
