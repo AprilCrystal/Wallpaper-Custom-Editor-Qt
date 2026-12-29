@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase9",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase10",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -58,7 +58,9 @@ def main():
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
                     "canvas_selection", "canvas_nudge", "canvas_view",
                     "canvas_guides", "canvas_align", "native_mode", "native_zoom", "native_click", "native_drag", "native_refresh",
-                    "scene_new", "image_import", "effect_list", "effect_add"}
+                    "scene_new", "image_import", "effect_list", "effect_add", "component_list", "component_add",
+                    "component_follow", "particle_update", "effect_stack", "effect_update", "effect_move",
+                    "effect_remove", "effect_mask"}
         check(required <= {t["name"] for t in specs}, "Missing project or native preview tools")
         rejected = subprocess.run([release / "wpe-capture.exe"], capture_output=True, env=env, cwd=temp,
                                   timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)

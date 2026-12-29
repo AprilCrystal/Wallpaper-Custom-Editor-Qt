@@ -4,6 +4,7 @@
 #include "scene/assets.h"
 #include "scene/authoring.h"
 #include "scene/effects.h"
+#include "scene/components.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -53,6 +54,23 @@ QJsonArray definitions(bool mcp)
     add("effect_add", "Apply a template returned by effect_list to a layer and select that layer. "
                       "Supply parameter overrides as a JSON object using the template's keys.",
         {{"id", id}, {"root", file}, {"name", file}, {"parameters", parameters}}, {"id", "root", "name"});
+    const QJsonObject index{{"type","integer"},{"minimum",0},{"maximum",2147483647}};
+    add("component_list","Inspect available particle, cursor and audio templates.",{{"root",file}},{"root"});
+    add("component_add","Append and select a native component by catalog name.",{{"root",file},{"name",file}},{"root","name"});
+    add("particle_update","Edit native particle instance overrides, keeping bindings.",
+        {{"id",id},{"parameters",parameters}},{"id","parameters"});
+    add("component_follow","Toggle the editor's cursor position script on an unbound root layer.",
+        {{"id",id},{"enabled",boolean}},{"id","enabled"});
+    add("effect_stack","Read layer effects, zero-based passes, parameters, shader options, mask slots and particle settings.",
+        {{"id",id}},{"id"});
+    add("effect_update","Set effect visibility and/or parameters and shader options on one pass (default 0).",
+        {{"id",id},{"index",index},{"pass",index},{"parameters",parameters},{"combos",parameters},{"visible",boolean}},{"id","index"});
+    add("effect_move","Move the effect at index to a zero-based destination.",
+        {{"id",id},{"index",index},{"to",index}},{"id","index","to"});
+    add("effect_remove","Remove an effect instance. Keep all assets.",{{"id",id},{"index",index}},{"id","index"});
+    add("effect_mask","Assign a local image path, reuse a project mask texture or clear one declared mask slot.",
+        {{"id",id},{"index",index},{"pass",index},{"slot",index},{"path",file},{"texture",file},{"clear",boolean}},
+        {"id","index","slot"});
     add("scene_open", "Open a PKG, workspace, exported project directory or project.json. Auto-detect metadata or specify project.",
         {{"input", file}, {"project", file}, {"discard", boolean}}, {"input"});
     add("scene_status", "Get document versions, counts, dirty state and undo/redo availability.");
@@ -363,6 +381,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         }
         return {{"output", args.value("output")}};
     }
+    if (name == "component_list")
+        return {{"components",scene::componentList(path(args.value("root").toString()))}};
     if (name == "effect_list")
         return {{"effects", scene::effectTemplates(path(args.value("root").toString()))}};
     if (name == "scene_close" || name == "scene_open" || name == "scene_new") {
@@ -440,7 +460,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         for (auto member : m_group) ids.append(member);
         return {{"ids",ids},{"changed",changed}};
     }
-    if (name == "image_import" || name == "effect_add" || name == "scene_undo" || name == "scene_redo") {
+    if (name=="effect_stack") return scene::effectStack(*m_doc,*id);
+    const bool component=name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+    if (component && m_surface && (!m_surface->editing() || stale()))
+        throw Error("Enter a current live edit view first");
+    if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
         const auto revision = m_doc->revision();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
@@ -452,9 +476,23 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                                       args.value("name").toString(), args.value("parameters").toObject());
             select(id);
         } else {
+            if (name=="component_add") {
+                result=scene::addComponent(*m_doc,path(args.value("root").toString()),args.value("name").toString());
+                select(result.value("id").toInteger());
+            } else if (component) {
+                if (name=="particle_update") scene::updateParticle(*m_doc,*id,args.value("parameters").toObject());
+                else if (name=="component_follow") scene::followCursor(*m_doc,*id,args.value("enabled").toBool());
+                else {
+                    auto options=args;
+                    if (options.contains("path")) options.insert("path",path(args.value("path").toString()));
+                    scene::editEffect(*m_doc,*id,name,options);
+                }
+                result={{"id",*id},{"changed",m_doc->revision()!=revision}};
+            } else {
             if (name == "scene_undo") m_doc->undo();
             else m_doc->redo();
             result = m_doc->status();
+            }
         }
         if (m_doc->revision() != revision) {
             // Resource paths can be reused after undo. Drop headers and pixels
@@ -470,6 +508,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                     }))
                     m_selected.reset();
             }
+            if (component && m_surface) refresh();
         }
         return result;
     }

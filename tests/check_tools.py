@@ -276,7 +276,16 @@ def authoring_requests(work):
     (directory / "effect.json").write_text(json.dumps(dict(
         version=1, name="Example", passes=[{"material": dependencies[0]}], dependencies=dependencies)))
     (directory / dependencies[0]).write_text('{"passes":[{"shader":"effects/scroll"}]}')
-    (directory / dependencies[1]).write_text("// fixture only")
+    (directory / dependencies[1]).write_text(
+        'uniform sampler2D g_Texture1; // {"mode":"opacitymask","combo":"MASK"}')
+    preset = work / "authoring/assets/presets/fixture"
+    (preset / "particles").mkdir(parents=True)
+    (preset / "materials").mkdir()
+    (preset / "particles/test.json").write_text('{"material":"materials/test.json"}')
+    (preset / "materials/test.json").write_text('{}')
+    (preset / "preset.json").write_text(json.dumps(dict(variants=[dict(
+        objects=[dict(particle="particles/test.json", name="Example")],
+        dependencies=["particles/test.json", "materials/test.json"])])))
     (directory / dependencies[2]).write_text(
         'uniform float g_X; // {"material":"speedx","label":"X speed","default":0.2,"range":[-2,2]}\n')
     fresh = dict(title="测试作品", width=64, height=48, background="#2468AC")
@@ -335,6 +344,23 @@ def authoring_requests(work):
         "redo_effect": request("scene_redo"),
         "restored_graph": request("scene_resources", id=1),
         "reused_effect": request("effect_add", **effect),
+        "reject_bad_slot": request("effect_mask", id=1, index=0, slot=2, clear=True),
+        "reject_bad_combo": request("effect_update", id=1, index=0, combos={"MASK":1}),
+        "reject_bad_value": request("effect_update", id=1, index=0, parameters={"speedx":10}),
+        "reject_bad_move": request("effect_move", id=1, index=0, to=2),
+        "stack_changed": request("effect_update", id=1, index=0, parameters={"speedx":0.6}, visible=False),
+        "stack_mask": request("effect_mask", id=1, index=0, slot=1, path="scene.png"),
+        "stack_moved": request("effect_move", id=1, index=0, to=1),
+        "stack_removed": request("effect_remove", id=1, index=0),
+        "stack_result": request("effect_stack", id=1),
+        "stack_follow": request("component_follow", id=1, enabled=True),
+        "stack_cursor": request("effect_stack", id=1),
+        "parts": request("component_list", root="authoring/assets"),
+        "part": request("component_add", name="fixture/0", root="authoring/assets"),
+        "part_updated": request("particle_update", id=4, parameters={"size":2}),
+        "part_result": request("effect_stack", id=4),
+        "reject_bad_particle": request("particle_update", id=4, parameters={"size":-1}),
+        **{f"undo_stack_{i}": request("scene_undo") for i in range(7)},
         "undo_reused_effect": request("scene_undo"),
         "created_project": request("project_export", output="created", format="loose", preview=False),
         "save_new": request("scene_save", output="created.pkg"),
@@ -365,6 +391,11 @@ def authoring_requests(work):
 
 
 def check_authoring(results, png_hash):
+    e, = results["stack_result"]["effects"]
+    assert not e["visible"] and e["passes"][0]["parameters"]["speedx"] == 0.6
+    assert e["passes"][0]["masks"][0]["active"] and results["stack_cursor"]["follow"]
+    assert results["parts"]["components"][0]["name"] == "fixture/0"
+    assert results["part_result"]["particle"]["size"] == 2
     assert [item["name"] for item in results["templates"]["effects"]] == ["scroll"]
     assert results["templates"]["effects"][0]["parameters"] == [
         dict(name="speedx", label="X speed", value=0.2, min=-2, max=2)]
@@ -446,7 +477,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 62
+    assert len(advertised) == len(tools) == 71
     assert set(tools) == {c["name"] for c in calls}
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
@@ -462,7 +493,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 62
+        assert len(server) == len(remote) == 71
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]

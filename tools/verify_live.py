@@ -35,13 +35,15 @@ class Session:
     send = staticmethod(Pair.send)
     rpc = Pair.rpc
 
-    def __init__(self, stack, exe, player, samples, root, mcp):
+    def __init__(self, stack, exe, player, samples, root, mcp, assets=None):
         self.i = 0
         self.root, self.mcp = root, None
         self.player = player
         root.mkdir()
         args = (["mcp", "--player", player, "--root", root, "--read-root", samples]
                 if mcp else ["session"])
+        if mcp and assets:
+            args.extend(["--read-root",assets])
         env = os.environ.copy()
         system = os.environ["SystemRoot"]
         env["PATH"] = os.pathsep.join([system, system + r"\System32"])
