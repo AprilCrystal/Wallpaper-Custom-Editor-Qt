@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
 #include "gui/window.h"
+#include "scene/assets.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -52,6 +53,23 @@ QJsonArray definitions()
     add("scene_save", "Save to a new PKG without overwriting. The external project.json remains separate.",
         {{"output", file}}, {"output"});
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
+    const QJsonObject real{{"type", "number"}};
+    const QJsonObject layer{{"type","integer"},{"minimum",0},{"description","Layer ID. Editing defaults to current selection."}};
+    add("canvas_select", "Select by ID or hit-test original top-left pixel x,y. Omit all to deselect.",
+        {{"id",layer},{"x",real},{"y",real}});
+    add("canvas_state", "Read local transform, canvas anchor and default values of a layer or current selection.", {{"id",layer}});
+    add("canvas_drag", "Move by native canvas pixels (right, down), accounting for parent transforms.",
+        {{"id",layer},{"dx",real},{"dy",real}}, {"dx","dy"});
+    add("canvas_transform", "Set any local x,y (Y up), scale factors or counterclockwise rotation in degrees in one undo step.",
+        {{"id",layer},{"x",real},{"y",real},{"scaleX",real},{"scaleY",real},{"rotation",real}});
+    add("canvas_visible", "Change local visibility.", {{"id",layer},{"visible",boolean}}, {"visible"});
+    add("canvas_opacity", "Change local opacity from 0 to 1.",
+        {{"id",layer},{"opacity",QJsonObject{{"type","number"},{"minimum",0},{"maximum",1}}}}, {"opacity"});
+    add("canvas_text", "Edit the text default and keep bindings.", {{"id",layer},{"text",str}}, {"text"});
+    add("asset_list", "Inspect layer assets and inline scripts. Optionally specify an explicit loose assets root.",
+        {{"id",id},{"root",file}});
+    add("asset_extract", "Export a layer manifest and linked files to a new directory. Optional explicit loose assets root.",
+        {{"id",id},{"root",file},{"output",file}}, {"id","output"});
     const auto number = [](int max) {
         return QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", max}};
     };
@@ -110,8 +128,8 @@ void validate(const QJsonObject &schema, const QJsonObject &args)
             valid |= matches(option.toString(), v);
         if (!valid || (v.isString() && v.toString().size() < spec.value("minLength").toInt())
             || (spec.contains("enum") && !spec.value("enum").toArray().contains(v))
-            || (spec.contains("minimum") && v.toInteger() < spec.value("minimum").toInteger())
-            || (spec.contains("maximum") && v.toInteger() > spec.value("maximum").toInteger()))
+            || (spec.contains("minimum") && v.toDouble() < spec.value("minimum").toDouble())
+            || (spec.contains("maximum") && v.toDouble() > spec.value("maximum").toDouble()))
             throw Error("Unknown or invalid argument: " + it.key());
         if (v.isObject())
             validate(spec, v.toObject());
@@ -216,6 +234,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (name == "scene_close") {
             m_renderer.reset();
             m_doc.reset();
+            m_selected.reset();
             return {{"closed", true}};
         }
         const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
@@ -224,6 +243,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         m_filename = QFileInfo(source).fileName();
         m_renderer = std::make_unique<Renderer>(*document);
         m_doc = std::move(document);
+        m_selected.reset();
         return m_doc->status();
     }
     if (!m_doc)
@@ -231,6 +251,31 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name.startsWith("asset_")) {
+        const auto root = args.contains("root") ? path(args.value("root").toString()) : QString();
+        scene::AssetCatalog catalog(*m_doc, root);
+        return name == "asset_list" ? catalog.list(id) : catalog.extract(*id, output());
+    }
+    if (name.startsWith("canvas_")) {
+        if (name == "canvas_select") {
+            if (args.contains("x") != args.contains("y") || (id && args.contains("x")))
+                throw Error("Select by ID, by x and y, or omit all arguments");
+            if (args.contains("x")) {
+                Layout layout;
+                m_renderer->scene(64, {}, {}, &layout);
+                id = layout.pick({args.value("x").toDouble(),args.value("y").toDouble()});
+            }
+        } else if (!id) id = m_selected;
+        if (name == "canvas_select" || name == "canvas_state") {
+            const auto result = id ? Layout::from(*m_doc).at(*id).state() : QJsonObject{{"selected",false}};
+            if (name == "canvas_select") m_selected = id;
+            return result;
+        }
+        if (!id) throw Error("Select a layer first or specify id");
+        const auto result = editLayer(*m_doc, *id, args);
+        m_selected = id;
+        return result;
+    }
     auto &textures = m_renderer->textures;
     if (name == "cache_set") textures.setLimit(args.value("limitMiB").toInt());
     if (name == "cache_clear") textures.clear();

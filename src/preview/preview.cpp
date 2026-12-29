@@ -73,33 +73,29 @@ void tint(QImage &pixels, QColor c)
     }
 }
 
-struct Transform {
-    QTransform world;
-    bool visible = true;
-    double opacity = 1;
-};
-
-Transform apply(Transform parent, const QJsonObject &obj, QJsonArray &issues)
+Preview textLayer(const QJsonObject &object, const QString &text)
 {
-    const auto pos = vector(obj.value("origin"));
-    const auto angle = vector(obj.value("angles"));
-    const auto scale = vector(obj.value("scale"), {1, 1, 1});
-    if (angle.x() || angle.y()) issue(issues, obj.value("id").toInteger(), "3d-rotation");
-    parent.world.translate(pos.x(), pos.y());
-    parent.world.rotateRadians(angle.z());
-    parent.world.scale(scale.x(), scale.y());
-    parent.visible &= value(obj.value("visible")).toBool(true);
-    parent.opacity *= qBound(0., value(obj.value("alpha")).toDouble(1), 1.);
-    return parent;
-}
-
-QRectF bounds(const QJsonObject &obj, QSize native)
-{
-    const auto size = vector(obj.value("size"), {float(native.width()), float(native.height()), 0});
-    const auto alignment = value(obj.value("alignment")).toString();
-    const double x = alignment.contains("left") ? 0 : alignment.contains("right") ? -size.x() : -size.x() / 2;
-    const double y = alignment.contains("top") ? 0 : alignment.contains("bottom") ? -size.y() : -size.y() / 2;
-    return {x, y, size.x(), size.y()};
+    const auto pointSize = qBound(1., plain(object.value("pointsize")).toDouble(32), 768.);
+    QFont font;
+    font.setPixelSize(qRound(pointSize * 96. / 72.));
+    const QFontMetrics metrics(font);
+    auto size = layerBounds(object, metrics.size(Qt::TextExpandTabs, text)).size().toSize();
+    size = outputSize(size.expandedTo({1, 1}), 0);
+    QImage image(size, QImage::Format_RGBA8888);
+    if (image.isNull()) throw pkg::Error("Cannot allocate text layer");
+    image.fill(plain(object.value("opaquebackground")).toBool()
+                 ? color(object.value("backgroundcolor"), {}) : QColor(Qt::transparent));
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    painter.setFont(font);
+    painter.setPen(color(object.value("color")));
+    const auto h = plain(object.value("horizontalalign")).toString();
+    const auto v = plain(object.value("verticalalign")).toString();
+    const auto align = (h == "left" ? Qt::AlignLeft : h == "right" ? Qt::AlignRight : Qt::AlignHCenter)
+                     | (v == "top" ? Qt::AlignTop : v == "bottom" ? Qt::AlignBottom : Qt::AlignVCenter);
+    painter.drawText(image.rect(), int(align) | Qt::TextExpandTabs, text);
+    painter.end();
+    return {image, {{"codec","text"},{"width",size.width()},{"height",size.height()}}};
 }
 } // namespace
 
@@ -133,6 +129,12 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
 {
     const auto id = obj.value("id").toInteger();
     const auto path = value(obj.value("image")).toString();
+    if (path.isEmpty() && plain(obj.value("text")).isString()) {
+        if (frame || timeMs) throw pkg::Error("Text layer has no frames");
+        issue(issues, id, "system-font");
+        if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
+        return textLayer(obj, plain(obj.value("text")).toString());
+    }
     if (path.isEmpty()) throw pkg::Error("Layer has no base image");
     if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
     auto resource = [this](const QString &name) {
@@ -145,7 +147,7 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
     if (builtin || model.value("solidlayer").toBool()) {
         if (frame || timeMs) throw pkg::Error("Solid layer has no frames");
         if (model.contains("instanced")) issue(issues, id, "instanced");
-        const auto size = bounds(obj, {1, 1}).size().toSize();
+        const auto size = layerBounds(obj, {1, 1}).size().toSize();
         // During composition a one-pixel swatch suffices even for a large fill.
         QImage pixel(1, 1, QImage::Format_RGBA8888);
         pixel.fill(color(obj.value("color")));
@@ -177,12 +179,13 @@ Preview Renderer::layer(qint64 id, int edge, int frame, int timeMs)
     return fit(std::move(p), edge);
 }
 
-Preview Renderer::scene(int edge, const std::function<void(int)> &progress, const LayerObserver &onLayer)
+Preview Renderer::scene(int edge, const std::function<void(int)> &progress, const LayerObserver &onLayer, Layout *interactive)
 {
     const auto root = doc.get({}, "").toObject();
     const auto general = root.value("general").toObject();
     const auto projection = general.value("orthogonalprojection").toObject();
-    const QSize canvas(projection.value("width").toInt(1920), projection.value("height").toInt(1080));
+    auto layout = Layout::from(root);
+    const auto canvas = layout.size;
     const auto size = outputSize(canvas, edge);
     QImage output(size, QImage::Format_ARGB32_Premultiplied);
     if (output.isNull()) throw pkg::Error("Cannot allocate scene");
@@ -192,40 +195,23 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                     ? color(general.value("clearcolor"), {}) : QColor(Qt::transparent));
     QPainter painter(&output);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    // Coordinates are bottom-left in the scene, top-left in decoded images.
-    Transform base;
-    base.world.translate(0, size.height());
-    base.world.scale(double(size.width()) / canvas.width(), -double(size.height()) / canvas.height());
-    QHash<qint64, Transform> states;
-    const auto objects = root.value("objects").toArray();
-    QHash<qint64, QJsonObject> lookup;
-    for (const auto &v : objects) lookup.insert(v.toObject().value("id").toInteger(), v.toObject());
-    int drawn = 0, hidden = 0, solids = 0, failed = 0;
+    layout.background = output.pixel(0, 0);
+    const auto scaling = QTransform::fromScale(double(size.width()) / canvas.width(),
+                                              double(size.height()) / canvas.height());
+    int drawn = 0, hidden = 0, solids = 0, texts = 0, failed = 0;
     qsizetype done = 0;
-    for (const auto &v : objects) {
-        if (progress) progress(int(100 * done++ / objects.size()));
-        const auto obj = v.toObject();
-        const auto id = obj.value("id").toInteger();
+    for (const auto &state : std::as_const(layout.layers)) {
+        if (progress) progress(int(100 * done++ / layout.layers.size()));
+        const auto &obj = state.object;
+        const auto id = state.id;
         try {
-            // Document already validated the parent graph. Resolve it iteratively
-            // without relying on parents preceding children in draw order.
-            QList<qint64> chain;
-            auto ancestor = id;
-            while (ancestor >= 0 && !states.contains(ancestor)) {
-                chain.append(ancestor);
-                ancestor = lookup.value(ancestor).value("parent").toInteger(-1);
-            }
-            auto state = states.value(ancestor, base);
-            while (!chain.isEmpty()) {
-                const auto current = chain.takeLast();
-                state = apply(state, lookup.value(current), issues);
-                states.insert(current, state);
-            }
+            const auto angle = vector(obj.value("angles"));
+            if (angle.x() || angle.y()) issue(issues, id, "3d-rotation");
             if (!state.visible || !state.opacity) {
                 ++hidden;
                 continue;
             }
-            if (!value(obj.value("image")).isString()) {
+            if (!value(obj.value("image")).isString() && !plain(obj.value("text")).isString()) {
                 for (const auto &key : {"text", "particle", "model", "sound", "camera", "path"})
                     if (obj.contains(key)) issue(issues, id, key);
                 continue;
@@ -238,14 +224,16 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                 continue;
             }
             if (onLayer) onLayer(id, p);
-            if (!solid) tint(p.pixels, color(obj.value("color")));
-            const auto target = bounds(obj, p.pixels.size());
-            painter.setWorldTransform(state.world);
-            painter.scale(1, -1);
+            const bool isText = p.meta.value("codec") == "text";
+            if (!solid && !isText) tint(p.pixels, color(obj.value("color")));
+            const auto target = layerBounds(obj, p.pixels.size());
+            if (interactive) layout.cacheImage(id, p.pixels);
+            painter.setWorldTransform(state.imageMatrix() * scaling);
             painter.setOpacity(state.opacity);
             painter.drawImage(target, p.pixels);
             ++drawn;
             solids += solid;
+            texts += isText;
         } catch (const pkg::Error &e) {
             const auto detail = QString::fromUtf8(e.what());
             const bool special = detail.startsWith("Engine-only layer:");
@@ -254,9 +242,10 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
         }
     }
     painter.end();
+    if (interactive) *interactive = std::move(layout);
     return {std::move(output).convertToFormat(QImage::Format_RGBA8888),
             {{"width", canvas.width()}, {"height", canvas.height()}, {"drawn", drawn},
-             {"textures", drawn - solids}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},
+             {"textures", drawn - solids - texts}, {"texts", texts}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},
              {"mode", "static-defaults"}}};
 }
 } // namespace wpe

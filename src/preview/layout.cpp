@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#include "layout.h"
+#include <QtMath>
+#include <cmath>
+
+namespace wpe {
+using pkg::Error;
+QJsonValue plain(QJsonValue v)
+{
+    return v.isObject() ? v.toObject().value("value") : v;
+}
+
+namespace {
+QStringList parts(const QJsonObject &obj, const QString &key)
+{
+    return plain(obj.value(key)).toString().simplified().split(' ', Qt::SkipEmptyParts);
+}
+
+double number(const QStringList &items, int i, double fallback = 0)
+{
+    if (i >= items.size()) return fallback;
+    bool ok = false;
+    const auto n = items.at(i).toDouble(&ok);
+    if (!ok || !std::isfinite(n) || std::abs(n) > 1e7) throw Error("Invalid layer vector");
+    return n;
+}
+
+Pose readPose(const QJsonObject &obj)
+{
+    const auto pos = parts(obj, "origin"), scale = parts(obj, "scale");
+    return {{number(pos, 0), number(pos, 1)}, number(scale, 0, 1), number(scale, 1, 1),
+            qRadiansToDegrees(number(parts(obj, "angles"), 2)),
+            qBound(0., plain(obj.value("alpha")).toDouble(1), 1.),
+            plain(obj.value("visible")).toBool(true)};
+}
+} // namespace
+
+QRectF layerBounds(const QJsonObject &obj, QSize native)
+{
+    auto size = parts(obj, "size");
+    const double w = number(size, 0, native.width()), h = number(size, 1, native.height());
+    const auto align = plain(obj.value("alignment")).toString();
+    const auto x = align.contains("left") ? 0. : align.contains("right") ? -w : -w / 2;
+    const auto y = align.contains("top") ? 0. : align.contains("bottom") ? -h : -h / 2;
+    return {x, y, w, h};
+}
+
+QTransform Pose::matrix() const
+{
+    QTransform local;
+    local.translate(origin.x(), origin.y());
+    local.rotate(rotation);
+    local.scale(sx, sy);
+    return local;
+}
+
+QJsonObject Pose::updated(const QJsonObject &obj, const QJsonObject &args) const
+{
+    QJsonObject fields;
+    auto assign = [&](const QString &key, int component, double n) {
+        if (!std::isfinite(n) || std::abs(n) > 1e7) throw Error("Transform outside supported range");
+        auto values = fields.contains(key) ? fields.value(key).toString().split(' ') : parts(obj, key);
+        if (values.isEmpty()) values = QString(key == "scale" ? "1 1 1" : "0 0 0").split(' ');
+        if (values.size() != 3) throw Error("Expected three vector components");
+        values[component] = QString::number(n, 'g', 16);
+        fields.insert(key, values.join(' '));
+    };
+    if (args.contains("x")) assign("origin", 0, args.value("x").toDouble());
+    if (args.contains("y")) assign("origin", 1, args.value("y").toDouble());
+    if (args.contains("scaleX")) assign("scale", 0, args.value("scaleX").toDouble());
+    if (args.contains("scaleY")) assign("scale", 1, args.value("scaleY").toDouble());
+    if (args.contains("rotation")) assign("angles", 2, qDegreesToRadians(args.value("rotation").toDouble()));
+    if (args.contains("opacity")) fields.insert("alpha", args.value("opacity"));
+    for (const auto &key : {"visible", "text"})
+        if (args.contains(key)) fields.insert(key, args.value(key));
+    return fields;
+}
+
+QTransform Layer::imageMatrix() const
+{
+    return QTransform::fromScale(1, -1) * world;
+}
+
+QPointF Layer::localDelta(QPointF delta) const
+{
+    bool ok;
+    const auto inverse = parent.inverted(&ok);
+    if (!ok) throw Error("Cannot drag through a zero-scale parent");
+    return inverse.map(delta) - inverse.map(QPointF());
+}
+
+QJsonObject Layer::state() const
+{
+    const auto c = anchor();
+    QJsonObject out{{"selected",true},{"id",id},{"x",pose.origin.x()},{"y",pose.origin.y()},
+                    {"scaleX",pose.sx},{"scaleY",pose.sy},{"rotation",pose.rotation},
+                    {"visible",pose.visible},{"opacity",pose.opacity},{"canvasX",c.x()},{"canvasY",c.y()},
+                    {"effectiveVisible",visible && opacity > 0}};
+    if (plain(object.value("text")).isString()) out.insert("text", plain(object.value("text")));
+    QJsonArray corners;
+    for (const auto &pt : imageMatrix().map(QPolygonF(rect)).mid(0, 4))
+        corners.append(QJsonArray{pt.x(), pt.y()});
+    out.insert("corners", corners);
+    return out;
+}
+
+Layout Layout::from(const QJsonObject &root)
+{
+    const auto projection = root.value("general").toObject().value("orthogonalprojection").toObject();
+    Layout result;
+    result.size = {projection.value("width").toInt(1920), projection.value("height").toInt(1080)};
+    const auto objects = root.value("objects").toArray();
+    for (const auto &v : objects) {
+        Layer l;
+        l.object = v.toObject();
+        l.id = l.object.value("id").toInteger();
+        l.pose = readPose(l.object);
+        l.rect = layerBounds(l.object, {});
+        result.index.insert(l.id, int(result.layers.size()));
+        result.layers.append(l);
+    }
+    // Document has validated IDs and cycles. Resolve parents once, independently of draw order.
+    QSet<int> seen;
+    for (int i = 0; i < result.layers.size(); ++i) {
+        QList<int> chain;
+        for (int j = i; j >= 0 && !seen.contains(j); ) {
+            chain.append(j);
+            seen.insert(j);
+            j = result.index.value(result.layers.at(j).object.value("parent").toInteger(-1), -1);
+        }
+        while (!chain.isEmpty()) result.hierarchy.append(chain.takeLast());
+    }
+    result.update();
+    return result;
+}
+
+void Layout::update()
+{
+    const QTransform root(1, 0, 0, -1, 0, size.height());
+    for (int i : std::as_const(hierarchy)) {
+        auto &l = layers[i];
+        const int p = index.value(l.object.value("parent").toInteger(-1), -1);
+        l.parent = p < 0 ? root : layers.at(p).world;
+        l.visible = l.pose.visible && (p < 0 || layers.at(p).visible);
+        l.opacity = l.pose.opacity * (p < 0 ? 1 : layers.at(p).opacity);
+        l.world = l.pose.matrix() * l.parent;
+    }
+}
+
+const Layer &Layout::at(qint64 id) const
+{
+    if (!index.contains(id)) throw Error("Unknown layer ID");
+    return layers.at(index.value(id));
+}
+
+void Layout::cacheImage(qint64 id, const QImage &image)
+{
+    auto &l = layers[index.value(id)];
+    l.rect = layerBounds(l.object, image.size());
+    // Keep interaction proxies separate from the full-resolution LRU. The
+    // aggregate pixel budget is 64 MiB, plus up to 32 MiB of native hit masks.
+    const int edge = qMin(1536, int(std::sqrt(16777216. / qMax(1, int(layers.size())))));
+    l.proxy = image.width() > edge || image.height() > edge
+        ? image.scaled(edge, edge, Qt::KeepAspectRatio, Qt::FastTransformation) : image;
+    const qsizetype count = qsizetype(image.width()) * image.height();
+    const auto bytes = (count + 7) / 8;
+    if (bytes + maskBytes <= 32 * 1024 * 1024 && l.proxy.size() != image.size()) {
+        l.mask = QByteArray(bytes, 0);
+        maskBytes += bytes;
+        auto *bits = reinterpret_cast<uchar *>(l.mask.data());
+        const auto *pixels = image.constBits();
+        for (qsizetype i = 0; i < count; ++i)
+            if (pixels[i * 4 + 3]) bits[i >> 3] |= 1 << (i & 7);
+    }
+    l.nativeSize = image.size();
+}
+
+bool Layer::hit(QPointF point) const
+{
+    if (proxy.isNull() || !visible || opacity <= 0 || rect.isEmpty()) return false;
+    bool ok;
+    const auto p = imageMatrix().inverted(&ok).map(point);
+    if (!ok || !rect.contains(p) || p.x() >= rect.right() || p.y() >= rect.bottom()) return false;
+    const auto u = (p.x() - rect.x()) / rect.width(), v = (p.y() - rect.y()) / rect.height();
+    if (!mask.isEmpty()) {
+        const auto w = nativeSize.width(), h = nativeSize.height();
+        const auto i = qMin(h - 1, int(v * h)) * w + qMin(w - 1, int(u * w));
+        return mask.at(i >> 3) & (1 << (i & 7));
+    }
+    return qAlpha(proxy.pixel(qMin(proxy.width() - 1, int(u * proxy.width())),
+                              qMin(proxy.height() - 1, int(v * proxy.height())))) != 0;
+}
+
+scene::ObjectId Layout::pick(QPointF point) const
+{
+    if (point.x() < 0 || point.y() < 0 || point.x() >= size.width() || point.y() >= size.height()) return {};
+    for (auto it = layers.crbegin(); it != layers.crend(); ++it)
+        if (it->hit(point)) return it->id;
+    return {};
+}
+
+QJsonObject editLayer(scene::Document &doc, qint64 id, const QJsonObject &args)
+{
+    const auto layout = Layout::from(doc);
+    const auto &l = layout.at(id);
+    auto changes = args;
+    if (args.contains("dx")) {
+        auto pos = l.pose.origin + l.localDelta({args.value("dx").toDouble(), args.value("dy").toDouble()});
+        changes.insert("x", pos.x());
+        changes.insert("y", pos.y());
+    }
+    doc.setLayerProperties(id, l.pose.updated(l.object, changes));
+    return Layout::from(doc).at(id).state();
+}
+} // namespace wpe

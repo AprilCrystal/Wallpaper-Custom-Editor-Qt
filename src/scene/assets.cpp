@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#include "assets.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <utility>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
+namespace wpe::scene {
+namespace {
+using pkg::Error;
+constexpr qint64 MaxJson = 16 * 1024 * 1024;
+constexpr qint64 MaxTotalJson = 128 * 1024 * 1024;
+constexpr qint64 MaxExport = 4LL * 1024 * 1024 * 1024;
+constexpr int MaxLinks = 100000;
+
+bool validPath(const QString &path)
+{
+    static const QRegularExpression unsafe(R"rx([<>:"\\|?*\x00-\x1f]|[. ]\z)rx");
+    static const QRegularExpression reserved(
+        R"(\A(?:con|prn|aux|nul|clock\$|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(\.|\z))",
+        QRegularExpression::CaseInsensitiveOption);
+    if (path.isEmpty() || path.toUtf8().size() > 4096) return false;
+    const auto parts = path.split('/');
+    if (parts.size() > 64) return false;
+    for (const auto &part : parts)
+        if (part.isEmpty() || part.size() > 255 || unsafe.match(part).hasMatch()
+            || reserved.match(part).hasMatch())
+            return false;
+    return true;
+}
+
+bool linked(const QFileInfo &info)
+{
+#ifdef Q_OS_WIN
+    const auto path = QDir::toNativeSeparators(info.absoluteFilePath());
+    const auto attrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(path.utf16()));
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return true;
+#endif
+    return info.isSymLink() || info.isJunction();
+}
+
+void checkDirectory(QString path)
+{
+    for (;;) {
+        const QFileInfo info(path);
+        if (linked(info) || !info.isDir()) throw Error("Invalid or linked directory: " + path);
+        if (info.isRoot()) return;
+        const auto parent = info.absolutePath();
+        if (path == parent) throw Error("Invalid parent directory");
+        path = parent;
+    }
+}
+
+// Return an empty path for a missing resource. No arbitrary host-relative
+// lookup: only paths from the known asset namespaces and inert data formats.
+QString external(const QString &root, const QString &path)
+{
+    static const QSet<QString> folders{"materials", "models", "fonts", "particles", "effects",
+                                       "sounds", "shaders", "scripts"};
+    static const QSet<QString> suffixes{"json", "tex", "frag", "vert", "inc", "ttf", "otf", "mdl", "puppet"};
+    if (root.isEmpty() || !folders.contains(path.section('/', 0, 0))
+        || !suffixes.contains(path.section('.', -1).toLower()))
+        return {};
+    if (!validPath(path)) throw Error("Unsafe asset path");
+    auto local = root;
+    for (const auto &part : path.split('/')) {
+        local = QDir(local).filePath(part);
+        const QFileInfo component(local);
+        if (linked(component)) throw Error("Linked asset path");
+        if (!component.exists()) return {};
+    }
+    pkg::checkInputFile(local);
+    const auto resolved = QFileInfo(local).canonicalFilePath();
+    if (resolved.isEmpty() || QDir(root).relativeFilePath(resolved) != path)
+        throw Error("Asset path differs from canonical name");
+    return local;
+}
+
+QString fileValue(QJsonValue v)
+{
+    return v.isObject() ? v.toObject().value("value").toString() : v.toString();
+}
+
+void increment(QJsonObject &counts, const QString &key, int amount = 1)
+{
+    counts.insert(key, counts.value(key).toInt() + amount);
+}
+
+struct Features {
+    QJsonArray pointers;
+    bool mouse = false, cursorPosition = false, audio = false, bars = false;
+    void visit(QJsonValue value, const QString &pointer, int depth = 0)
+    {
+        if (depth > 128) throw Error("Layer data too deeply nested");
+        if (value.isArray()) {
+            int i = 0;
+            for (const auto &v : value.toArray()) visit(v, pointer + "/" + QString::number(i++), depth + 1);
+        } else if (value.isObject()) {
+            const auto object = value.toObject();
+            for (auto it = object.begin(); it != object.end(); ++it) {
+                const auto next = pointer + "/" + json::escape(it.key());
+                if (it.key() == "script" && it.value().isString()) {
+                    const auto script = it.value().toString();
+                    static const QRegularExpression cursor(
+                        R"(\b(?:cursor(?:Move|Enter|Leave|Click|Down|Up)|input\.cursor\w*)\b)");
+                    mouse |= cursor.match(script).hasMatch();
+                    cursorPosition |= script.contains("input.cursorWorldPosition");
+                    audio |= script.contains("registerAudioBuffers") || script.contains("AUDIO_RESOLUTION_");
+                    pointers.append(next);
+                } else {
+                    if (it.key() == "audioamount" || it.key() == "audiobounds") audio = true;
+                    visit(it.value(), next, depth + 1);
+                }
+            }
+        }
+    }
+};
+
+class Resolver {
+public:
+    Resolver(pkg::Archive &archive, const QString &root) : archive(archive), root(root)
+    {
+        for (const auto &e : archive.entries()) sizes.insert(e.path, e.size);
+        for (const auto key : {"package", "engine", "missing", "blocked", "scripts", "mouse",
+                               "cursorPosition", "audio", "audioBars", "effect", "particle"})
+            counts.insert(key, 0);
+    }
+
+    void layer(const QJsonObject &obj)
+    {
+        owner = obj.value("id").toInteger();
+        Features features;
+        features.visit(obj, "");
+        const auto effects = obj.value("effects").toArray();
+        for (const auto kind : {"image", "model", "font", "particle", "path"})
+            add(kind, fileValue(obj.value(kind)));
+        for (const auto &value : obj.value("sound").toArray())
+            add("sound", fileValue(value));
+        for (const auto &effect : effects) {
+            const auto fx = effect.toObject();
+            const auto path = fileValue(fx.value("file"));
+            add("effect", path);
+            const auto lower = path.toLower();
+            static const QRegularExpression bars(R"(audio[-_ ]*bars?)");
+            features.bars |= bars.match(lower).hasMatch();
+            features.audio |= features.bars || lower.contains("audio");
+            features.mouse |= lower.contains("cursor") || lower.contains("mouse");
+            passes(fx);
+        }
+        QJsonArray kinds;
+        const auto mark = [&](const char *kind, bool active) {
+            if (!active) return;
+            kinds.append(kind);
+            increment(counts, kind);
+        };
+        mark("particle", !fileValue(obj.value("particle")).isEmpty());
+        mark("effect", !effects.isEmpty());
+        mark("mouse", features.mouse);
+        mark("cursorPosition", features.cursorPosition);
+        mark("audio", features.audio);
+        mark("audioBars", features.bars);
+        if (!features.pointers.isEmpty()) kinds.append("script");
+        increment(counts, "scripts", features.pointers.size());
+        layers.append(QJsonObject{{"id", *owner}, {"kinds", kinds},
+                                  {"effects", effects.size()}, {"scripts", features.pointers.size()},
+                                  {"scriptPointers", features.pointers}});
+    }
+
+    QJsonObject resolve()
+    {
+        owner.reset();
+        for (qsizetype i = 0; i < queue.size(); ++i) {
+            from = queue.at(i);
+            QJsonObject resource;
+            try {
+                const auto raw = readJson(from);
+                resource = json::object(raw, from);
+            } catch (const Error &e) {
+                issues.append(QJsonObject{{"path", from}, {"message", QString::fromUtf8(e.what())}});
+                continue;
+            }
+            add("material", fileValue(resource.value("material")));
+            add("puppet", fileValue(resource.value("puppet")));
+            for (const auto &child : resource.value("children").toArray())
+                add("childParticle", fileValue(child.toObject().value("name")));
+            passes(resource);
+            for (const auto &dep : resource.value("dependencies").toArray())
+                add("dependency", fileValue(dep));
+        }
+        return {{"layers", layers}, {"links", links}, {"counts", counts},
+                {"issues", issues}, {"libraryEnabled", !root.isEmpty()}};
+    }
+
+private:
+    void passes(const QJsonObject &obj)
+    {
+        for (const auto &pass : obj.value("passes").toArray()) {
+            const auto p = pass.toObject();
+            add("passMaterial", fileValue(p.value("material")));
+            const auto shader = fileValue(p.value("shader"));
+            if (!shader.isEmpty()) {
+                add("vertexShader", "shaders/" + shader + ".vert");
+                add("fragmentShader", "shaders/" + shader + ".frag");
+            }
+            for (const auto &texture : p.value("textures").toArray()) {
+                const auto name = fileValue(texture);
+                if (!name.isEmpty()) add("texture", "materials/" + name + ".tex");
+            }
+        }
+    }
+
+    void add(const QString &kind, const QString &path)
+    {
+        if (path.isEmpty()) return;
+        if (links.size() >= MaxLinks) throw Error("Too many asset references");
+        auto origin = sources.value(path);
+        if (origin.isEmpty()) {
+            if (!validPath(path)) origin = "blocked";
+            else if (sizes.contains(path)) origin = "package";
+            else {
+                try {
+                    origin = external(root, path).isEmpty() ? "missing" : "engine";
+                } catch (const Error &) {
+                    origin = "blocked";
+                }
+            }
+            sources.insert(path, origin);
+            if ((origin == "package" || origin == "engine") && path.endsWith(".json", Qt::CaseInsensitive))
+                queue.append(path);
+        }
+        QJsonObject link{{"from", from}, {"path", path}, {"kind", kind}, {"source", origin}};
+        if (owner) link.insert("id", *owner);
+        links.append(link);
+        increment(counts, origin);
+    }
+
+    QByteArray readJson(const QString &path)
+    {
+        const auto limit = qMin(MaxJson, MaxTotalJson - jsonBytes);
+        QByteArray raw;
+        if (sizes.contains(path)) {
+            raw = archive.readEntry(path, limit);
+        } else {
+            QFile file(external(root, path));
+            if (!file.open(QIODevice::ReadOnly) || file.size() > limit)
+                throw Error("External asset JSON missing or too large");
+            raw = file.read(limit + 1);
+            if (raw.size() != file.size() || raw.size() > limit) throw Error("Invalid asset JSON read");
+        }
+        jsonBytes += raw.size();
+        return raw;
+    }
+
+    pkg::Archive &archive;
+    QString root, from = "scene.json";
+    ObjectId owner;
+    QHash<QString, qint64> sizes;
+    QHash<QString, QString> sources;
+    QJsonArray layers, links, issues;
+    QJsonObject counts;
+    QStringList queue;
+    qint64 jsonBytes = 0;
+};
+} // namespace
+
+AssetCatalog::AssetCatalog(Document &document, const QString &library) : doc(document)
+{
+    if (!library.isEmpty()) {
+        if (library.contains(QChar::Null) || QDir::fromNativeSeparators(library).startsWith("//"))
+            throw Error("Expected a local asset directory");
+        checkDirectory(QFileInfo(library).absoluteFilePath());
+        root = QFileInfo(library).canonicalFilePath();
+        if (root.isEmpty() || QDir(root).isRoot()) throw Error("Choose a specific asset directory");
+    }
+}
+
+QJsonObject AssetCatalog::list(ObjectId id)
+{
+    Resolver resolver(doc.assets(), root);
+    if (id) resolver.layer(doc.get(id, "").toObject());
+    else {
+        const auto objects = doc.get({}, "").toObject().value("objects").toArray();
+        for (const auto &v : objects) resolver.layer(v.toObject());
+    }
+    return resolver.resolve();
+}
+
+QJsonObject AssetCatalog::extract(qint64 id, const QString &newDirectory)
+{
+    const QFileInfo dest(newDirectory);
+    if (!validPath(dest.fileName()) || linked(dest) || dest.exists())
+        throw Error("Expected a new asset directory");
+    checkDirectory(dest.absolutePath());
+    auto manifest = list(id);
+    const auto counts = manifest.value("counts").toObject();
+    if (counts.value("blocked").toInt()) throw Error("Unsafe or linked asset reference");
+    QTemporaryDir staging(dest.absolutePath() + "/.wpe-assets-XXXXXX");
+    if (!staging.isValid()) throw Error("Cannot stage asset directory");
+    const QDir folder(staging.filePath("files"));
+    if (!QDir().mkpath(folder.absolutePath())) throw Error("Cannot stage asset files");
+    QHash<QString, QString> exported;
+    qint64 bytes = 0;
+    for (const auto &v : manifest.value("links").toArray()) {
+        const auto link = v.toObject();
+        const auto source = link.value("source").toString();
+        if (source != "package" && source != "engine") continue;
+        const auto path = link.value("path").toString();
+        const auto key = path.normalized(QString::NormalizationForm_C).toCaseFolded();
+        if (exported.contains(key)) {
+            if (exported.value(key) != path) throw Error("Conflicting asset paths");
+            continue;
+        }
+        exported.insert(key, path);
+        const auto output = folder.filePath(path);
+        const auto parent = QFileInfo(output).absolutePath();
+        if (!QDir().mkpath(parent)) throw Error("Cannot create asset directory");
+        checkDirectory(parent);
+        if (source == "package") {
+            doc.assets().extract(path, output);
+        } else {
+            QFile in(external(root, path)), out(output);
+            if (!in.open(QIODevice::ReadOnly) || in.size() > MaxExport - bytes ||
+                !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+                throw Error("Cannot copy external asset");
+            const auto expected = in.size();
+            while (out.size() < expected) {
+                auto chunk = in.read(qMin<qint64>(1024 * 1024, expected - out.size()));
+                if (chunk.isEmpty() || out.write(chunk) != chunk.size()) throw Error("Short external asset transfer");
+            }
+            if (!out.flush() || out.size() != expected) throw Error("Failed to write external asset");
+        }
+        bytes += QFileInfo(output).size();
+        if (bytes > MaxExport) throw Error("Asset export exceeds 4 GiB");
+    }
+    manifest.insert("format", "wpe-asset-1");
+    manifest.insert("object", doc.get(id, ""));
+    pkg::writeNewFile(staging.filePath("asset.json"), QJsonDocument(manifest).toJson());
+    if (!QDir().rename(staging.path(), dest.absoluteFilePath())) throw Error("Cannot publish assets");
+    staging.setAutoRemove(false);
+    return {{"id", id}, {"files", exported.size()}, {"bytes", bytes}, {"counts", counts},
+            {"issues", manifest.value("issues")}};
+}
+} // namespace wpe::scene

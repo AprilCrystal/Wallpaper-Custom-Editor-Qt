@@ -3,9 +3,11 @@
 import base64
 import hashlib
 import json
+import math
 import struct
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +30,114 @@ def rpc(i, method, **params):
     if i is not None:
         msg["id"] = i
     return msg
+
+
+SCRIPT = "return input.cursorWorldPosition;"
+CAPTION = '云层 "A"\n第二行'
+
+
+def editor_requests(work, files, raw):
+    # Keep the original scene, preview digests and history assertions independent.
+    editor = work / "editor"
+    shutil.copytree(files.parent, editor)
+    layers = raw["objects"][:2] + [
+        {"id": 10, "text": {"value": "old", "script": SCRIPT}, "visible": False},
+        {"id": 11, "particle": "particles/../outside.json"},
+        {"id": 12, "particle": "particles/snow.json", "effects": [{"file": "effects/audio-bars.json"}]},
+    ]
+    (editor / "files/scene.json").write_bytes(json.dumps(dict(raw, objects=layers)).encode())
+    (work / "library/particles").mkdir(parents=True)
+    (work / "library/particles/snow.json").write_bytes(b'{"children":[]}')
+    return {
+        "open": request("scene_open", input="editor", discard=True),
+        "initial": request("canvas_state"),
+        "hit": request("canvas_select", x=1.5, y=0.5),
+        "transparent": request("canvas_select", x=2.5, y=1.5),
+        "reject_unselected": request("canvas_drag", dx=1, dy=1),
+        "select": request("canvas_select", id=7),
+        "reject_id": request("canvas_select", id=999),
+        "reject_mixed": request("canvas_select", id=7, x=1, y=1),
+        "reject_partial": request("canvas_select", x=1),
+        "reject_vector": request("canvas_transform", x=2, scaleX="2"),
+        "reject_visible": request("canvas_visible", visible=0),
+        "reject_opacity": request("canvas_opacity", opacity=1.25),
+        "reject_text": request("canvas_text", text="not a text layer"),
+        "unchanged": request("canvas_state"),
+        "clean": request("scene_status"),
+        "transform": request("canvas_transform", id=8, x=2, y=1, scaleX=2, scaleY=3, rotation=90),
+        "undo": request("scene_undo"),
+        "original_parent": request("scene_get", id=8),
+        "redo": request("scene_redo"),
+        "parent": request("canvas_state", id=8),
+        "child": request("canvas_select", id=7),
+        "drag": request("canvas_drag", dx=1.5, dy=1),
+        "hide": request("canvas_visible", visible=False),
+        "fade": request("canvas_opacity", opacity=0.375),
+        "unselect": request("canvas_select"),
+        "cleared": request("canvas_state"),
+        "text": request("canvas_text", id=10, text=CAPTION),
+        "edited": request("scene_status"),
+        "catalog": request("asset_list"),
+        "package": request("asset_list", id=7),
+        "export": request("asset_extract", id=7, output="assets"),
+        "linked": request("asset_list", id=12, root="library"),
+        "copy": request("asset_extract", id=12, root="library", output="snow"),
+        "reject_overwrite": request("asset_extract", id=12, output="assets"),
+        "reject_path": request("asset_extract", id=11, root="library", output="unsafe"),
+        "after_assets": request("scene_status"),
+        "save": request("scene_save", output="edited.pkg"),
+        "reopen": request("scene_open", input="edited.pkg"),
+        "reset": request("canvas_state"),
+        "restored": request("canvas_state", id=7),
+        "caption": request("scene_get", id=10, path="/text"),
+    }
+
+
+def check_editor(results, work, files, entry):
+    for case, value in results.items():
+        assert (value is None) == case.startswith("reject_"), (case, value)
+    for case in ("initial", "transparent", "unselect", "cleared", "reset"):
+        assert results[case] == {"selected": False}, case
+    assert results["hit"] == results["select"] == results["unchanged"]
+    assert results["clean"] == results["open"]
+
+    def state(case, layer, x, y, cx, cy, sx=1, sy=1, degrees=0):
+        item = results[case]
+        assert item["selected"] is True and item["id"] == layer and "text" not in item
+        for key, expected in dict(x=x, y=y, canvasX=cx, canvasY=cy, scaleX=sx, scaleY=sy,
+                                  rotation=degrees).items():
+            assert math.isclose(item[key], expected, abs_tol=1e-6), (case, key, item)
+
+    state("hit", 7, 1, 0, 2, 1)
+    assert results["hit"]["visible"] is True and results["hit"]["opacity"] == 1
+    state("transform", 8, 2, 1, 2, 3, 2, 3, 90)
+    assert results["undo"]["undoCount"] == 0 and results["redo"]["undoCount"] == 1
+    assert results["original_parent"] == {"value": {"id": 8, "origin": "1 3 0"}}
+    assert results["parent"] == results["transform"]
+    # The rotated and nonuniformly scaled parent maps local (-0.5, -0.5) to canvas (1.5, 1).
+    state("child", 7, 1, 0, 2, 1)
+    state("drag", 7, 0.5, -0.5, 3.5, 2)
+    assert results["hide"]["visible"] is False and results["hide"]["opacity"] == 1
+    assert results["fade"]["opacity"] == 0.375 and results["fade"]["visible"] is False
+    assert results["text"]["id"] == 10 and results["text"]["text"] == CAPTION
+    assert results["edited"] == results["after_assets"] and results["edited"]["undoCount"] == 5
+    assert not results["reopen"]["dirty"] and results["restored"] == results["fade"]
+    assert results["caption"] == {"value": {"script": SCRIPT, "value": CAPTION}}
+
+    counts = results["catalog"]["counts"]
+    assert counts["blocked"] == counts["mouse"] == counts["audioBars"] == 1
+    assert not results["catalog"]["libraryEnabled"] and counts["missing"] == 2
+    paths = {"model.json", "pass.json", entry}
+    assert {link["path"] for link in results["package"]["links"]} == paths
+    assert results["export"]["files"] == results["package"]["counts"]["package"] == 3
+    for path in paths:
+        assert (work / "assets/files" / path).read_bytes() == (files / path).read_bytes()
+    manifest = json.loads((work / "assets/asset.json").read_bytes())
+    assert manifest["object"]["id"] == 7 and manifest["object"]["alpha"] == 0.375
+    assert results["linked"]["libraryEnabled"] and results["linked"]["counts"]["engine"] == 1
+    assert results["copy"]["files"] == 1
+    assert (work / "snow/files/particles/snow.json").read_bytes() == b'{"children":[]}'
+    assert not (work / "unsafe").exists()
 
 
 def exercise(exe, root, mcp):
@@ -90,6 +200,8 @@ def exercise(exe, root, mcp):
         request("ui_preview", width=10),
         request("scene_status"),
     ]
+    editor = editor_requests(work, files, raw)
+    calls.extend(editor.values())
     advertised = run(exe, "tools")[0]["tools"]
     assert {t["name"] for t in advertised} == {c["name"] for c in calls}
     before = Path.cwd()
@@ -104,6 +216,9 @@ def exercise(exe, root, mcp):
             limited = [request("pkg_list", input="../outside.pkg"),
                        request("scene_preview", output="../outside.png"),
                        request("scene_save", output="../outside.pkg"),
+                       request("asset_list", id=12, root=".."),
+                       request("asset_extract", id=7, output="../outside-assets"),
+                       request("asset_extract", id=12, root="..", output="denied-assets"),
                        request("pkg_pack", input="start", output="../outside.pkg")]
             operations += [rpc(i + 5, "tools/call", **call) for i, call in enumerate(calls + limited)]
             replies = run(exe, "mcp", "--root", str(work), lines=operations)
@@ -115,6 +230,8 @@ def exercise(exe, root, mcp):
             assert all(r["result"]["isError"] for r in replies[-len(limited):])
             assert not (root / "outside.pkg").exists()
             assert not (root / "outside.png").exists()
+            assert not (root / "outside-assets").exists()
+            assert not (work / "denied-assets").exists()
             results = []
             for r in replies[5:-len(limited)]:
                 body = r["result"]
@@ -131,6 +248,10 @@ def exercise(exe, root, mcp):
             assert run(exe, "--open", "original.pkg", "scene_tree")[0] == results[6]
             assert run(exe, "run", "-", lines=[[calls[4], calls[5]]]) == results[4:6]
             assert run(exe, "--open", "original.pkg", "scene_get", '{"id":7,"path":"/name"}') == [{"value": "云"}]
+        assert len(results) == len(calls)
+        edits = dict(zip(editor, results[-len(editor):]))
+        check_editor(edits, work, files, entry)
+        results = results[:-len(editor)]
         assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49, 52, 53]
         assert results[50]["layout"] == "classic" and results[50]["resolvedTheme"] == "light"
         assert (work / "view.png").read_bytes().startswith(b"\x89PNG")
@@ -155,7 +276,7 @@ def exercise(exe, root, mcp):
         assert not results[26]["hasProject"] and not results[26]["dirty"]
         assert json.loads((work / "copy.json").read_bytes()) == raw
         assert (work / "unpacked/files/scene.json").read_bytes() == (files / "scene.json").read_bytes()
-        return results, (work / "after.pkg").read_bytes()
+        return results, edits, (work / "after.pkg").read_bytes(), (work / "edited.pkg").read_bytes()
     finally:
         os.chdir(before)
 

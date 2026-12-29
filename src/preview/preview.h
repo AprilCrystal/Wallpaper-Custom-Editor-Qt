@@ -2,6 +2,7 @@
 #pragma once
 #include "scene/document.h"
 #include "texture/texture.h"
+#include "layout.h"
 #include <functional>
 
 namespace wpe {
@@ -18,7 +19,7 @@ public:
     Preview layer(qint64 id, int edge, int frame = 0, int timeMs = 0);
     using LayerObserver = std::function<void(qint64, const Preview &)>;
     Preview scene(int edge, const std::function<void(int)> &progress = {},
-                  const LayerObserver &onLayer = {});
+                  const LayerObserver &onLayer = {}, Layout *interactive = nullptr);
     texture::Store textures;
 
 private:

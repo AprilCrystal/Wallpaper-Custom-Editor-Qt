@@ -14,6 +14,7 @@ public:
 
 private:
     QString path(const QString &value, bool output = false) const;
+    scene::ObjectId m_selected;
     QString m_root;
     QString m_filename;
     QStringList m_readRoots;

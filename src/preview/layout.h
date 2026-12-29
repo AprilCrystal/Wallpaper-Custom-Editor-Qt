@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+#include "scene/document.h"
+#include <QImage>
+#include <QTransform>
+#include <QPolygonF>
+
+namespace wpe {
+struct Pose {
+    QPointF origin;
+    double sx = 1, sy = 1, rotation = 0, opacity = 1;
+    bool visible = true;
+    QTransform matrix() const;
+    QJsonObject updated(const QJsonObject &obj, const QJsonObject &args) const;
+};
+
+struct Layer {
+    qint64 id = 0;
+    QJsonObject object;
+    Pose pose;
+    QTransform parent, world;
+    QRectF rect;
+    double opacity = 1;
+    bool visible = true;
+    QImage proxy;
+    QSize nativeSize;
+    QByteArray mask;
+    QPointF anchor() const { return world.map(QPointF()); }
+    QTransform imageMatrix() const;
+    QPointF localDelta(QPointF canvasDelta) const;
+    QJsonObject state() const;
+    bool hit(QPointF point) const;
+};
+
+// World matrices map local Y-up coordinates into native Y-down canvas pixels.
+// Image matrices additionally flip the local image axis for upright pixels.
+struct Layout {
+    static Layout from(const QJsonObject &root);
+    static Layout from(const scene::Document &doc) { return from(doc.get({}, "").toObject()); }
+    QSize size;
+    QList<Layer> layers;
+    QHash<qint64, int> index;
+    QList<int> hierarchy;
+    QRgb background = 0;
+    qsizetype maskBytes = 0;
+    const Layer &at(qint64 id) const;
+    void update();
+    void cacheImage(qint64 id, const QImage &image);
+    scene::ObjectId pick(QPointF point) const;
+};
+QJsonValue plain(QJsonValue v);
+QRectF layerBounds(const QJsonObject &obj, QSize native);
+QJsonObject editLayer(scene::Document &doc, qint64 id, const QJsonObject &args);
+} // namespace wpe
