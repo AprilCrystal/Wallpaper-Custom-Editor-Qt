@@ -29,7 +29,7 @@ add_library(wpe_pkg STATIC src/pkg/archive.cpp)
 target_include_directories(wpe_pkg PUBLIC src)
 target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
-add_library(wpe_scene STATIC src/scene/document.cpp src/scene/jsonedit.cpp)
+add_library(wpe_scene STATIC src/scene/document.cpp src/scene/jsonedit.cpp src/scene/resources.cpp)
 target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui)
 
 add_executable(wpe-pkg src/cli/main.cpp)

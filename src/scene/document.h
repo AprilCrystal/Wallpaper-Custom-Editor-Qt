@@ -34,6 +34,7 @@ public:
     QJsonObject controls() const;
     QJsonValue get(ObjectId id, const QString &pointer) const;
     QJsonArray bindings(ObjectId id = {}) const;
+    QJsonObject resources(ObjectId id = {}) const;
     void set(ObjectId id, const QString &pointer, const QJsonValue &value);
     void bind(ObjectId id, const QString &pointer, const QJsonValue &user);
     void undo();

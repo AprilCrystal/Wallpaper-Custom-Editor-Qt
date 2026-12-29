@@ -13,6 +13,30 @@ using scene::Document;
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
+    void references()
+    {
+        Sample sample(R"({"objects":[{"id":1,"image":"model.json"},{"id":2,"image":"models/util/solidlayer.json"}]})");
+        put(sample.tmp.filePath("files/model.json"), R"({"material":"pass.json","puppet":"missing.mdl"})");
+        put(sample.tmp.filePath("files/pass.json"),
+            R"({"passes":[{"shader":"genericimage2","textures":["a"]}],"dependencies":["model.json"]})");
+        QVERIFY(QDir(sample.tmp.path()).mkpath("files/materials"));
+        put(sample.tmp.filePath("files/materials/a.tex"), "binary");
+        put(sample.tmp.filePath("wpe-package.json"),
+            R"({"format":"wpe-pkg-1","version":"PKGV0021","entries":["scene.json","model.json","pass.json","materials/a.tex"]})");
+        Document doc(sample.tmp.path());
+        const auto graph = doc.resources(1);
+        QVERIFY(graph["issues"].toArray().isEmpty());
+        QCOMPARE(graph["edges"].toArray().size(), 7);
+        QCOMPARE(graph["counts"].toObject()["local"].toInt(), 4);
+        QCOMPARE(graph["counts"].toObject()["external"].toInt(), 2);
+        QCOMPARE(graph["counts"].toObject()["unresolved"].toInt(), 1);
+        QCOMPARE(doc.resources()["edges"].toArray().size(), 8);
+        doc.set(1, "/image", "../outside.json");
+        QCOMPARE(doc.resources(1)["edges"].toArray().size(), 1);
+        doc.undo();
+        QCOMPARE(doc.resources(1), graph);
+    }
+
     void tree()
     {
         Sample sample;
