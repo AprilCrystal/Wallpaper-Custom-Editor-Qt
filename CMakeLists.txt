@@ -1,5 +1,27 @@
 cmake_minimum_required(VERSION 3.21)
+# An absolute g++.exe path finds the driver but not the DLLs used by cc1plus
+# under lib/gcc. Cover configure-time compiler probes, including try_compile.
+if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
+   CMAKE_CXX_COMPILER MATCHES "g[+][+]([.]exe)?$")
+    get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
+endif()
 project(WallpaperCustomEditor VERSION 0.5.0 LANGUAGES CXX)
+
+# A later Ninja invocation can have a different PATH. Apply this only to
+# toolchain subprocesses, preserving existing launchers and the user's PATH.
+if(CMAKE_HOST_WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+   AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
+    get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(wpe_gcc_env "${CMAKE_COMMAND}" -E env --modify "PATH=path_list_prepend:${wpe_driver_dir}")
+    list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER ${wpe_gcc_env})
+    list(PREPEND CMAKE_CXX_LINKER_LAUNCHER ${wpe_gcc_env})
+    # CMake's autogen command starts both g++ (moc_predefs.h) and moc.exe
+    # outside the compiler launcher. Apply the same PATH to this directory.
+    get_property(wpe_custom_launcher DIRECTORY PROPERTY RULE_LAUNCH_CUSTOM)
+    set_property(DIRECTORY PROPERTY RULE_LAUNCH_CUSTOM
+        "\"${CMAKE_COMMAND}\" -E env --modify \"PATH=path_list_prepend:${wpe_driver_dir}\" ${wpe_custom_launcher}")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

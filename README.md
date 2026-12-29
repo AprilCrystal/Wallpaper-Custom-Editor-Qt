@@ -4,8 +4,12 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 ## 当前进度
 
-0.4 版提供 35 个共用 CLI 和 MCP 工具。31 个测试包中，451 个本地图片层逐层拖动并撤销，317 个文本层逐层修改并撤销。编辑后另存和重开，31 个包的合成像素与保存前一致。初次使用只解析包内资产。如需外部库，在「资源 → 添加 Wallpaper 资产目录…」手动选择 `wallpaper_engine` 或 `assets`。图层资产面板可查看依赖并提取。预览采用静态默认值，使用系统字体，未模拟脚本、着色器或动态粒子。
+**WPE 0.5 提供独立项目导出及 36 个 CLI 和 MCP 工具。** 在「文件 → 导出项目…」按 `Ctrl+Shift+E`，选择一个新目录。打包项目将资源放入 `scene.pkg`，展开项目直接写出 `scene.json` 和各项资源。两种格式都能通过 `project.json` 重开，保留控件和绑定，移除原工坊发布身份。封面可关闭，默认根据当前场景生成。
 
+初次使用只解析包内资产。如需外部库，在「资源 → 添加 Wallpaper 资产目录…」手动选择 `wallpaper_engine` 或 `assets`。图层资产面板可查看依赖并提取。预览采用静态默认值，使用系统字体，未模拟脚本、着色器或动态粒子。导出保留对播放器内置资源的引用，不会复制本机安装目录。
+
+- [项目导出、目录结构与重开](docs/export.md)
+- [Windows 发行版与播放器实测](docs/release.md) · [31 包导出回归](docs/phase5-validation.json) · [原生窗口实测](docs/phase5-native.json)
 - [画布编辑和快捷键](docs/canvas.md) · [阶段 4 验证结果](docs/phase4-validation.json)
 - [资产目录、依赖和提取](docs/assets.md) · [逐包统计](docs/asset-validation.json)
 - [图形窗口、贴图预览和限制](docs/preview.md)
@@ -22,7 +26,7 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core、Gui、Widgets、JPEG 插件和 LZ4，默认启用的单元测试还需要 Qt Test。CMake 检测到 Python 3.9+ 时还会加入两种接口的一致性测试。
 
-推荐使用构建脚本。它只为本次构建设置 UCRT64 路径，检查编译器所需的 DLL，编译并运行一个小程序后再开始并行构建与测试。若 `cc1plus.exe` 报缺少 `libgmp-10.dll`，先执行下方的 `--probe` 检查同一套 MSYS2 UCRT64 环境。自定义安装可加 `--prefix D:/msys64/ucrt64`。
+推荐使用构建脚本。它只为本次构建设置 UCRT64 路径，检查编译器所需的 DLL，编译并运行一个小程序后再开始并行构建与测试。自定义安装可加 `--prefix D:/msys64/ucrt64`。
 
 ```powershell
 python -B tools/build_windows.py --probe
@@ -37,6 +41,12 @@ cpack --config build/release/CPackConfig.cmake -B build/packages
 示例使用本机已安装的 `imageio-ffmpeg` 查找独立 FFmpeg，也可以直接提供独立可执行文件的绝对路径。省略该配置后，使用全新构建目录可生成不含视频取帧后端的版本。[FFmpeg 说明](docs/ffmpeg-notice.md)
 
 Windows 构建会在可执行文件旁复制 DLL。安装目录及 ZIP 中包含 `WPE.exe`、`wpe-tools.exe`、原有的 `wpe-pkg.exe`、Qt 插件、依赖库、说明和许可。测试所需的 `Qt6Test.dll` 留在构建目录。移动工具时请保留整个安装目录。
+
+### 编译器提示缺少 DLL
+
+若 `cc1plus.exe` 提示找不到 `libgmp-10.dll`、`libmpfr-6.dll`、`libmpc-3.dll` 或 `libisl-23.dll`，先运行上面的 `--probe`。直接指定 `g++.exe` 的绝对路径时，位于其他目录的编译器子进程仍需要 UCRT64 的 `bin` 在 PATH 中。独立编译小工具时可以使用 `python -B tools/build_windows.py --gxx -std=c++17 helper.cpp -o helper.exe`，将其余参数传给同一套编译器。
+
+Windows 上使用 MinGW 和 CMake 3.25 及以上时，项目也会为编译、链接和 Qt 自动生成步骤补上编译器目录。已有构建目录需要重新配置一次。构建脚本和 CMake 都只调整进程环境。运行发行版无需安装编译器，也无需修改系统 PATH。
 
 ## 验证真实贴图
 

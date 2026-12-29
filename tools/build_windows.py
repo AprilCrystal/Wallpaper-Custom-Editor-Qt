@@ -15,29 +15,40 @@ def main():
     parser.add_argument("--build", type=Path, default=Path("build/release"))
     parser.add_argument("--ffmpeg", type=Path, help="standalone ffmpeg.exe")
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--probe", action="store_true", help="only check and run the compiler")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--probe", action="store_true", help="only check and run the compiler")
+    mode.add_argument("--gxx", nargs=argparse.REMAINDER, metavar="ARG",
+                      help="pass all remaining arguments to UCRT64 g++ for a standalone helper")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("Use this helper on Windows with MSYS2 UCRT64")
     prefix = args.prefix.resolve()
     bin_dir = prefix / "bin"
-    for file in ("cmake.exe", "ninja.exe", "g++.exe", "libgmp-10.dll", "libmpfr-6.dll", "libmpc-3.dll"):
+    for file in ("cmake.exe", "ninja.exe", "g++.exe", "libgmp-10.dll", "libmpfr-6.dll",
+                 "libmpc-3.dll", "libisl-23.dll", "libwinpthread-1.dll", "libz-1.dll", "libzstd.dll"):
         if not (bin_dir / file).is_file():
             parser.error(f"Missing {bin_dir / file}. Check the MSYS2 UCRT64 installation.")
     # Let the command report a failing exit code, even if its loader cannot
     # start cc1plus. Children inherit this process-local Windows error mode.
     ctypes.windll.kernel32.SetErrorMode(0x8003)
-    env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
+    env = os.environ.copy()
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
 
     def run(tool, *argv, **kwargs):
         subprocess.run([bin_dir / (tool + ".exe"), *argv], env=env, check=True, **kwargs)
 
+    if args.gxx is not None:
+        if not args.gxx:
+            parser.error("--gxx expects compiler arguments")
+        run("g++", *args.gxx)
+        return
     args.build.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.build) as directory:
         probe = Path(directory).resolve() / "probe.exe"
         run("g++", "-x", "c++", "-", "-o", probe, input=b"int main() {return 0;}\n")
         subprocess.run([probe], env=env, check=True)
     if args.probe:
+        print(f"Compiler, linker and executable OK: {bin_dir / 'g++.exe'}")
         return
     media = [f"-DWPE_FFMPEG:FILEPATH={args.ffmpeg.resolve()}"] if args.ffmpeg else []
     run("cmake", "-S", Path(__file__).resolve().parents[1], "-B", args.build, "-G", "Ninja",
