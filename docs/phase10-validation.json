@@ -1,0 +1,633 @@
+{
+  "phase": 10,
+  "exeSha256": "4b89d5ec75232e1468ac204a8262d32f27a021456d00362ad560291f649a28bc",
+  "captureSha256": "c007cb91aaa2df6b781ee2fe890360977d3913279dedf3f46f7abcba2308471f",
+  "samples": 31,
+  "interfaces": [
+    "cli",
+    "mcp"
+  ],
+  "verifiedFrames": 124,
+  "packages": {
+    "S01": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 16,
+        "effects": 23,
+        "passes": 31,
+        "parameters": 175,
+        "maskSlots": 33,
+        "assignedMasks": 22
+      },
+      "originalFiles": 101,
+      "nativeFiles": 7,
+      "refreshMs": [
+        759,
+        723
+      ]
+    },
+    "S02": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 3,
+        "effects": 0,
+        "passes": 0,
+        "parameters": 0,
+        "maskSlots": 0,
+        "assignedMasks": 0
+      },
+      "originalFiles": 9,
+      "nativeFiles": 7,
+      "refreshMs": [
+        930,
+        885
+      ]
+    },
+    "S03": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 32,
+        "effects": 35,
+        "passes": 38,
+        "parameters": 246,
+        "maskSlots": 55,
+        "assignedMasks": 31
+      },
+      "originalFiles": 151,
+      "nativeFiles": 7,
+      "refreshMs": [
+        970,
+        954
+      ]
+    },
+    "S04": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 8,
+        "effects": 10,
+        "passes": 18,
+        "parameters": 92,
+        "maskSlots": 8,
+        "assignedMasks": 7
+      },
+      "originalFiles": 67,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1411,
+        1303
+      ]
+    },
+    "S05": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 2,
+        "effects": 2,
+        "passes": 2,
+        "parameters": 17,
+        "maskSlots": 1,
+        "assignedMasks": 0
+      },
+      "originalFiles": 14,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1637,
+        1810
+      ]
+    },
+    "S06": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 1,
+        "effects": 1,
+        "passes": 1,
+        "parameters": 7,
+        "maskSlots": 0,
+        "assignedMasks": 0
+      },
+      "originalFiles": 10,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1210,
+        1089
+      ]
+    },
+    "S07": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 8,
+        "effects": 8,
+        "passes": 8,
+        "parameters": 32,
+        "maskSlots": 8,
+        "assignedMasks": 0
+      },
+      "originalFiles": 20,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1829,
+        1759
+      ]
+    },
+    "S08": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 8,
+        "effects": 8,
+        "passes": 8,
+        "parameters": 85,
+        "maskSlots": 7,
+        "assignedMasks": 0
+      },
+      "originalFiles": 23,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1101,
+        1197
+      ]
+    },
+    "S09": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 7,
+        "effects": 4,
+        "passes": 8,
+        "parameters": 43,
+        "maskSlots": 9,
+        "assignedMasks": 5
+      },
+      "originalFiles": 44,
+      "nativeFiles": 7,
+      "refreshMs": [
+        847,
+        1019
+      ]
+    },
+    "S10": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 11,
+        "effects": 10,
+        "passes": 14,
+        "parameters": 112,
+        "maskSlots": 24,
+        "assignedMasks": 12
+      },
+      "originalFiles": 64,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1293,
+        1780
+      ]
+    },
+    "S11": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 33,
+        "effects": 58,
+        "passes": 66,
+        "parameters": 591,
+        "maskSlots": 133,
+        "assignedMasks": 54
+      },
+      "originalFiles": 191,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1942,
+        1666
+      ]
+    },
+    "S12": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 8,
+        "effects": 4,
+        "passes": 6,
+        "parameters": 13,
+        "maskSlots": 5,
+        "assignedMasks": 1
+      },
+      "originalFiles": 29,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1371,
+        1389
+      ]
+    },
+    "S13": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 33,
+        "effects": 53,
+        "passes": 65,
+        "parameters": 337,
+        "maskSlots": 89,
+        "assignedMasks": 32
+      },
+      "originalFiles": 154,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2166,
+        2470
+      ]
+    },
+    "S14": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 50,
+        "effects": 59,
+        "passes": 59,
+        "parameters": 503,
+        "maskSlots": 73,
+        "assignedMasks": 22
+      },
+      "originalFiles": 150,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2670,
+        2737
+      ]
+    },
+    "S15": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 40,
+        "effects": 64,
+        "passes": 79,
+        "parameters": 482,
+        "maskSlots": 71,
+        "assignedMasks": 7
+      },
+      "originalFiles": 130,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2954,
+        2529
+      ]
+    },
+    "S16": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 1,
+        "effects": 8,
+        "passes": 8,
+        "parameters": 72,
+        "maskSlots": 24,
+        "assignedMasks": 8
+      },
+      "originalFiles": 15,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1102,
+        984
+      ]
+    },
+    "S17": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 16,
+        "effects": 28,
+        "passes": 34,
+        "parameters": 228,
+        "maskSlots": 31,
+        "assignedMasks": 2
+      },
+      "originalFiles": 102,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2024,
+        1681
+      ]
+    },
+    "S18": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 30,
+        "effects": 50,
+        "passes": 64,
+        "parameters": 367,
+        "maskSlots": 61,
+        "assignedMasks": 5
+      },
+      "originalFiles": 125,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2101,
+        2510
+      ]
+    },
+    "S19": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 55,
+        "effects": 84,
+        "passes": 102,
+        "parameters": 801,
+        "maskSlots": 119,
+        "assignedMasks": 39
+      },
+      "originalFiles": 153,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2148,
+        2529
+      ]
+    },
+    "S20": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 18,
+        "effects": 78,
+        "passes": 91,
+        "parameters": 915,
+        "maskSlots": 87,
+        "assignedMasks": 64
+      },
+      "originalFiles": 112,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1853,
+        1498
+      ]
+    },
+    "S21": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 1,
+        "effects": 0,
+        "passes": 0,
+        "parameters": 0,
+        "maskSlots": 0,
+        "assignedMasks": 0
+      },
+      "originalFiles": 6,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1016,
+        905
+      ]
+    },
+    "S22": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 11,
+        "effects": 11,
+        "passes": 14,
+        "parameters": 83,
+        "maskSlots": 18,
+        "assignedMasks": 5
+      },
+      "originalFiles": 57,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2221,
+        2203
+      ]
+    },
+    "S23": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 26,
+        "effects": 41,
+        "passes": 44,
+        "parameters": 738,
+        "maskSlots": 55,
+        "assignedMasks": 19
+      },
+      "originalFiles": 199,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1869,
+        1662
+      ]
+    },
+    "S24": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 5,
+        "effects": 6,
+        "passes": 6,
+        "parameters": 58,
+        "maskSlots": 5,
+        "assignedMasks": 2
+      },
+      "originalFiles": 75,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1927,
+        2064
+      ]
+    },
+    "S25": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 10,
+        "effects": 11,
+        "passes": 12,
+        "parameters": 100,
+        "maskSlots": 6,
+        "assignedMasks": 3
+      },
+      "originalFiles": 53,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2197,
+        2489
+      ]
+    },
+    "S26": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 46,
+        "effects": 40,
+        "passes": 58,
+        "parameters": 429,
+        "maskSlots": 46,
+        "assignedMasks": 11
+      },
+      "originalFiles": 133,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2748,
+        2386
+      ]
+    },
+    "S27": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 29,
+        "effects": 32,
+        "passes": 33,
+        "parameters": 602,
+        "maskSlots": 44,
+        "assignedMasks": 21
+      },
+      "originalFiles": 188,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1696,
+        1555
+      ]
+    },
+    "S28": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 5,
+        "effects": 5,
+        "passes": 9,
+        "parameters": 62,
+        "maskSlots": 8,
+        "assignedMasks": 4
+      },
+      "originalFiles": 64,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1721,
+        1611
+      ]
+    },
+    "S29": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 15,
+        "effects": 24,
+        "passes": 30,
+        "parameters": 258,
+        "maskSlots": 23,
+        "assignedMasks": 1
+      },
+      "originalFiles": 53,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2695,
+        2829
+      ]
+    },
+    "S30": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 24,
+        "effects": 35,
+        "passes": 44,
+        "parameters": 281,
+        "maskSlots": 49,
+        "assignedMasks": 1
+      },
+      "originalFiles": 110,
+      "nativeFiles": 7,
+      "refreshMs": [
+        1838,
+        1799
+      ]
+    },
+    "S31": {
+      "matchedFrames": 2,
+      "addedLayers": 4,
+      "effects": 3,
+      "maskSlot": 1,
+      "existing": {
+        "layers": 44,
+        "effects": 45,
+        "passes": 55,
+        "parameters": 808,
+        "maskSlots": 74,
+        "assignedMasks": 30
+      },
+      "originalFiles": 198,
+      "nativeFiles": 7,
+      "refreshMs": [
+        2258,
+        2123
+      ]
+    }
+  }
+}
