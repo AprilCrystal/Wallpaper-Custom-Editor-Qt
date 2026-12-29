@@ -59,7 +59,7 @@ class Session:
             require(TOOLS <= {t["name"] for t in self.rpc("tools/list")["tools"]},
                     "missing native MCP tools")
 
-    def __call__(self, name, **args):
+    def __call__(self, name, /, **args):
         if name == "native_start" and not self.mcp:
             args["player"] = str(self.player)
         request = dict(name=name, arguments=args)
