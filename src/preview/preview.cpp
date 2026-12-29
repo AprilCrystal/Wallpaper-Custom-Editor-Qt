@@ -108,6 +108,13 @@ QByteArray Preview::png() const
     return data;
 }
 
+QJsonObject Renderer::exportProject(const QString &directory, const QString &format,
+                                    const QString &title, bool preview)
+{
+    const auto cover = preview ? scene(512).png() : QByteArray{};
+    return doc.exportProject(directory, format, title, cover);
+}
+
 Preview Renderer::texture(const QString &entry, int edge, int frame, int timeMs)
 {
     auto info = textures.info(entry);

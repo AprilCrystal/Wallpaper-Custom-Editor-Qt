@@ -85,11 +85,24 @@ def editor_requests(work, files, raw):
         "reject_overwrite": request("asset_extract", id=12, output="assets"),
         "reject_path": request("asset_extract", id=11, root="library", output="unsafe"),
         "after_assets": request("scene_status"),
+        "packed": request("project_export", output="independent", title="新场景"),
+        "loose": request("project_export", output="editable", format="loose", preview=False),
+        "reject_overwrite_project": request("project_export", output="independent"),
+        "reject_format": request("project_export", output="invalid", format="other"),
+        "reject_cover": request("project_export", output="invalid", preview=1),
+        "reject_title": request("project_export", output="invalid", title="  "),
+        "after_project": request("scene_status"),
+        "after_selection": request("canvas_state"),
         "save": request("scene_save", output="edited.pkg"),
         "reopen": request("scene_open", input="edited.pkg"),
         "reset": request("canvas_state"),
         "restored": request("canvas_state", id=7),
         "caption": request("scene_get", id=10, path="/text"),
+        "open_project": request("scene_open", input="independent/project.json"),
+        "packed_text": request("scene_get", id=10, path="/text"),
+        "open_directory": request("scene_open", input="editable"),
+        "loose_text": request("scene_get", id=10, path="/text"),
+        "repack": request("scene_save", output="loose.pkg"),
     }
 
 
@@ -123,6 +136,14 @@ def check_editor(results, work, files, entry):
     assert results["edited"] == results["after_assets"] and results["edited"]["undoCount"] == 5
     assert not results["reopen"]["dirty"] and results["restored"] == results["fade"]
     assert results["caption"] == {"value": {"script": SCRIPT, "value": CAPTION}}
+    assert results["after_project"] == results["edited"] and results["after_selection"] == results["text"]
+    assert results["packed_text"] == results["loose_text"] == results["caption"]
+    assert results["packed"]["title"] == "新场景" and results["packed"]["entry"] == "scene.pkg"
+    assert results["loose"]["title"] == "editable" and results["loose"]["entry"] == "scene.json"
+    assert (work / "independent/preview.png").read_bytes().startswith(b"\x89PNG")
+    assert not (work / "editable/preview.png").exists() and not (work / "invalid").exists()
+    assert (work / "edited.pkg").read_bytes() == (work / "independent/scene.pkg").read_bytes()
+    assert (work / "edited.pkg").read_bytes() == (work / "loose.pkg").read_bytes()
 
     counts = results["catalog"]["counts"]
     assert counts["blocked"] == counts["mouse"] == counts["audioBars"] == 1
@@ -216,6 +237,7 @@ def exercise(exe, root, mcp):
             limited = [request("pkg_list", input="../outside.pkg"),
                        request("scene_preview", output="../outside.png"),
                        request("scene_save", output="../outside.pkg"),
+                       request("project_export", output="../outside-project"),
                        request("asset_list", id=12, root=".."),
                        request("asset_extract", id=7, output="../outside-assets"),
                        request("asset_extract", id=12, root="..", output="denied-assets"),
@@ -229,6 +251,7 @@ def exercise(exe, root, mcp):
             assert replies[3]["result"] == {} and replies[4]["error"]["code"] == -32601
             assert all(r["result"]["isError"] for r in replies[-len(limited):])
             assert not (root / "outside.pkg").exists()
+            assert not (root / "outside-project").exists()
             assert not (root / "outside.png").exists()
             assert not (root / "outside-assets").exists()
             assert not (work / "denied-assets").exists()

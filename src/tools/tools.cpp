@@ -35,7 +35,7 @@ QJsonArray definitions()
         {{"input", file}, {"entry", file}, {"output", file}}, {"input", "entry", "output"});
     add("pkg_unpack", "Unpack a PKG into a new workspace.", {{"input", file}, {"output", file}}, {"input", "output"});
     add("pkg_pack", "Pack a workspace into a new PKG.", {{"input", file}, {"output", file}}, {"input", "output"});
-    add("scene_open", "Open a PKG or workspace. Auto-detect project.json, or specify project. Discard only with approval.",
+    add("scene_open", "Open a PKG, workspace, exported project directory or project.json. Auto-detect metadata or specify project.",
         {{"input", file}, {"project", file}, {"discard", boolean}}, {"input"});
     add("scene_status", "Get document versions, counts, dirty state and undo/redo availability.");
     add("scene_tree", "List ordered nodes with parent/children IDs and roots.");
@@ -52,6 +52,11 @@ QJsonArray definitions()
     add("scene_redo", "Redo one undone document edit.");
     add("scene_save", "Save to a new PKG without overwriting. The external project.json remains separate.",
         {{"output", file}}, {"output"});
+    add("project_export", "Export an independent scene project to a new directory without changing undo or saved state. "
+                          "Use packed (default) for scene.pkg or loose for editable scene.json and assets. "
+                          "Title defaults to the directory name. Generate a static PNG cover unless preview is false.",
+        {{"output", file}, {"title", str}, {"preview", boolean},
+         {"format", QJsonObject{{"type","string"}, {"enum",QJsonArray{"packed","loose"}}}}}, {"output"});
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
     const QJsonObject real{{"type", "number"}};
     const QJsonObject layer{{"type","integer"},{"minimum",0},{"description","Layer ID. Editing defaults to current selection."}};
@@ -248,6 +253,12 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     }
     if (!m_doc)
         throw Error("Open a scene first");
+    if (name == "project_export") {
+        auto result = m_renderer->exportProject(output(), args.value("format").toString("packed"),
+                                                 args.value("title").toString(), args.value("preview").toBool(true));
+        result.insert("output", args.value("output"));
+        return result;
+    }
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
