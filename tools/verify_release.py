@@ -40,7 +40,7 @@ def main():
     for path in ("WPE.exe", "wpe-tools.exe", "wpe-pkg.exe", "Qt6Core.dll", "Qt6Gui.dll",
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
-                 "wpe-capture.exe", "native-preview.md", "LICENSE", "export.md", "tools.md",
+                 "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md",
                  "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")

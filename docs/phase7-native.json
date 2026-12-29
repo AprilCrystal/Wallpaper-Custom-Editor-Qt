@@ -1,0 +1,101 @@
+{
+  "control": {
+    "direct": {
+      "window": true,
+      "size": [
+        644,
+        407
+      ],
+      "frames": 4,
+      "contrast": 45.82,
+      "variation": 0
+    },
+    "cli": {
+      "frames": 6,
+      "shiftsPx": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rgbMeanAbsoluteErrorAfterShift": [
+        0.143,
+        0.143,
+        0.143,
+        0.143,
+        0.143,
+        0.143
+      ],
+      "widthsPerSecond": 0.0,
+      "closed": true
+    }
+  },
+  "packed": {
+    "direct": {
+      "window": true,
+      "size": [
+        644,
+        407
+      ],
+      "frames": 4,
+      "contrast": 49.36,
+      "variation": 4.68
+    },
+    "cli": {
+      "frames": 6,
+      "shiftsPx": [
+        1157,
+        1126,
+        1103,
+        1073,
+        1050,
+        1019
+      ],
+      "rgbMeanAbsoluteErrorAfterShift": [
+        0.1861,
+        0.3718,
+        0.3328,
+        0.2821,
+        0.3232,
+        0.1299
+      ],
+      "widthsPerSecond": -0.0901,
+      "closed": true
+    }
+  },
+  "loose": {
+    "direct": {
+      "window": true,
+      "size": [
+        644,
+        407
+      ],
+      "frames": 4,
+      "contrast": 49.6,
+      "variation": 4.49
+    },
+    "mcp": {
+      "frames": 6,
+      "shiftsPx": [
+        1150,
+        1126,
+        1103,
+        1073,
+        1050,
+        1027
+      ],
+      "rgbMeanAbsoluteErrorAfterShift": [
+        0.4477,
+        0.3208,
+        0.2953,
+        0.3131,
+        0.3767,
+        0.3882
+      ],
+      "widthsPerSecond": -0.0895,
+      "closed": true
+    }
+  }
+}

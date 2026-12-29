@@ -1,0 +1,250 @@
+{
+  "samples": [
+    {
+      "sample": "S01",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 101,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S02",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 9,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S03",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 151,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S04",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 67,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S05",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 14,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S06",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 10,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S07",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 20,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S08",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 23,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S09",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 44,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S10",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 64,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S11",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 191,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S12",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 29,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S13",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 154,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S14",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 150,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S15",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 130,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S16",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 15,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S17",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 102,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S18",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 125,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S19",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 153,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S20",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 112,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S21",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 6,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S22",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 57,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S23",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 199,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S24",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 75,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S25",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 53,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S26",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 133,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S27",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 188,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S28",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 64,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S29",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 53,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S30",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 110,
+      "verifiedComponents": 4
+    },
+    {
+      "sample": "S31",
+      "effect": "scroll",
+      "protectedConflicts": 0,
+      "unchangedResources": 198,
+      "verifiedComponents": 4
+    }
+  ],
+  "interfaces": [
+    "cli",
+    "mcp"
+  ],
+  "templates": [
+    "colorkey",
+    "edgedetection",
+    "filmgrain",
+    "fisheye",
+    "opacity",
+    "perspective",
+    "scroll",
+    "skew",
+    "spin",
+    "tint",
+    "transform",
+    "twirl",
+    "vhs"
+  ],
+  "blank": {
+    "formats": [
+      "packed",
+      "loose"
+    ],
+    "originalComponents": 4,
+    "effect": "scroll"
+  },
+  "verifiedPackages": 31,
+  "unchangedResources": 2800
+}

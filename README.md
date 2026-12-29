@@ -1,15 +1,18 @@
 # Wallpaper Custom Editor Qt
 
-WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.exe`，拖入 `scene.pkg`，在画布上点击图层并拖动，拖角柄缩放、圆柄旋转。右侧可设置精确变换、可见性、不透明度和文本。按 `Ctrl+Z` 撤销，`Ctrl+Y` 重做，`Ctrl+S` 另存到新包。工作室和经典两套布局均支持深色、浅色或跟随系统。
+WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.exe`，按 `Ctrl+N` 新建场景或拖入 `scene.pkg`，在画布上点击图层并拖动，拖角柄缩放、圆柄旋转。右侧可设置精确变换、可见性、不透明度和文本。按 `Ctrl+Z` 撤销，`Ctrl+Y` 重做，`Ctrl+S` 另存到新包。工作室和经典两套布局均支持深色、浅色或跟随系统。
 
 ## 当前进度
 
-**WPE 0.6 支持原生动态预览，提供 41 个 CLI 和 MCP 工具。** 在「播放」菜单选择已运行的 Wallpaper Engine 播放器，打开可信场景，按 `F5` 在画布上预览当前版本。按 `Shift+F5` 切到同一原生窗口交互，回到编辑器按 `Esc` 停止播放。静态编辑和导出无需启动播放器。
+**WPE 0.7 支持从零创作，提供 45 个 CLI 和 MCP 工具。** 新建场景后按 `Ctrl+I` 导入 PNG、JPEG 或 BMP，选中图片层，按 `Ctrl+Shift+F` 从指定的本机资产库添加效果并设置参数。每次导入和添加都支持撤销与重做。
+
+在「播放」菜单选择已运行的 Wallpaper Engine 播放器，打开可信场景，按 `F5` 在画布上预览当前版本。按 `Shift+F5` 切到同一原生窗口交互，回到编辑器按 `Esc` 停止播放。静态编辑和导出无需启动播放器。
 
 按 `Ctrl+Shift+E` 导出到新项目目录。打包项目将资源放入 `scene.pkg`，展开项目直接写出 `scene.json` 和各项资源。两种格式都能通过 `project.json` 重开，保留控件和绑定，移除原工坊发布身份。可选封面采用静态合成。
 
 初次使用只解析包内资产。如需外部库，在「资源 → 添加 Wallpaper 资产目录…」手动选择 `wallpaper_engine` 或 `assets`。图层资产面板可查看依赖并提取。编辑态采用静态默认值和系统字体。原生播放时由实际安装的引擎运行脚本、着色器、粒子和音频效果。导出保留对播放器内置资源的引用，不会复制本机安装目录。
 
+- [新建场景、图片导入与原生效果](docs/authoring.md) · [阶段 7 验收](docs/phase7.md)
 - [原生预览、交互与取帧](docs/native-preview.md) · [阶段 6 验收与复测](docs/phase6.md) · [31 包实测数据](docs/phase6-validation.json)
 - [项目导出、目录结构与重开](docs/export.md)
 - [Windows 发行版与播放器实测](docs/release.md) · [31 包导出回归](docs/phase5-validation.json) · [原生窗口实测](docs/phase5-native.json)
