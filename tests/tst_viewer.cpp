@@ -22,6 +22,7 @@
 #include <QTreeWidget>
 #include <QtTest>
 #include <cmath>
+#include <cstring>
 
 using namespace wpe;
 namespace {
@@ -163,6 +164,28 @@ void capture(QWidget &w, const QString &name)
     QVERIFY(QDir().mkpath(folder));
     QCoreApplication::processEvents();
     QVERIFY(w.grab().save(QDir(folder).filePath(name + ".png")));
+}
+
+bool hasContent(const QImage &frame)
+{
+    // The player can initially present a solid clear color while loading.
+    if (frame.isNull()) return false;
+    const auto reference = frame.pixel(frame.width() / 2, frame.height() / 2);
+    for (int y = 1; y < 16; ++y)
+        for (int x = 1; x < 16; ++x)
+            if (frame.pixel(x * frame.width() / 16, y * frame.height() / 16) != reference)
+                return true;
+    return false;
+}
+
+void comparePixels(const QImage &expected, const QImage &observed)
+{
+    QCOMPARE(observed.size(), expected.size());
+    const auto a = expected.convertToFormat(QImage::Format_RGBA8888);
+    const auto b = observed.convertToFormat(QImage::Format_RGBA8888);
+    for (int y = 0; y < a.height(); ++y)
+        QVERIFY2(std::memcmp(a.constScanLine(y), b.constScanLine(y), size_t(a.width()) * 4) == 0,
+                 qPrintable(QString("RGBA mismatch in row %1").arg(y)));
 }
 } // namespace
 
@@ -597,6 +620,148 @@ private slots:
         QCOMPARE(reopened.image(), edited);
         QVERIFY(!reopened.isWindowModified());
         QVERIFY(!reopened.findChild<QAction *>("undo")->isEnabled());
+    }
+
+    void badPlayer()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        gui::Window w;
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280, 820);
+        w.show();
+        w.open(fixture(dir));
+        QTRY_VERIFY(!w.busy());
+        auto *layers = w.findChild<QTreeWidget *>("layers");
+        auto *canvas = w.findChild<QGraphicsView *>("canvas");
+        auto *toggle = w.findChild<QPushButton *>("nativeToggle");
+        auto *focus = w.findChild<QAction *>("nativeFocus");
+        auto *undo = w.findChild<QAction *>("undo");
+        QVERIFY(toggle && toggle->isEnabled() && focus && !focus->isEnabled());
+        const auto pristine = w.image();
+        auto *sun = layers->topLevelItem(1)->child(0);
+        layers->setCurrentItem(sun);
+        auto *visible = w.findChild<QCheckBox *>("layerVisible");
+        visible->click();
+        QTRY_VERIFY(!w.busy());
+        const auto edited = w.image();
+        QVERIFY(edited != pristine && w.isWindowModified() && undo->isEnabled());
+        w.findChild<QPushButton *>("actual")->click();
+        const auto zoom = canvas->transform();
+        w.startNative(dir.filePath("missing/wallpaper64.exe"));
+        QVERIFY(w.nativeActive() && w.image().isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(), 10000);
+        QVERIFY(!w.findChild<QLabel *>("status")->toolTip().isEmpty());
+        QVERIFY(!w.findChild<QWidget *>("nativeSurface")->isVisible());
+        QVERIFY(canvas->isVisible() && toggle->isEnabled() && !focus->isEnabled());
+        QVERIFY(visible->isEnabled() && !visible->isChecked());
+        QVERIFY(w.isWindowModified() && undo->isEnabled());
+        QCOMPARE(layers->currentItem(), sun);
+        QCOMPARE(canvas->transform(), zoom);
+        QCOMPARE(w.image(), edited);
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        QCOMPARE(w.image(), pristine);
+    }
+
+    void nativePreview_data()
+    {
+        QTest::addColumn<QString>("layout");
+        QTest::addColumn<QString>("theme");
+        QTest::newRow("studio-dark") << QString("studio") << QString("dark");
+        QTest::newRow("classic-light") << QString("classic") << QString("light");
+    }
+
+    void nativePreview()
+    {
+        QFETCH(QString, layout);
+        QFETCH(QString, theme);
+        const QFileInfo player(qEnvironmentVariable("WPE_TEST_PLAYER"));
+        const auto name = player.fileName().toLower();
+        if (!player.isAbsolute() || !player.isFile() || player.isSymLink() ||
+            (name != "wallpaper64.exe" && name != "wallpaper32.exe"))
+            QSKIP("Set WPE_TEST_PLAYER to the absolute path of an already running Wallpaper Engine player");
+        const auto path = qEnvironmentVariable("WPE_TEST_NATIVE_INPUT");
+        if (path.isEmpty()) QSKIP("Set WPE_TEST_NATIVE_INPUT to a trusted, player-tested scene.pkg");
+        const QFileInfo source(path);
+        QVERIFY(source.isFile());
+        const auto bytes = source.size();
+        const auto modified = source.lastModified();
+        gui::Window w(layout, theme);
+        w.resize(1280, 820);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(), 120000);
+        const auto original = w.image();
+        QVERIFY(!original.isNull());
+        auto *canvas = w.findChild<QGraphicsView *>("canvas");
+        auto *surface = w.findChild<QWidget *>("nativeSurface");
+        auto *toggle = w.findChild<QPushButton *>("nativeToggle");
+        auto *play = w.findChild<QAction *>("nativeToggleAction");
+        auto *focus = w.findChild<QAction *>("nativeFocus");
+        auto *save = w.findChild<QAction *>("savePackage");
+        auto *status = w.findChild<QLabel *>("status");
+        QVERIFY(surface && !surface->isVisible() && canvas->isVisible());
+        QVERIFY(toggle && toggle->isEnabled() && play && play->isEnabled());
+        QVERIFY(focus && !focus->isEnabled() && save->isEnabled() && !w.isWindowModified());
+        w.findChild<QPushButton *>("actual")->click();
+        const auto zoom = canvas->transform();
+        const auto initialStatus = status->text();
+        const auto cleanup = qScopeGuard([&] { if (w.nativeActive()) w.stopNative(); });
+        w.startNative(player.absoluteFilePath());
+        QVERIFY(w.nativeActive() && w.image().isNull());
+        QVERIFY(!save->isEnabled() && !focus->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() || hasContent(w.image()), 60000);
+        QVERIFY2(w.nativeActive(), qPrintable(status->text()));
+        QTRY_VERIFY_WITH_TIMEOUT(surface->property("nativeAligned").toBool(), 10000);
+        QVERIFY(surface->isVisible() && !canvas->isVisible());
+        QVERIFY(toggle->isEnabled() && play->isEnabled() && focus->isEnabled());
+        QVERIFY(!save->isEnabled() && !w.isWindowModified());
+
+        // QWidget::grab paints synchronously. Do not process queued frame deliveries
+        // between the image snapshot, the 1:1 client crop and the PNG comparison.
+        const auto frame = w.image();
+        const auto drawn = surface->grab().toImage();
+        const auto area = surface->size() * surface->devicePixelRatioF();
+        QCOMPARE(drawn.size(), area);
+        QVERIFY(frame.width() <= area.width() && frame.height() <= area.height());
+        const auto crop = drawn.copy((area.width() - frame.width()) / 2, (area.height() - frame.height()) / 2,
+                                     frame.width(), frame.height());
+        comparePixels(frame, crop);
+        const auto png = Preview{frame, {}}.png();
+        comparePixels(frame, QImage::fromData(png, "PNG"));
+        QCOMPARE(w.image().cacheKey(), frame.cacheKey());
+        capture(w, "native-" + layout);
+
+        // Shrinking only the painted image would shift the player's
+        // cursor coordinates. Wait for new client geometry and a new frame.
+        const auto before = w.size();
+        w.resize(880, 590);
+        QTRY_VERIFY_WITH_TIMEOUT(w.image().width() < frame.width()
+                                 && surface->property("nativeAligned").toBool(), 15000);
+        const auto smaller = w.image();
+        const auto reduced = surface->grab().toImage();
+        comparePixels(smaller, reduced.copy((reduced.width() - smaller.width()) / 2,
+                                           (reduced.height() - smaller.height()) / 2,
+                                           smaller.width(), smaller.height()));
+        w.resize(before);
+        QTRY_VERIFY_WITH_TIMEOUT(w.image().size() == frame.size()
+                                 && surface->property("nativeAligned").toBool(), 15000);
+
+        if (layout == "studio") w.stopNative();
+        else toggle->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(), 30000);
+        QVERIFY(!surface->isVisible() && canvas->isVisible());
+        QVERIFY(save->isEnabled() && toggle->isEnabled() && play->isEnabled() && !focus->isEnabled());
+        QVERIFY(!w.isWindowModified() && !w.findChild<QAction *>("undo")->isEnabled());
+        QCOMPARE(status->text(), initialStatus);
+        QCOMPARE(w.image(), original);
+        QCOMPARE(canvas->transform(), zoom);
+        w.findChild<QPushButton *>("plus")->click();
+        QVERIFY(canvas->transform().m11() > zoom.m11());
+        QCOMPARE(QFileInfo(path).size(), bytes);
+        QCOMPARE(QFileInfo(path).lastModified(), modified);
     }
 
     void localSamples()

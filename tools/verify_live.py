@@ -150,7 +150,7 @@ def check_snapshot(root, controls, edited):
     identical(edited, project / "scene.pkg")
 
 
-def capture(api, window, original, moved, dirty, controls, edited):
+def capture(api, window, original, moved, dirty, controls, edited, exercise_interaction):
     require(not api("native_status")["active"], "live session was already active")
     name = None
     started = time.monotonic()
@@ -162,6 +162,17 @@ def capture(api, window, original, moved, dirty, controls, edited):
                 "native project did not start cleanly")
         data = frames(api)
         require(window(None, name), "named player window missing")
+        if exercise_interaction:
+            focused = api("native_focus")
+            require(focused["active"] and focused["windowName"] == name
+                    and type(focused["foreground"]) is bool, "wrong focus target")
+            data["focusRequested"] = 1
+            data["foreground"] = int(focused["foreground"])
+            before = api("native_frame", metadataOnly=True)["timestamp100ns"]
+            time.sleep(3)
+            after = api("native_frame", metadataOnly=True)["timestamp100ns"]
+            data["idleAdvanceMs"] = round((after - before) / 10000, 2)
+            require(data["idleAdvanceMs"] >= 2750, "returned a stale frame after idle")
         require(api("scene_status") == dirty and api("canvas_state") == moved,
                 "preview changed the document or selection")
         if api.mcp:
@@ -223,7 +234,8 @@ def verify_one(apis, window, package, baseline, ref):
         check_state(moved, obj, lookup, height)
         dirty = api("scene_status")
         require(dirty["dirty"] and dirty["undoCount"] == 1, "missing pending edit")
-        row[interface] = capture(api, window, original, moved, dirty, controls, edited)
+        row[interface] = capture(api, window, original, moved, dirty, controls, edited,
+                                 ref["sample"] == "S16")
         require(api("scene_bindings")["bindings"] == bindings and api("scene_controls")["controls"] == controls,
                 "controls or bindings did not survive preview and undo")
         require(api("scene_redo") == dirty and api("canvas_state") == moved, "redo failed after stopping")

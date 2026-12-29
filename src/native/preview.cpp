@@ -129,7 +129,9 @@ struct NativePreview::Session {
     qint64 serial = 0, lastTime = -1;
     QProcess stream;
     bool invalid = false;
-    bool started = false;
+    QSize initialSize;
+    QRect lastRequest;
+    qint64 lastPlacement = 0;
 
     // Qt continues reading the pipe during modal GUI operations. Keep only
     // the newest complete packet plus a possible partial packet.
@@ -165,23 +167,40 @@ struct NativePreview::Session {
 
     // Keep the real player's client behind the Qt surface at the same screen
     // position. Do not move the mouse, reparent the player or send fake input.
-    void align()
+    bool align(QSize frame)
     {
-        if (!started || !view || !IsWindowVisible(view) || !owned()) return;
-        if (interacting && GetForegroundWindow() == window) return;
+        if (!view || !IsWindowVisible(view) || !owned()) return false;
+        if (interacting && GetForegroundWindow() == window) return false;
         const bool placeBehind = interacting || GetForegroundWindow() == window;
         interacting = false;
         RECT bounds{}, client{}, area{};
         POINT origin{}, dst{};
         if (!GetWindowRect(window, &bounds) || !GetClientRect(window, &client)
             || !GetClientRect(view, &area) || !ClientToScreen(window, &origin)
-            || !ClientToScreen(view, &dst)) return;
-        dst.x += (area.right - client.right) / 2;
-        dst.y += (area.bottom - client.bottom) / 2;
-        if (dst.x != origin.x || dst.y != origin.y || placeBehind)
-            SetWindowPos(window, HWND_BOTTOM, bounds.left + dst.x - origin.x,
-                         bounds.top + dst.y - origin.y, 0, 0,
-                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            || !ClientToScreen(view, &dst) || area.right <= 0 || area.bottom <= 0) return false;
+        const QSize viewport(area.right, area.bottom);
+        const auto target = initialSize.scaled(viewport.boundedTo({1920, 1080}), Qt::KeepAspectRatio);
+        // During an interactive resize the Qt mirror temporarily fits the
+        // previous frame. Restore physical 1:1 geometry on the same HWND.
+        if (target.width() < 160 || target.height() < 90) return false;
+        dst.x += (area.right - target.width()) / 2;
+        dst.y += (area.bottom - target.height()) / 2;
+        const QRect request(QPoint(dst.x, dst.y), target);
+        const bool same = origin.x == dst.x && origin.y == dst.y &&
+                          client.right == target.width() && client.bottom == target.height();
+        if (!same || placeBehind) {
+            const auto now = clockTicks();
+            if (placeBehind || lastRequest != request || now - lastPlacement > 5000000) {
+                lastRequest = request;
+                lastPlacement = now;
+                SetWindowPos(window, HWND_BOTTOM, bounds.left + dst.x - origin.x,
+                             bounds.top + dst.y - origin.y,
+                             bounds.right - bounds.left + target.width() - client.right,
+                             bounds.bottom - bounds.top + target.height() - client.bottom,
+                             SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+        }
+        return same && target == frame;
     }
 
     bool closeWindow()
@@ -262,6 +281,7 @@ QJsonObject NativePreview::focus()
         SetWindowPos(s.window, HWND_TOP, 0, 0, 0, 0,
                      SWP_NOSIZE | SWP_NOMOVE | SWP_ASYNCWINDOWPOS);
         SetForegroundWindow(s.window);
+        for (int i = 0; i < 10 && GetForegroundWindow() != s.window; ++i) QThread::msleep(20);
         auto result = status();
         result.insert("foreground", GetForegroundWindow() == s.window);
         return result;
@@ -300,6 +320,7 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
     s.exe = path;
     s.pid = pid;
     s.view = reinterpret_cast<HWND>(surface);
+    s.initialSize = size;
     s.token = "WPE-Preview-" + QUuid::createUuid().toString(QUuid::Id128);
     const auto title = reinterpret_cast<LPCWSTR>(s.token.utf16());
     try {
@@ -350,7 +371,6 @@ Preview NativePreview::frame(int timeoutMs)
     // A stdio client may leave the synchronous pipe idle between requests.
     // WGC timestamps share the host QPC clock. Skip queued stale packets.
     const auto earliest = s.view ? qint64(0) : clockTicks() - 1500000;
-    s.align();
     while (timer.elapsed() < timeoutMs && !cancelled) {
         if (!s.owned()) throw Error("Wallpaper Engine closed the preview window");
         s.drain();
@@ -360,10 +380,11 @@ Preview NativePreview::frame(int timeoutMs)
             const auto *header = packet.constData();
             s.lastTime = qFromLittleEndian<qint64>(header + 16);
             if (s.lastTime < earliest) continue;
-            s.started = true;
-            return decode(packet, int(qFromLittleEndian<quint64>(header)),
-                          int(qFromLittleEndian<quint64>(header + 8)), s.lastTime,
-                          qFromLittleEndian<quint64>(header + 24), ++s.serial);
+            auto frame = decode(packet, int(qFromLittleEndian<quint64>(header)),
+                                int(qFromLittleEndian<quint64>(header + 8)), s.lastTime,
+                                qFromLittleEndian<quint64>(header + 24), ++s.serial);
+            if (s.view) frame.meta.insert("aligned", s.align(frame.pixels.size()));
+            return frame;
         }
         if (s.stream.state() == QProcess::NotRunning)
             throw Error(QString("Native frame capture exited (%1) %2")

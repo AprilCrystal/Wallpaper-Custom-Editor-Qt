@@ -5,6 +5,8 @@
 #include "assetdialog.h"
 #include "exportdialog.h"
 #include "scene/assets.h"
+#include "native/preview.h"
+#include <QPainter>
 #include <QMessageBox>
 #include <QSettings>
 #include <QCloseEvent>
@@ -40,6 +42,47 @@ class Worker : public QObject {
 public:
     std::unique_ptr<scene::Document> doc;
     std::unique_ptr<Renderer> renderer;
+    NativePreview player;
+};
+
+// The static graphics scene stays intact beneath the read-only playback view.
+// At 1:1 draw the same opaque RGB that native_frame and Export PNG consume.
+class LiveSurface final : public QWidget {
+public:
+    std::function<void()> interact;
+    explicit LiveSurface(const QImage &pixels, const Theme &palette) : frame(pixels), theme(palette)
+    {
+        setObjectName("nativeSurface");
+        setAccessibleName(tr("Wallpaper Engine 原生预览，只读画面"));
+        setAttribute(Qt::WA_OpaquePaintEvent);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    }
+
+protected:
+    void mouseDoubleClickEvent(QMouseEvent *) override { if (interact) interact(); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), theme.backdrop);
+        if (frame.isNull()) {
+            p.setPen(theme.primary);
+            p.drawText(rect(), Qt::AlignCenter, tr("正在连接 Wallpaper Engine…"));
+            return;
+        }
+        const auto ratio = devicePixelRatioF();
+        const auto area = size() * ratio;
+        auto target = frame.size();
+        if (target.width() > area.width() || target.height() > area.height()) {
+            target.scale(area, Qt::KeepAspectRatio);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+        }
+        p.scale(1. / ratio, 1. / ratio);
+        p.drawImage(QRect((area.width() - target.width()) / 2, (area.height() - target.height()) / 2,
+                          target.width(), target.height()), frame);
+    }
+private:
+    const QImage &frame;
+    const Theme &theme;
 };
 
 struct Reply {
@@ -174,6 +217,9 @@ Window::Window(QString style, QString mode)
     layout->setSpacing(0);
     layout->addWidget(toolbar());
     layout->addWidget(canvas, 1);
+    liveSurface = new LiveSurface(liveFrame.pixels, theme);
+    layout->addWidget(liveSurface, 1);
+    liveSurface->hide();
     problems = new QListWidget;
     problems->setAccessibleName(tr("静态预览诊断"));
     problems->setFixedHeight(136);
@@ -254,6 +300,10 @@ Window::Window(QString style, QString mode)
     timer->setInterval(1000);
     connect(timer, &QTimer::timeout, this, [this] {
         ++elapsed;
+        if (nativeMode) {
+            status->setText(tr("正在连接原生播放器    已用 %1 秒    Esc 取消").arg(elapsed));
+            return;
+        }
         const int percent = completed.load();
         if (percent) { busyBar->setRange(0, 100); busyBar->setValue(percent); }
         auto message = percent ? tr("正在合成   %1%").arg(percent) : tr("正在读取资源…");
@@ -263,6 +313,7 @@ Window::Window(QString style, QString mode)
         status->setText(message);
     });
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (nativeMode) { stopNative(); return; }
         if (canvas->cancel()) return;
         if (issues->isChecked()) issues->setChecked(false);
         else if (cacheButton->isChecked()) cacheButton->setChecked(false);
@@ -348,6 +399,7 @@ void Window::menus()
     auto *file = menuBar()->addMenu(tr("文件(&F)"));
     auto *edit = menuBar()->addMenu(tr("编辑(&E)"));
     auto *view = menuBar()->addMenu(tr("视图(&V)"));
+    auto *play = menuBar()->addMenu(tr("播放(&P)"));
     auto *assets = menuBar()->addMenu(tr("资源(&R)"));
     auto *themeMenu = menuBar()->addMenu(tr("外观(&A)"));
     auto link = [](QMenu *menu, const QString &text, QPushButton *target, QKeySequence key = {}) {
@@ -389,6 +441,35 @@ void Window::menus()
         }
     });
     soloAction->setObjectName("layerPreview");
+    playerPath = QSettings().value("nativePlayer").toString();
+    nativeAction = play->addAction(tr("动态预览"), QKeySequence("F5"), this, &Window::toggleNative);
+    nativeAction->setObjectName("nativeToggleAction");
+    nativeFocus = play->addAction(tr("在原生窗口交互"), QKeySequence("Shift+F5"), this, [this] {
+        QMetaObject::invokeMethod(worker, [this] {
+            try {
+                const auto info = worker->player.focus();
+                if (!info.value("foreground").toBool())
+                    QMetaObject::invokeMethod(this, [this] {
+                        if (nativeMode) status->setText(tr("请在任务栏选择 WPE-Preview 窗口进行交互"));
+                    });
+            }
+            catch (const pkg::Error &e) {
+                QMetaObject::invokeMethod(this, [this, message = QString::fromUtf8(e.what())] {
+                    if (nativeMode) status->setText(message);
+                });
+            }
+        });
+    });
+    nativeFocus->setObjectName("nativeFocus");
+    liveSurface->interact = [this] { if (nativeFocus->isEnabled()) nativeFocus->trigger(); };
+    play->addSeparator();
+    playerAction = play->addAction(tr("选择 Wallpaper Engine 播放器…"), this, &Window::choosePlayer);
+    clearPlayer = play->addAction(tr("清除播放器路径"), this, [this] {
+        playerPath.clear();
+        QSettings().remove("nativePlayer");
+        status->setText(tr("已清除原生播放器路径"));
+        updateActions();
+    });
     connect(layers, &QTreeWidget::itemDoubleClicked, this, [this] { soloAction->trigger(); });
     layers->setExpandsOnDoubleClick(false);
     link(file, tr("导出当前图像…"), exportPng, QKeySequence("Ctrl+Shift+S"));
@@ -477,6 +558,185 @@ void Window::menus()
     });
 }
 
+bool Window::choosePlayer()
+{
+    const auto path = QFileDialog::getOpenFileName(this, tr("选择已启动的 Wallpaper Engine 播放器"),
+        playerPath, tr("Wallpaper Engine (wallpaper64.exe wallpaper32.exe)"));
+    if (path.isEmpty()) return false;
+    const auto name = QFileInfo(path).fileName().toLower();
+    if (name != "wallpaper64.exe" && name != "wallpaper32.exe") {
+        status->setText(tr("请选择 wallpaper64.exe 或 wallpaper32.exe"));
+        return false;
+    }
+    playerPath = path;
+    QSettings().setValue("nativePlayer", path);
+    status->setText(tr("原生播放器    ") + QDir::toNativeSeparators(path));
+    updateActions();
+    return true;
+}
+
+void Window::toggleNative()
+{
+    if (nativeMode) { stopNative(); return; }
+    if (!QFileInfo::exists(playerPath) && !choosePlayer()) return;
+    const auto text = tr("Wallpaper Engine 将运行此场景的脚本和特效，可能播放声音。"
+                         "请仅预览可信的项目。\n\n播放器需已启动。停止预览后可继续编辑。");
+    if (QMessageBox::question(this, tr("播放当前场景？"), text,
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+        startNative(playerPath);
+}
+
+void Window::startNative(const QString &player)
+{
+    if (m_busy || m_path.isEmpty() || nativeMode || editor->hasDraft()) return;
+    const quint64 ticket = ++serial;
+    nativeMode = true;
+    savedStatus = status->text();
+    savedTip = status->toolTip();
+    savedDimensions = dimensions->text();
+    canvas->cancel();
+    issues->setChecked(false);
+    issues->setEnabled(false);
+    panel->widget()->setEnabled(false);
+    openButton->setEnabled(false);
+    exportPng->setEnabled(false);
+    controls->hide();
+    fit->setEnabled(false);
+    one->setEnabled(false);
+    step->setEnabled(false);
+    updateActions();
+    refreshInspector();
+    title->setText(tr("原生预览"));
+    title->setToolTip(tr("Wallpaper Engine · 当前完整场景"));
+    dimensions->clear();
+    status->setText(tr("正在准备当前场景…    Esc 取消"));
+    status->setToolTip({});
+    busyBar->setRange(0, 0);
+    busyBar->show();
+    elapsed = 0;
+    timer->start();
+    canvas->hide();
+    liveSurface->show();
+    workspace->layout()->activate();
+    const quintptr handle = quintptr(liveSurface->winId());
+    // Use the canvas aspect ratio, including when starting from a solo view.
+    const auto pixels = liveSurface->size() * liveSurface->devicePixelRatioF();
+    auto size = sceneExtent.isEmpty() ? QSize(1280, 720) : sceneExtent;
+    size.scale(pixels.boundedTo({1920,1080}), Qt::KeepAspectRatio);
+    if (size.width() < 320 || size.height() < 180)
+        size = size.scaled({320,180}, Qt::KeepAspectRatioByExpanding).boundedTo({1920,1080});
+    size = QSize(size.width() & ~1, size.height() & ~1);
+    QMetaObject::invokeMethod(worker, [this, ticket, player, size, handle] {
+        if (ticket != serial) return;
+        QString error;
+        try { worker->player.start(*worker->doc, player, size, {}, handle); }
+        catch (const pkg::Error &e) { error = QString::fromUtf8(e.what()); }
+        QMetaObject::invokeMethod(this, [this, ticket, error] {
+            if (ticket != serial) return;
+            if (!error.isEmpty()) { stopNative(error); return; }
+            nextNativeFrame(ticket);
+        });
+    });
+}
+
+void Window::nextNativeFrame(quint64 ticket)
+{
+    // At most one outstanding frame request and one queued delivery. Never
+    // build a second timeline, or send document edits to the playback view.
+    QMetaObject::invokeMethod(worker, [this, ticket] {
+        if (ticket != serial) return;
+        Preview frame;
+        QString error;
+        try { frame = worker->player.frame(10000); }
+        catch (const pkg::Error &e) { error = QString::fromUtf8(e.what()); }
+        QMetaObject::invokeMethod(this, [this, ticket, frame = std::move(frame), error]() mutable {
+            if (ticket != serial) return;
+            if (!error.isEmpty()) { stopNative(error); return; }
+            const bool first = liveFrame.pixels.isNull();
+            const bool resized = liveFrame.pixels.size() != frame.pixels.size();
+            const auto aligned = frame.meta.value("aligned").toBool();
+            const bool alignmentChanged = liveFrame.meta.value("aligned").toBool() != aligned;
+            liveFrame = std::move(frame);
+            if (first) {
+                timer->stop();
+                busyBar->hide();
+                exportPng->setEnabled(true);
+                status->setToolTip(tr("由 Wallpaper Engine 运行当前场景。双击画面可前往原生窗口。"));
+                updateActions();
+            }
+            if (first || alignmentChanged) {
+                liveSurface->setProperty("nativeAligned", aligned);
+                status->setText(aligned ? tr("原生播放 · 1:1    Shift+F5 在原窗口交互    Esc 返回编辑")
+                                        : tr("原生镜像 · 只读    Shift+F5 在原窗口交互    Esc 返回编辑"));
+            }
+            if (resized)
+                dimensions->setText(QString("%1 × %2").arg(liveFrame.pixels.width()).arg(liveFrame.pixels.height()));
+            if (resized || alignmentChanged) refreshInspector();
+            else if (inspector->isVisible() && liveFrame.meta.value("frame").toInteger() % 4 == 0) {
+                auto thumb = QPixmap::fromImage(liveFrame.pixels.scaled(380, 208, Qt::KeepAspectRatio,
+                                                                        Qt::SmoothTransformation));
+                thumb.setDevicePixelRatio(2);
+                propertyImage->setPixmap(thumb);
+            }
+            liveSurface->update();
+            nextNativeFrame(ticket);
+        });
+    });
+}
+
+void Window::stopNative(const QString &reason)
+{
+    if (!nativeMode || stopping) return;
+    stopping = true;
+    ++serial;
+    worker->player.cancel();
+    timer->stop();
+    status->setText(tr("正在关闭原生预览…"));
+    exportPng->setEnabled(false);
+    updateActions();
+    QMetaObject::invokeMethod(worker, [this, reason] {
+        try { worker->player.stop(); }
+        catch (const pkg::Error &e) {
+            QMetaObject::invokeMethod(this, [this, error = QString::fromUtf8(e.what())] {
+                stopping = closeAfterStop = false;
+                busyBar->hide();
+                title->setText(tr("预览清理未完成"));
+                status->setText(tr("关闭失败，请按 Esc 重试"));
+                status->setToolTip(error.toHtmlEscaped());
+                updateActions();
+            });
+            return;
+        }
+        QMetaObject::invokeMethod(this, [this, error = reason] {
+            liveSurface->hide();
+            liveSurface->setProperty("nativeAligned", false);
+            canvas->show();
+            liveFrame = {};
+            stopping = nativeMode = false;
+            busyBar->hide();
+            panel->widget()->setEnabled(true);
+            controls->show();
+            const bool valid = !m_preview.pixels.isNull();
+            controls->setEnabled(valid);
+            exportPng->setEnabled(valid);
+            one->setEnabled(valid);
+            fit->setEnabled(valid);
+            openButton->setEnabled(true);
+            step->setEnabled(true);
+            issues->setEnabled(problems->count() != 0);
+            title->setText(m_title);
+            title->setToolTip(m_title);
+            dimensions->setText(savedDimensions);
+            status->setText(error.isEmpty() ? savedStatus : tr("原生预览已停止    ") + error);
+            status->setToolTip(error.isEmpty() ? savedTip : error.toHtmlEscaped());
+            refreshInspector();
+            updateActions();
+            canvas->setFocus();
+            if (closeAfterStop) close();
+        });
+    });
+}
+
 void Window::choose()
 {
     if (!openButton->isEnabled()) return;
@@ -527,6 +787,7 @@ void Window::responsive()
 Window::~Window()
 {
     ++serial;
+    worker->player.cancel();
     thread.quit();
     thread.wait();
 }
@@ -566,7 +827,7 @@ QWidget *Window::properties()
 
 void Window::refreshInspector()
 {
-    const auto *layer = canvas->selection();
+    const auto *layer = nativeMode ? nullptr : canvas->selection();
     editor->setVisible(layer != nullptr);
     propertyTitle->setVisible(!layer);
     propertyImage->setVisible(!layer);
@@ -585,8 +846,13 @@ void Window::refreshInspector()
         item->setToolTip(1, value.toHtmlEscaped());
         item->setData(1, Qt::AccessibleTextRole, value);
     };
-    const auto &pixels = m_preview.pixels;
+    const auto &pixels = image();
     if (pixels.isNull()) {
+        if (nativeMode) {
+            propertyTitle->setText(tr("原生播放"));
+            propertyImage->setText(tr("等待播放器…"));
+            return;
+        }
         propertyTitle->setText(tr("预览属性"));
         propertyImage->setText(m_path.isEmpty() ? tr("尚未打开场景") : tr("无预览图像"));
         return;
@@ -598,6 +864,17 @@ void Window::refreshInspector()
     auto thumb = propertyImage->pixmap();
     thumb.setDevicePixelRatio(2);
     propertyImage->setPixmap(thumb);
+    if (nativeMode) {
+        propertyTitle->setText(tr("原生播放"));
+        propertyImage->setAccessibleName(tr("当前原生画面"));
+        add(tr("画面"), dim(pixels.width(), pixels.height()));
+        add(tr("显示"), liveFrame.meta.value("aligned").toBool() ? tr("原生 1:1") : tr("窗口镜像"));
+        add(tr("对象"), QString::number(objectCount));
+        add(tr("贴图"), QString::number(textureCount));
+        add(tr("原窗交互"), "Shift+F5");
+        add(tr("返回编辑"), "Esc");
+        return;
+    }
     propertyImage->setAccessibleName(m_title);
     propertyTitle->setText(m_id ? tr("图层属性") : m_entry.isEmpty() ? tr("场景属性") : tr("贴图属性"));
     add(tr("尺寸"), dim(pixels.width(), pixels.height()));
@@ -754,6 +1031,9 @@ QWidget *Window::toolbar()
     bar->addWidget(label({}, "sep"));
     bar->addWidget(title, 3);
     bar->addWidget(dimensions);
+    nativeToggle = button(tr("动态预览"), "nativeToggle", tr("使用 Wallpaper Engine 播放当前场景  F5"));
+    connect(nativeToggle, &QPushButton::clicked, this, &Window::toggleNative);
+    bar->addWidget(nativeToggle);
     return w;
 }
 
@@ -874,6 +1154,7 @@ void Window::filter()
 
 void Window::select(QTreeWidgetItem *item)
 {
+    if (nativeMode) return;
     if (exclusive) return;
     const bool wasFull = !m_id && m_entry.isEmpty();
     const QSignalBlocker a(layers), b(entries), c(step);
@@ -919,13 +1200,20 @@ bool Window::discardChanges()
 
 void Window::closeEvent(QCloseEvent *event)
 {
-    if (!discardChanges()) event->ignore();
-    else QMainWindow::closeEvent(event);
+    if (!closeAfterStop && !discardChanges()) { event->ignore(); return; }
+    if (nativeMode) {
+        event->ignore();
+        closeAfterStop = true;
+        stopNative();
+        return;
+    }
+    closeAfterStop = false;
+    QMainWindow::closeEvent(event);
 }
 
 void Window::change(Command command)
 {
-    if (m_busy || m_path.isEmpty()) return;
+    if (m_busy || nativeMode || m_path.isEmpty()) return;
     canvas->cancel();
     if (!m_entry.isEmpty()) {
         entries->setCurrentItem(nullptr);
@@ -939,7 +1227,20 @@ void Window::change(Command command)
 
 void Window::updateActions()
 {
-    const bool ready = !m_busy && !m_path.isEmpty();
+    const bool ready = !m_busy && !nativeMode && !m_path.isEmpty();
+    const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
+    const auto caption = nativeMode ? tr("停止预览") : tr("动态预览");
+    nativeAction->setEnabled(canPlay);
+    nativeAction->setText(caption);
+    nativeToggle->setEnabled(canPlay);
+    nativeToggle->setText(caption);
+    nativeToggle->setAccessibleName(caption);
+    nativeToggle->setToolTip(nativeMode ? tr("返回静态编辑  F5 或 Esc") :
+        editor->hasDraft() ? tr("请先应用文本  Ctrl+Enter") : tr("使用 Wallpaper Engine 播放当前场景  F5"));
+    nativeFocus->setEnabled(nativeMode && !stopping && !liveFrame.pixels.isNull());
+    playerAction->setEnabled(!nativeMode);
+    clearPlayer->setEnabled(!nativeMode && !playerPath.isEmpty());
+    clearPlayer->setToolTip(playerPath.toHtmlEscaped());
     undoAction->setEnabled(ready && !editor->hasDraft() && history.value("canUndo").toBool());
     redoAction->setEnabled(ready && !editor->hasDraft() && history.value("canRedo").toBool());
     assetAction->setEnabled(ready);
@@ -950,7 +1251,7 @@ void Window::updateActions()
     saveAction->setEnabled(ready);
     exportAction->setEnabled(ready);
     if (m_busy) canvas->cancel();
-    canvas->locked = m_busy;
+    canvas->locked = m_busy || nativeMode;
     editor->setEnabled(ready);
     setWindowModified(history.value("dirty").toBool() || editor->hasDraft());
 }
@@ -1056,6 +1357,7 @@ void Window::open(const QString &path)
 
 void Window::load(const QString &path, Command command)
 {
+    if (nativeMode) return;
     const quint64 ticket = ++serial;
     const auto id = m_id;
     const auto entry = m_entry;
@@ -1126,6 +1428,7 @@ void Window::load(const QString &path, Command command)
 
 void Window::apply(Reply reply)
 {
+    if (!reply.layout.size.isEmpty() || !reply.path.isEmpty()) sceneExtent = reply.layout.size;
     if (!reply.path.isEmpty()) {
         if (m_path.isEmpty()) inspectorAction->setChecked(layoutName == "studio" && width() >= 1140);
         m_path = reply.path;
@@ -1276,11 +1579,12 @@ void Window::updateCache(const QJsonObject &state)
 
 void Window::save()
 {
+    const auto current = nativeMode ? liveFrame : m_preview;
+    if (current.pixels.isNull()) return;
     auto path = QFileDialog::getSaveFileName(this, "导出到新的 PNG 文件", "preview.png", "PNG (*.png)",
                                               nullptr, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return;
     if (!path.endsWith(".png", Qt::CaseInsensitive)) path += ".png";
-    const auto current = m_preview;
     status->setText("正在导出…");
     QMetaObject::invokeMethod(worker, [this, path, current] {
         QString message;

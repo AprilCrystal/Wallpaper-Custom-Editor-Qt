@@ -23,6 +23,7 @@ namespace wpe::gui {
 class Canvas;
 class Inspector;
 class Worker;
+class LiveSurface;
 struct Reply;
 class Window final : public QMainWindow {
 public:
@@ -30,7 +31,10 @@ public:
     ~Window() override;
     void open(const QString &path);
     bool busy() const { return m_busy; }
-    const QImage &image() const { return m_preview.pixels; }
+    const QImage &image() const { return nativeMode ? liveFrame.pixels : m_preview.pixels; }
+    bool nativeActive() const { return nativeMode; }
+    void startNative(const QString &player);
+    void stopNative(const QString &reason = {});
     std::function<void(const QString &, const QString &)> preferenceChanged;
     static Preview snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
                             const QString &layout, const QString &mode, QSize size, scene::ObjectId selected = {});
@@ -69,6 +73,9 @@ private:
     void choose();
     void responsive();
     void progress(bool active);
+    bool choosePlayer();
+    void toggleNative();
+    void nextNativeFrame(quint64 ticket);
 
     QString layoutName, colorMode;
     Theme theme;
@@ -77,6 +84,13 @@ private:
     std::atomic<quint64> serial{0};
     std::atomic<int> completed{0};
     Preview m_preview;
+    Preview liveFrame;
+    QSize sceneExtent;
+    LiveSurface *liveSurface;
+    QPushButton *nativeToggle;
+    QAction *nativeAction, *nativeFocus, *playerAction, *clearPlayer;
+    QString playerPath, savedDimensions, savedStatus, savedTip;
+    bool nativeMode = false, stopping = false, closeAfterStop = false;
     bool m_busy = false;
     QString m_path, m_entry, m_title;
     scene::ObjectId m_id, selected;
