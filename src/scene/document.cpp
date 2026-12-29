@@ -131,7 +131,8 @@ Document::Document(const QString &title, int width, int height, const QString &b
     static const QRegularExpression rgb(R"(\A#[0-9a-fA-F]{6}\z)");
     if (!rgb.match(background).hasMatch())
         throw Error("Expected a background color in #rrggbb format");
-    m_project = QJsonObject{{"type", "scene"}, {"file", SceneFile}, {"title", m_newTitle}, {"general", QJsonObject{}}};
+    m_project = QJsonObject{{"type", "scene"}, {"file", SceneFile}, {"title", m_newTitle},
+                            {"general", QJsonObject{{"properties", QJsonObject{}}}}};
     if (QJsonDocument(*m_project).toJson(QJsonDocument::Compact).size() > MaxDocument)
         throw Error("Project title too long");
     m_scene = blankScene(width, height, background);
@@ -540,6 +541,13 @@ QJsonObject Document::exportProject(const QString &newDirectory, const QString &
         for (auto key : {"general", "version", "contentrating", "ratingsex", "ratingviolence", "tags"})
             if (m_project->contains(key)) metadata.insert(key, m_project->value(key));
     }
+    // The native player expects a control map even when the scene has no
+    // controls. This also covers reopening a standalone PKG without metadata.
+    if (!metadata.value("general").isObject()) throw Error("Expected a project general object");
+    auto general = metadata.value("general").toObject();
+    if (!general.contains("properties")) general.insert("properties", QJsonObject{});
+    if (!general.value("properties").isObject()) throw Error("Expected a project properties object");
+    metadata.insert("general", general);
     const bool preview = !previewPng.isEmpty(), packed = format == "packed";
     if (preview) metadata.insert("preview", "preview.png");
     const auto bytes = QJsonDocument(metadata).toJson(QJsonDocument::Compact);

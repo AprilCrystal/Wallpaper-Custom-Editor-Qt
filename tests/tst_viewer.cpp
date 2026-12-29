@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "scene/authoring.h"
 #include <QAction>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -667,6 +668,37 @@ private slots:
         QCOMPARE(w.image(), pristine);
     }
 
+    void imageInputs()
+    {
+        QTemporaryDir temp;
+        scene::Document doc("Images", 64, 64, "#123456");
+        QImage image(127, 53, QImage::Format_RGBA8888);
+        image.fill(QColor(120, 220, 44, 127));
+        image.setPixelColor(0, 0, Qt::red);
+        image.setPixelColor(126, 52, Qt::blue);
+        int n = 0;
+        for (const auto &ext : {"png", "jpg", "bmp"}) {
+            const auto path = temp.filePath(QString("素材.") + ext);
+            QVERIFY(image.save(path));
+            const QImage expected(path);
+            const auto info = scene::importImage(doc, path);
+            const auto id = info.value("id").toInteger();
+            QCOMPARE(id, ++n);
+            QCOMPARE(info.value("name").toString(), "素材");
+            QCOMPARE(info.value("scale").toDouble(), 64. / 127);
+            Renderer renderer(doc);
+            comparePixels(expected, renderer.layer(id, 0).pixels);
+            if (id == 1) comparePixels(image, expected);
+            QCOMPARE(renderer.textures.list().size(), n);
+        }
+        const auto out = temp.filePath("new.pkg");
+        doc.save(out);
+        scene::Document opened(out);
+        Renderer rendered(opened);
+        comparePixels(image, rendered.layer(1, 0).pixels);
+        QCOMPARE(opened.assets().entries().size(), 10);
+    }
+
     void authoring_data() { nativePreview_data(); }
 
     void authoring()
@@ -763,6 +795,12 @@ private slots:
             QVERIFY(speed);
             speed->setValue(0.3);
             dialog->findChild<QDoubleSpinBox *>("effect_speedy")->setValue(0);
+            auto *repeat = dialog->findChild<QLineEdit *>("effect_repeat");
+            QVERIFY(repeat);
+            repeat->setText("invalid");
+            QVERIFY(!confirm->isEnabled());
+            repeat->setText("1 1");
+            QVERIFY(confirm->isEnabled());
             capture(*dialog, "effect-" + layout);
             added = true;
             confirm->click();

@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase6",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase7",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -54,7 +54,8 @@ def main():
                                   creationflags=subprocess.CREATE_NO_WINDOW, **kw)
 
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
-        required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop"}
+        required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
+                    "scene_new", "image_import", "effect_list", "effect_add"}
         check(required <= {t["name"] for t in specs}, "Missing project or native preview tools")
         rejected = subprocess.run([release / "wpe-capture.exe"], capture_output=True, env=env, cwd=temp,
                                   timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -108,6 +109,7 @@ def main():
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer",
+                "imageInputs", "authoring",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

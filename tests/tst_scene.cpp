@@ -44,7 +44,9 @@ private slots:
         const auto folder = dir.filePath("export");
         const auto result = doc.exportProject(folder, "packed", {});
         QCOMPARE(result.value("title").toString(), "新画布");
-        QCOMPARE(QJsonDocument::fromJson(readBytes(folder + "/project.json")).object().value("title").toString(), "新画布");
+        const auto meta = QJsonDocument::fromJson(readBytes(folder + "/project.json")).object();
+        QCOMPARE(meta.value("title").toString(), "新画布");
+        QCOMPARE(meta.value("general").toObject().value("properties"), QJsonValue(QJsonObject{}));
         QCOMPARE(Document(folder).get({}, ""), doc.get({}, ""));
         QCOMPARE(doc.exportProject(dir.filePath("second"), "loose", "override").value("title").toString(), "override");
     }
@@ -421,7 +423,8 @@ private slots:
         QVERIFY_THROWS_EXCEPTION(pkg::Error, workspace.exportProject(sample.tmp.filePath("files/nested"), "loose", {}));
         QVERIFY(!QFileInfo::exists(output));
         doc.exportProject(output, "loose", {});
-        const QJsonObject expected{{"file", "scene.json"}, {"type", "scene"}, {"title", "new"}, {"general", QJsonObject{}}};
+        const QJsonObject expected{{"file", "scene.json"}, {"type", "scene"}, {"title", "new"},
+                                   {"general", QJsonObject{{"properties", QJsonObject{}}}}};
         QCOMPARE(QJsonDocument::fromJson(readBytes(output + "/project.json")).object(), expected);
         QCOMPARE(doc.status(), before);
     }

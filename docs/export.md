@@ -58,7 +58,7 @@
 | --- | --- |
 | `type`、`file` | 固定为 `scene` 和 `scene.json`。打包项目的 `scene.json` 位于 `scene.pkg` 内 |
 | `title` | 使用本次填写的标题，省略或传空字符串时使用输出目录名 |
-| `general` | 保留原项目的整个字段，包括 `general.properties` 中的用户控件。没有该字段时生成空对象 |
+| `general` | 保留原有设置和控件。新建场景或缺少控件表时写入 `"properties": {}`。已有字段类型异常时停止导出并提示错误 |
 | `version`、`contentrating`、`ratingsex`、`ratingviolence`、`tags` | 原项目中存在时保留 |
 | `preview` | 生成封面时写入 `preview.png`。关闭封面时省略字段和图片 |
 | 其他顶层字段 | 省略，包括原作品的发布标识、原描述及其他自定义顶层字段 |

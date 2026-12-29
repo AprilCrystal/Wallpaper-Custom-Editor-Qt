@@ -122,8 +122,9 @@ def main():
         require(key == 1 and name == "scroll", "blank document mismatch")
         for fmt in ("packed", "loose"):
             api("project_export", output=fmt, format=fmt)
-            require(json.loads((api.cli_root / fmt / "project.json").read_bytes())["title"] == "暮色湖湾",
-                    "new scene title not retained")
+            metadata = json.loads((api.cli_root / fmt / "project.json").read_bytes())
+            require(metadata["title"] == "暮色湖湾" and metadata["general"]["properties"] == {},
+                    "missing title or native control map")
         for keypath, data in files.items():
             require((api.cli_root / "loose" / keypath).read_bytes() == data, "loose dependency mismatch")
         for item in (api.cli_root / "loose").rglob("*"):
