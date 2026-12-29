@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "window.h"
 #include "canvas.h"
-#include "welcome.h"
-#include <QStackedWidget>
+#include <QActionGroup>
+#include <QDockWidget>
+#include <QHeaderView>
+#include <QMenuBar>
+#include <QScreen>
+#include <QSlider>
+#include <QStatusBar>
+#include <QToolBar>
+#include <cmath>
 #include <QProgressBar>
 #include <QTimer>
 #include <QComboBox>
@@ -29,11 +36,29 @@ public:
 struct Reply {
     QString path, error;
     QJsonArray nodes, textures;
+    QHash<qint64, QImage> thumbnails;
     QJsonObject cache;
     Preview preview;
 };
 
 namespace {
+QIcon thumbnail(const QImage &image)
+{
+    QPixmap pixmap(96, 58);
+    QPainter painter(&pixmap);
+    for (int y = 0; y < 58; y += 8)
+        for (int x = 0; x < 96; x += 8) {
+            const int shade = ((x + y) / 8) % 2 ? 177 : 210;
+            painter.fillRect(x, y, 8, 8, QColor(shade, shade, shade));
+        }
+    const QSize target = image.size().scaled(pixmap.size(), Qt::KeepAspectRatio);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.drawImage(QRect((96 - target.width()) / 2, (58 - target.height()) / 2,
+                            target.width(), target.height()), image);
+    painter.end();
+    return QIcon(pixmap);
+}
+
 class ElidedLabel final : public QLabel {
 public:
     using QLabel::QLabel;
@@ -88,61 +113,91 @@ QString diagnostic(const QJsonObject &v)
 
 Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
 {
-    setWindowTitle("WPE  ·  壁纸编辑器");
-    setWindowIcon(theme.icon(Symbol::Brand));
+    setWindowTitle(tr("WPE — 壁纸编辑器"));
     setAcceptDrops(true);
     auto f = font();
 #ifdef Q_OS_WIN
-    f.setFamilies({"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei"});
+    f.setFamilies({"Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei"});
 #endif
     f.setPointSizeF(qMax(12., f.pointSizeF()));
     setFont(f);
-    auto palette = this->palette();
-    palette.setColor(QPalette::WindowText, theme.primary);
-    palette.setColor(QPalette::Text, theme.primary);
-    palette.setColor(QPalette::ButtonText, theme.primary);
-    palette.setColor(QPalette::Button, theme.control);
-    palette.setColor(QPalette::Base, theme.surface);
-    palette.setColor(QPalette::Highlight, theme.selection);
-    palette.setColor(QPalette::HighlightedText, theme.accent);
-    setPalette(palette);
-    setStyleSheet(theme.sheet(f.pointSizeF()));
-    resize(1280, 820);
-    setMinimumSize(700, 520);
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(0);
-    pages = new QStackedWidget;
-    outer->addWidget(pages);
-    pages->addWidget(welcome());
+    setMinimumSize(700, 480);
+    const auto available = screen()->availableGeometry().size() - QSize(32, 60);
+    resize(QSize(1280, 820).boundedTo(available));
+
     workspace = new QWidget;
+    setCentralWidget(workspace);
+    canvas = new Canvas(theme);
+    panel = new QDockWidget(tr("图层与贴图"), this);
+    panel->setObjectName("assets");
+    panel->setTitleBarWidget(new QWidget);
+    panel->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    panel->setWidget(sidebar());
+    panel->setMinimumWidth(212);
+    addDockWidget(Qt::LeftDockWidgetArea, panel);
+    resizeDocks({panel}, {qMax(268, fontMetrics().height() * 12)}, Qt::Horizontal);
+
     auto *layout = new QVBoxLayout(workspace);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(header());
-    auto *main = new QHBoxLayout;
-    main->setSpacing(0);
-    panel = sidebar();
-    main->addWidget(panel);
-    auto *viewer = new QVBoxLayout;
-    viewer->setSpacing(0);
-    canvas = new Canvas(theme);
-    viewer->addWidget(toolbar());
-    viewer->addWidget(canvas, 1);
+    layout->addWidget(toolbar());
+    layout->addWidget(canvas, 1);
     problems = new QListWidget;
     problems->setAccessibleName(tr("静态预览诊断"));
     problems->setFixedHeight(136);
     problems->hide();
-    viewer->addWidget(problems);
-    viewer->addWidget(footer());
-    main->addLayout(viewer, 1);
-    layout->addLayout(main, 1);
-    pages->addWidget(workspace);
+    layout->addWidget(problems);
     busyBar = new QProgressBar;
     busyBar->setTextVisible(false);
     busyBar->setAccessibleName(tr("预览进度"));
     busyBar->hide();
-    outer->addWidget(busyBar);
+    layout->addWidget(busyBar);
+
+    auto *tools = addToolBar(tr("文件与视图"));
+    tools->setObjectName("fileBar");
+    tools->setMovable(false);
+    openButton = button(tr(" 打开…"), "open", tr("打开场景包  Ctrl+O"));
+    connect(openButton, &QPushButton::clicked, this, &Window::choose);
+    exportPng = button(tr(" 导出 PNG…"), "export", tr("导出当前图像  Ctrl+Shift+S"));
+    connect(exportPng, &QPushButton::clicked, this, &Window::save);
+    tools->addWidget(openButton);
+    tools->addWidget(exportPng);
+    tools->addSeparator();
+    toggle = button({}, "panel", tr("切换资源侧栏  Ctrl+B"));
+    toggle->setCheckable(true);
+    toggle->setChecked(true);
+    connect(toggle, &QPushButton::toggled, panel, &QWidget::setVisible);
+    connect(toggle, &QPushButton::toggled, this, [this] { responsive(); });
+    tools->addWidget(toggle);
+    one = button("1:1", "actual", tr("一个图像像素对应一个屏幕像素  Ctrl+9"));
+    fit = button(tr(" 适应窗口"), "fit", tr("适应窗口  Ctrl+0"));
+    fit->setCheckable(true);
+    tools->addWidget(one);
+    tools->addWidget(fit);
+    connect(one, &QPushButton::clicked, this, [this] { canvas->zoom(1, true); });
+    connect(fit, &QPushButton::clicked, canvas, &Canvas::fit);
+    tools->addSeparator();
+    unit = label();
+    step = new QSpinBox;
+    step->setObjectName("step");
+    step->setKeyboardTracking(false);
+    step->setMinimumWidth(94);
+    auto *position = new QWidget;
+    auto *selector = row(position, 0, 0);
+    selector->addWidget(unit);
+    selector->addWidget(step);
+    tools->addWidget(position);
+    unit->hide();
+    step->hide();
+    connect(step, &QSpinBox::valueChanged, this, [this] { load(); });
+
+    statusBar()->setSizeGripEnabled(true);
+    status = label(tr("就绪"), "status");
+    status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    statusBar()->addWidget(status, 1);
+    statusBar()->addPermanentWidget(footer());
+    menus();
+    setLook(light);
     timer = new QTimer(this);
     timer->setInterval(1000);
     connect(timer, &QTimer::timeout, this, [this] {
@@ -150,77 +205,126 @@ Window::Window(bool light) : theme(Theme::create(light)), worker(new Worker)
         const int percent = completed.load();
         if (percent) { busyBar->setRange(0, 100); busyBar->setValue(percent); }
         auto message = percent ? tr("正在合成   %1%").arg(percent) : tr("正在读取资源…");
-        if (elapsed >= 10) {
+        if (elapsed >= 10)
             message += percent ? tr("    预计还需 %1 秒").arg(qMax(1, elapsed * (100 - percent) / percent))
                                : tr("    已用 %1 秒").arg(elapsed);
-        }
         status->setText(message);
-        notice->setText(message);
     });
-    auto *open = new QShortcut(QKeySequence::Open, this);
-    connect(open, &QShortcut::activated, this, &Window::choose);
-    connect(toggle, &QPushButton::toggled, panel, &QWidget::setVisible);
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
         if (issues->isChecked()) issues->setChecked(false);
         else if (cacheButton->isChecked()) cacheButton->setChecked(false);
         else if (!search->text().isEmpty()) search->clear();
     });
     setTabOrder(openButton, exportPng);
-    setTabOrder(exportPng, all);
-    setTabOrder(all, tabs);
+    setTabOrder(exportPng, toggle);
+    setTabOrder(toggle, one);
+    setTabOrder(one, fit);
+    setTabOrder(fit, step);
+    setTabOrder(step, tabs);
     setTabOrder(tabs, search);
-    setTabOrder(search, layers);
+    setTabOrder(search, all);
+    setTabOrder(all, layers);
     setTabOrder(layers, entries);
     setTabOrder(entries, cacheButton);
     setTabOrder(cacheButton, limit);
     setTabOrder(limit, clear);
-    setTabOrder(clear, toggle);
-    setTabOrder(controls->findChild<QPushButton *>("fit"), canvas);
+    setTabOrder(clear, canvas);
     setTabOrder(canvas, issues);
     setTabOrder(issues, problems);
-
     worker->moveToThread(&thread);
     connect(&thread, &QThread::finished, worker, &QObject::deleteLater);
     thread.start();
-    exportPng->setEnabled(false);
-    begin->setFocus();
+    panel->widget()->setEnabled(false);
+    for (auto *b : {exportPng, fit, one}) b->setEnabled(false);
+    controls->setEnabled(false);
+    canvas->display({}, tr("拖入 scene.pkg 或按 Ctrl+O 打开场景包"));
+    openButton->setFocus();
 }
 
-QWidget *Window::welcome()
+void Window::setLook(bool light)
 {
-    auto *w = new QWidget;
-    auto *layout = new QVBoxLayout(w);
-    layout->setContentsMargins(28, 18, 28, 18);
-    auto *brand = new QHBoxLayout;
-    auto *logo = label();
-    logo->setPixmap(windowIcon().pixmap(32, 32));
-    brand->addWidget(logo);
-    brand->addSpacing(4);
-    brand->addWidget(label("WPE", "brand"));
-    brand->addSpacing(4);
-    brand->addWidget(label(tr("壁纸编辑器")));
-    brand->addStretch();
-    layout->addLayout(brand);
-    layout->addStretch(3);
-    auto *art = label();
-    art->setPixmap(welcomeArt(theme));
-    layout->addWidget(art, 0, Qt::AlignHCenter);
-    layout->addSpacing(12);
-    layout->addWidget(label(tr("预览壁纸场景"), "headline"), 0, Qt::AlignHCenter);
-    layout->addWidget(label(tr("将 scene.pkg 拖入窗口，查看合成画面、图层和贴图")), 0, Qt::AlignHCenter);
-    layout->addSpacing(18);
-    begin = button(tr("  打开场景包"), "begin", tr("打开场景包  Ctrl+O"));
-    begin->setIcon(theme.icon(Symbol::Folder, theme.onAction));
-    connect(begin, &QPushButton::clicked, this, &Window::choose);
-    layout->addWidget(begin, 0, Qt::AlignHCenter);
-    layout->addSpacing(5);
-    notice = label("Ctrl + O");
-    notice->setWordWrap(true);
-    notice->setAlignment(Qt::AlignCenter);
-    layout->addWidget(notice);
-    layout->addStretch(4);
-    layout->addWidget(label(tr("只读预览    ·    不执行场景脚本")), 0, Qt::AlignHCenter);
-    return w;
+    theme = Theme::create(light);
+    auto p = palette();
+    p.setColor(QPalette::WindowText, theme.primary);
+    p.setColor(QPalette::Window, theme.surface);
+    p.setColor(QPalette::Text, theme.primary);
+    p.setColor(QPalette::ButtonText, theme.primary);
+    p.setColor(QPalette::Button, theme.control);
+    p.setColor(QPalette::Base, theme.control);
+    p.setColor(QPalette::Highlight, theme.selection);
+    p.setColor(QPalette::HighlightedText, theme.accent);
+    setPalette(p);
+    setStyleSheet(theme.sheet(font().pointSizeF()));
+    setWindowIcon(theme.icon(Symbol::Brand));
+    openButton->setIcon(theme.icon(Symbol::Folder));
+    exportPng->setIcon(theme.icon(Symbol::Export));
+    fit->setIcon(theme.icon(Symbol::Fit));
+    toggle->setIcon(theme.icon(Symbol::Panel, theme.accent));
+    cacheButton->setIcon(theme.icon(Symbol::Memory));
+    issues->setIcon(theme.icon(Symbol::Info, theme.hint));
+    controls->findChild<QPushButton *>("plus")->setIcon(theme.icon(Symbol::Plus));
+    controls->findChild<QPushButton *>("minus")->setIcon(theme.icon(Symbol::Minus));
+    if (m_path.isEmpty()) all->setIcon(theme.icon(Symbol::Stack));
+    for (auto *action : search->actions()) action->setIcon(theme.icon(Symbol::Search));
+    canvas->setLook(theme);
+}
+
+void Window::menus()
+{
+    auto *file = menuBar()->addMenu(tr("文件(&F)"));
+    auto *view = menuBar()->addMenu(tr("视图(&V)"));
+    auto *assets = menuBar()->addMenu(tr("资源(&R)"));
+    auto *themeMenu = menuBar()->addMenu(tr("配色(&C)"));
+    auto link = [](QMenu *menu, const QString &text, QPushButton *target, QKeySequence key = {}) {
+        auto *action = menu->addAction(text);
+        action->setShortcut(key);
+        QObject::connect(action, &QAction::triggered, target, &QPushButton::click);
+        QObject::connect(menu, &QMenu::aboutToShow, action, [=] {
+            action->setEnabled(target->isEnabled());
+            action->setCheckable(target->isCheckable());
+            action->setChecked(target->isChecked());
+        });
+        QObject::connect(menu, &QMenu::aboutToHide, action, [action] { action->setEnabled(true); });
+    };
+    link(file, tr("打开场景包…"), openButton, QKeySequence::Open);
+    link(file, tr("导出当前图像…"), exportPng, QKeySequence("Ctrl+Shift+S"));
+    file->addSeparator();
+    file->addAction(tr("退出"), QKeySequence("Ctrl+Q"), this, &Window::close);
+    link(view, tr("整张场景"), all, QKeySequence("Ctrl+1"));
+    link(view, tr("适应窗口"), fit, QKeySequence("Ctrl+0"));
+    link(view, tr("实际像素"), one, QKeySequence("Ctrl+9"));
+    link(view, tr("放大"), controls->findChild<QPushButton *>("plus"), QKeySequence::ZoomIn);
+    link(view, tr("缩小"), controls->findChild<QPushButton *>("minus"), QKeySequence::ZoomOut);
+    view->addSeparator();
+    link(view, tr("资源侧栏"), toggle, QKeySequence("Ctrl+B"));
+    link(view, tr("预览诊断"), issues, QKeySequence("Ctrl+D"));
+    for (int i = 0; i < 2; ++i)
+        assets->addAction(i ? tr("浏览 TEX") : tr("浏览图层"), QKeySequence(i ? "Ctrl+3" : "Ctrl+2"),
+                          this, [this, i] {
+            toggle->setChecked(true);
+            tabs->setCurrentIndex(i);
+            (i ? entries : layers)->setFocus();
+        });
+    assets->addAction(tr("查找…"), QKeySequence::Find, this, [this] {
+        toggle->setChecked(true);
+        search->setFocus();
+        search->selectAll();
+    });
+    assets->addSeparator();
+    assets->addAction(tr("缓存设置"), this, [this] {
+        toggle->setChecked(true);
+        cacheButton->setChecked(true);
+        limit->setFocus();
+    });
+    link(assets, tr("清空缓存"), clear);
+    auto *group = new QActionGroup(this);
+    for (bool light : {false, true}) {
+        auto *action = themeMenu->addAction(light ? tr("浅灰") : tr("石墨灰"));
+        action->setCheckable(true);
+        group->addAction(action);
+        action->setChecked((theme.surface.lightness() > 128) == light);
+        connect(action, &QAction::triggered, this, [this, light] { setLook(light); });
+    }
 }
 
 void Window::choose()
@@ -233,13 +337,13 @@ void Window::choose()
 void Window::progress(bool active)
 {
     m_busy = active;
-    begin->setEnabled(!active);
+
     busyBar->setVisible(active);
     if (active) {
         completed = 0;
         elapsed = 0;
         busyBar->setRange(0, 0);
-        notice->setText(tr("正在打开并合成场景…"));
+
         timer->start();
     } else {
         timer->stop();
@@ -248,8 +352,8 @@ void Window::progress(bool active)
 
 void Window::resizeEvent(QResizeEvent *event)
 {
-    QWidget::resizeEvent(event);
-    const bool narrow = width() < panel->width() + 620;
+    QMainWindow::resizeEvent(event);
+    const bool narrow = width() < 810;
     if (narrow != compact) {
         compact = narrow;
         toggle->setChecked(!compact);
@@ -259,14 +363,8 @@ void Window::resizeEvent(QResizeEvent *event)
 
 void Window::responsive()
 {
-    const int available = width() - (toggle->isChecked() ? panel->width() : 0);
-    const int reserve = 365 + fontMetrics().horizontalAdvance("1920 × 1080    water.tex")
-                        + (step->isHidden() ? 0 : step->sizeHint().width() + unit->sizeHint().width() + 12);
-    const bool dense = available < reserve;
-    one->setVisible(!dense);
-    dimensions->setVisible(!dense);
-    openButton->setText(width() < 800 ? QString() : tr("  打开场景"));
-    if (!m_title.isEmpty()) title->setText(m_title);
+    slider->setVisible(width() >= 760);
+    dimensions->setVisible(width() >= 800 || !toggle->isChecked());
 }
 
 Window::~Window()
@@ -276,54 +374,25 @@ Window::~Window()
     thread.wait();
 }
 
-QWidget *Window::header()
-{
-    auto *w = new QWidget;
-    w->setObjectName("top");
-    auto *bar = row(w, 20, 12);
-    auto *logo = label();
-    logo->setPixmap(windowIcon().pixmap(32, 32));
-    bar->addWidget(logo);
-    bar->addWidget(label("WPE", "brand"));
-    bar->addSpacing(12);
-    bar->addWidget(label({}, "sep"));
-    bar->addSpacing(10);
-    auto *doc = label();
-    doc->setPixmap(theme.icon(Symbol::Document).pixmap(18, 18));
-    bar->addWidget(doc);
-    project = label({}, "project");
-    project->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    bar->addWidget(project, 1);
-    openButton = button(tr("  打开场景"), "open", tr("打开场景包  Ctrl+O"));
-    openButton->setIcon(theme.icon(Symbol::Folder));
-    connect(openButton, &QPushButton::clicked, this, &Window::choose);
-    exportPng = button(tr("  导出 PNG"), "export", tr("将当前预览导出为新的 PNG  Ctrl+Shift+S"));
-    exportPng->setShortcut(QKeySequence("Ctrl+Shift+S"));
-    exportPng->setIcon(theme.icon(Symbol::Export, theme.onAction));
-    connect(exportPng, &QPushButton::clicked, this, &Window::save);
-    bar->addWidget(openButton);
-    bar->addWidget(exportPng);
-    return w;
-}
-
 QWidget *Window::sidebar()
 {
     auto *w = new QWidget;
     w->setObjectName("rail");
     w->setAttribute(Qt::WA_StyledBackground);
-    w->setFixedWidth(qBound(286, fontMetrics().height() * 13, 340));
+
     auto *layout = new QVBoxLayout(w);
-    layout->setContentsMargins(16, 16, 16, 10);
-    layout->setSpacing(12);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
     all = button("  整张场景", "all", "返回整张场景  Ctrl+1");
     all->setCheckable(true);
     all->setIcon(theme.icon(Symbol::Stack, theme.accent));
-    all->setShortcut(QKeySequence("Ctrl+1"));
+
     connect(all, &QPushButton::clicked, this, [this] { select(nullptr); });
-    layout->addWidget(all);
+
     tabs = new QTabBar;
     tabs->setObjectName("tabs");
     tabs->setDrawBase(false);
+    tabs->setFocusPolicy(Qt::StrongFocus);
     tabs->setExpanding(true);
     tabs->addTab("图层");
     tabs->addTab("TEX");
@@ -334,13 +403,10 @@ QWidget *Window::sidebar()
     search->setClearButtonEnabled(true);
     search->setPlaceholderText("搜索图层   Ctrl+F");
     search->addAction(theme.icon(Symbol::Search), QLineEdit::LeadingPosition);
-    auto *find = new QShortcut(QKeySequence::Find, workspace);
-    connect(find, &QShortcut::activated, this, [this] {
-        toggle->setChecked(true);
-        search->setFocus();
-        search->selectAll();
-    });
-    layout->addWidget(search);
+    auto *searchRow = new QWidget;
+    row(searchRow, 6, 5)->addWidget(search);
+    layout->addWidget(searchRow);
+    layout->addWidget(all);
     layers = new QTreeWidget;
     entries = new QTreeWidget;
     layers->setObjectName("layers");
@@ -348,8 +414,15 @@ QWidget *Window::sidebar()
     for (auto *list : {layers, entries}) {
         list->setAccessibleName(list == layers ? "图层" : "TEX 贴图");
         list->setIndentation(16);
-        list->setHeaderHidden(true);
-        list->setIconSize({17, 17});
+        list->setColumnCount(2);
+        list->setHeaderLabels({list == layers ? tr("名称") : tr("文件"), list == layers ? tr("ID") : tr("大小")});
+        list->header()->setStretchLastSection(false);
+        list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        list->header()->setMinimumSectionSize(38);
+        list->headerItem()->setTextAlignment(1, Qt::AlignCenter);
+        list->setTextElideMode(Qt::ElideMiddle);
+        list->setIconSize({38, 23});
         list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list->setUniformRowHeights(true);
         list->setRootIsDecorated(list == layers);
@@ -375,8 +448,8 @@ QWidget *Window::sidebar()
     cacheRow->setObjectName("cacheRow");
     cacheRow->setAttribute(Qt::WA_StyledBackground);
     auto *cacheLayout = new QVBoxLayout(cacheRow);
-    cacheLayout->setContentsMargins(2, 8, 2, 6);
-    cacheLayout->setSpacing(5);
+    cacheLayout->setContentsMargins(6, 2, 6, 5);
+    cacheLayout->setSpacing(1);
     cacheButton = button(tr("贴图缓存"), "cache", tr("显示或隐藏缓存设置"));
     cacheButton->setIcon(theme.icon(Symbol::Memory));
     cacheButton->setCheckable(true);
@@ -415,83 +488,61 @@ QWidget *Window::toolbar()
 {
     auto *w = new QWidget;
     w->setObjectName("strip");
-    auto *bar = row(w, 14, 9);
-    toggle = button({}, "panel", tr("切换资源侧栏  Ctrl+B"));
-    toggle->setIcon(theme.icon(Symbol::Panel));
-    toggle->setCheckable(true);
-    toggle->setChecked(true);
-    toggle->setShortcut(QKeySequence("Ctrl+B"));
-    connect(toggle, &QPushButton::toggled, this, [this] { responsive(); });
-    bar->addWidget(toggle);
-    bar->addWidget(label({}, "sep"));
-    bar->addSpacing(5);
-    title = label("静态合成", "title");
+    auto *bar = row(w, 12, 4);
+    project = label(tr("未打开场景"), "project");
+    project->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title = label({}, "title");
     title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     dimensions = label();
-    bar->addWidget(title, 1);
+    bar->addWidget(project, 2);
+    bar->addWidget(label({}, "sep"));
+    bar->addWidget(title, 3);
     bar->addWidget(dimensions);
-    bar->addSpacing(8);
-    unit = label();
-    step = new QSpinBox;
-    step->setObjectName("step");
-    step->setKeyboardTracking(false);
-    step->setMinimumWidth(82);
-    bar->addWidget(unit);
-    bar->addWidget(step);
-    unit->hide();
-    step->hide();
-    connect(step, &QSpinBox::valueChanged, this, [this] { load(); });
-    controls = new QWidget;
-    controls->setObjectName("zoom");
-    auto *tools = row(controls, 0, 0);
-    tools->setSpacing(5);
-    auto *out = button({}, "minus", "缩小  Ctrl+-");
-    auto *in = button({}, "plus", "放大  Ctrl++");
-    out->setShortcut(QKeySequence::ZoomOut);
-    in->setShortcut(QKeySequence::ZoomIn);
-    out->setIcon(theme.icon(Symbol::Minus));
-    in->setIcon(theme.icon(Symbol::Plus));
-    scale = label("100%", "title");
-    scale->setMinimumWidth(fontMetrics().horizontalAdvance("3200%") + 4);
-    scale->setAlignment(Qt::AlignCenter);
-    one = button("1:1", "actual", "原始大小  Ctrl+9");
-    one->setShortcut(QKeySequence("Ctrl+9"));
-    fit = button("适应", "fit", "适应窗口  Ctrl+0");
-    fit->setCheckable(true);
-    fit->setIcon(theme.icon(Symbol::Fit, theme.accent));
-    fit->setShortcut(QKeySequence("Ctrl+0"));
-    tools->addWidget(out);
-    tools->addWidget(scale);
-    tools->addWidget(in);
-    tools->addSpacing(4);
-    tools->addWidget(one);
-    tools->addWidget(fit);
-    bar->addWidget(controls);
-    connect(out, &QPushButton::clicked, this, [this] { canvas->zoom(1 / 1.25); });
-    connect(in, &QPushButton::clicked, this, [this] { canvas->zoom(1.25); });
-    connect(one, &QPushButton::clicked, this, [this] { canvas->zoom(1, true); });
-    connect(fit, &QPushButton::clicked, canvas, &Canvas::fit);
-    canvas->zoomChanged = [this](int percent, bool active) {
-        scale->setText(QString::number(percent) + "%");
-        fit->setChecked(active);
-    };
     return w;
 }
 
 QWidget *Window::footer()
 {
     auto *w = new QWidget;
-    w->setObjectName("bottom");
-    auto *bar = row(w, 16, 4);
-    status = label({}, "status");
-    status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    bar->addWidget(status, 1);
-    issues = button(tr("诊断  0"), "issues", tr("展开或折叠诊断"));
-    issues->setIcon(theme.icon(Symbol::Info, theme.hint));
+    auto *bar = row(w, 0, 0);
+    issues = button(tr(" 诊断"), "issues", tr("展开或折叠诊断  Ctrl+D"));
     issues->setCheckable(true);
     issues->setEnabled(false);
     connect(issues, &QPushButton::toggled, problems, &QWidget::setVisible);
     bar->addWidget(issues);
+    bar->addWidget(label({}, "sep"));
+    controls = new QWidget;
+    controls->setObjectName("zoom");
+    auto *tools = row(controls, 0, 0);
+    tools->setSpacing(2);
+    auto *out = button({}, "minus", tr("缩小  Ctrl+-"));
+    auto *in = button({}, "plus", tr("放大  Ctrl++"));
+    out->setIconSize({16, 16});
+    in->setIconSize({16, 16});
+    scale = label("100%");
+    scale->setMinimumWidth(scale->fontMetrics().horizontalAdvance("3200%"));
+    scale->setAlignment(Qt::AlignCenter);
+    slider = new QSlider(Qt::Horizontal);
+    slider->setAccessibleName(tr("缩放比例"));
+    slider->setRange(-150, 100);
+    slider->setFixedWidth(132);
+    tools->addWidget(scale);
+    tools->addWidget(out);
+    tools->addWidget(slider);
+    tools->addWidget(in);
+    bar->addWidget(controls);
+    connect(out, &QPushButton::clicked, this, [this] { canvas->zoom(1 / 1.25); });
+    connect(in, &QPushButton::clicked, this, [this] { canvas->zoom(1.25); });
+    connect(slider, &QSlider::valueChanged, this, [this](int pos) {
+        canvas->zoom(std::exp2(pos / 20.), true);
+    });
+    canvas->zoomChanged = [this](int percent, bool active) {
+        const QSignalBlocker blocker(slider);
+        scale->setText(tr("%1%").arg(percent));
+        slider->setValue(qRound(std::log2(qMax(1, percent) / 100.) * 20));
+        slider->setAccessibleDescription(scale->text());
+        fit->setChecked(active);
+    };
     return w;
 }
 
@@ -516,6 +567,8 @@ void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
         item->setIcon(0, theme.icon(kind == "image" ? Symbol::Image : kind == "text" ? Symbol::Text
                               : kind == "group" ? Symbol::Group : Symbol::Dot));
         item->setData(0, Qt::UserRole, id);
+        item->setText(1, QString::number(id));
+        item->setTextAlignment(1, Qt::AlignCenter);
         items.insert(id, item);
     }
     for (const auto &v : nodes) {
@@ -532,6 +585,8 @@ void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
         item->setToolTip(0, entry);
         item->setIcon(0, theme.icon(Symbol::Image));
         item->setData(0, Qt::UserRole, entry);
+        item->setText(1, locale().formattedDataSize(v.toObject().value("bytes").toInteger(), 1));
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
     }
 }
 
@@ -587,7 +642,7 @@ void Window::load(const QString &path)
     const bool movie = m_preview.meta.value("codec") == "MP4";
     progress(true);
     if (!path.isEmpty()) {
-        panel->setEnabled(false);
+        panel->widget()->setEnabled(false);
         openButton->setEnabled(false);
         step->setEnabled(false);
         limit->setEnabled(false);
@@ -605,7 +660,11 @@ void Window::load(const QString &path)
                 renderer->textures.setLimit(mib);
                 reply.nodes = doc->tree().value("nodes").toArray();
                 reply.textures = renderer->textures.list();
-                reply.preview = renderer->scene(0, report);
+                reply.preview = renderer->scene(0, report, [&](qint64 id, const Preview &layer) {
+                    if (reply.thumbnails.size() < 1024)
+                        reply.thumbnails.insert(id, layer.pixels.scaled(96, 58, Qt::KeepAspectRatio,
+                                                                        Qt::FastTransformation));
+                });
                 worker->renderer = std::move(renderer);
                 worker->doc = std::move(doc);
                 reply.path = path;
@@ -623,13 +682,12 @@ void Window::load(const QString &path)
         QMetaObject::invokeMethod(this, [this, ticket, reply, path] {
             if (ticket != serial) return;
             progress(false);
-            panel->setEnabled(!reply.path.isEmpty() || !m_path.isEmpty());
+            panel->widget()->setEnabled(!reply.path.isEmpty() || !m_path.isEmpty());
             openButton->setEnabled(true);
             step->setEnabled(true);
             limit->setEnabled(true);
             if (!path.isEmpty() && !reply.error.isEmpty()) {
-                notice->setText(tr("无法打开场景。请选择有效的场景包。"));
-                notice->setToolTip(reply.error);
+
                 status->setText(tr("打开失败    ") + reply.error);
                 status->setToolTip(reply.error);
                 exportPng->setEnabled(!m_preview.pixels.isNull());
@@ -645,15 +703,20 @@ void Window::apply(Reply reply)
 {
     if (!reply.path.isEmpty()) {
         m_path = reply.path;
-        pages->setCurrentWidget(workspace);
+
         const QFileInfo file(m_path);
         const QString filename = file.fileName() == "scene.pkg" ? file.dir().dirName() + "  /  scene.pkg" : file.fileName();
         project->setText(filename);
+        setWindowTitle(filename + tr(" — WPE 壁纸编辑器"));
         all->setIcon(QIcon(QPixmap::fromImage(reply.preview.pixels.scaled(156, 90, Qt::KeepAspectRatio,
                                                                       Qt::SmoothTransformation))));
-        all->setIconSize({68, 38});
+        all->setIconSize({44, 26});
         project->setToolTip(m_path);
         populate(reply.nodes, reply.textures);
+        for (QTreeWidgetItemIterator i(layers); *i; ++i) {
+            const auto thumb = reply.thumbnails.value((*i)->data(0, Qt::UserRole).toLongLong());
+            if (!thumb.isNull()) (*i)->setIcon(0, thumbnail(thumb));
+        }
         m_id.reset();
         m_entry.clear();
         m_title = "静态合成";
@@ -665,6 +728,8 @@ void Window::apply(Reply reply)
     const bool composite = !m_id && m_entry.isEmpty();
     exportPng->setEnabled(ok);
     controls->setEnabled(ok);
+    one->setEnabled(ok);
+    fit->setEnabled(ok);
     title->setText(m_title);
     title->setToolTip(m_title);
     status->setToolTip({});
@@ -685,8 +750,7 @@ void Window::apply(Reply reply)
     issues->setAccessibleName(issues->text());
     if (ok && !composite) {
         auto *item = m_id ? layers->currentItem() : entries->currentItem();
-        if (item) item->setIcon(0, QIcon(QPixmap::fromImage(reply.preview.pixels.scaled(
-            56, 56, Qt::KeepAspectRatio, Qt::SmoothTransformation))));
+        if (item) item->setIcon(0, thumbnail(reply.preview.pixels));
     }
     if (problems->count() == 0) issues->setChecked(false);
     if (!ok) {

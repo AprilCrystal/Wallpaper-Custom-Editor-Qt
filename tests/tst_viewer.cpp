@@ -190,6 +190,8 @@ private slots:
         }
         gui::Window w(qEnvironmentVariableIsSet("WPE_TEST_LIGHT"));
         w.setAttribute(Qt::WA_DontShowOnScreen);
+        // Keep the reference size independent of the virtual Qt platform's screen.
+        w.resize(1280, 820);
         w.show();
         QTest::qWait(60);
         capture(w, "empty");
@@ -203,7 +205,7 @@ private slots:
         QVERIFY(QFontInfo(all->font()).pointSizeF() >= 11.5);
         auto *tabs = w.findChild<QTabBar *>("tabs");
         auto *search = w.findChild<QLineEdit *>("search");
-        QCOMPARE(all->nextInFocusChain(), tabs);
+        QCOMPARE(search->nextInFocusChain(), all);
         QCOMPARE(tabs->nextInFocusChain(), search);
         const auto *open = w.findChild<QPushButton *>("open");
         QCOMPARE(open->nextInFocusChain(), w.findChild<QPushButton *>("export"));
@@ -218,6 +220,9 @@ private slots:
         QVERIFY(canvas->transform().m11() > scale);
         w.findChild<QPushButton *>("fit")->click();
         QCOMPARE(canvas->transform().m11(), scale);
+        w.findChild<QPushButton *>("actual")->click();
+        QVERIFY(qAbs(canvas->transform().m11() * canvas->devicePixelRatioF() - 1) < .001);
+        w.findChild<QPushButton *>("fit")->click();
         capture(w, "scene");
         auto *cache = w.findChild<QPushButton *>("cache");
         cache->click();
@@ -257,6 +262,10 @@ private slots:
         QCOMPARE(w.image(), composite);
         w.findChild<QComboBox *>("limit")->setCurrentIndex(0);
         w.resize(740, 560);
+        QVERIFY(!layers->isVisible());
+        w.findChild<QPushButton *>("panel")->click();
+        QVERIFY(layers->isVisible());
+        w.findChild<QPushButton *>("panel")->click();
         capture(w, "compact");
     }
 

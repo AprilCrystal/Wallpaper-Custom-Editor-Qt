@@ -21,10 +21,17 @@ Canvas::Canvas(const Theme &theme) : m_checker(24, 24), m_theme(theme)
     m_item = m_scene.addPixmap({});
     m_item->setShapeMode(QGraphicsPixmapItem::BoundingRectShape);
     m_item->setTransformationMode(Qt::SmoothTransformation);
+    setLook(theme);
+}
+
+void Canvas::setLook(const Theme &theme)
+{
+    m_theme = theme;
     m_checker.fill(theme.tileA);
     QPainter tiles(&m_checker);
     tiles.fillRect(0, 0, 12, 12, theme.tileB);
     tiles.fillRect(12, 12, 12, 12, theme.tileB);
+    viewport()->update();
 }
 
 void Canvas::display(const QImage &image, const QString &message)
@@ -46,15 +53,15 @@ void Canvas::fit()
                             (viewport()->height() - 64.) / size.height());
     setTransform(QTransform::fromScale(qMax(.001, scale), qMax(.001, scale)));
     centerOn(m_item);
-    if (zoomChanged) zoomChanged(qRound(transform().m11() * 100), true);
+    if (zoomChanged) zoomChanged(qMax(1, qRound(transform().m11() * devicePixelRatioF() * 100)), true);
 }
 
 void Canvas::zoom(double factor, bool absolute)
 {
     if (m_item->pixmap().isNull()) return;
     m_fit = false;
-    const auto scale = qBound(.005, absolute ? factor : transform().m11() * factor, 32.);
-    setTransform(QTransform::fromScale(scale, scale));
+    const auto scale = qBound(.005, absolute ? factor : transform().m11() * factor * devicePixelRatioF(), 32.);
+    setTransform(QTransform::fromScale(scale / devicePixelRatioF(), scale / devicePixelRatioF()));
     if (zoomChanged) zoomChanged(qRound(scale * 100), false);
 }
 
@@ -76,12 +83,8 @@ void Canvas::drawBackground(QPainter *p, const QRectF &)
     p->save();
     p->resetTransform();
     p->fillRect(viewport()->rect(), m_theme.backdrop);
-    p->setPen(m_theme.grid);
-    for (int y = 12; y < height(); y += 24)
-        for (int x = 12; x < width(); x += 24)
-            p->drawPoint(x, y);
     if (!image.isEmpty()) {
-        p->setPen(m_theme.line);
+        p->setPen(m_theme.grid);
         p->drawRect(image.adjusted(-1, -1, 0, 0));
         p->fillRect(image, QBrush(m_checker));
     }

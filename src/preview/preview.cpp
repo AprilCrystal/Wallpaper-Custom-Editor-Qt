@@ -177,7 +177,7 @@ Preview Renderer::layer(qint64 id, int edge, int frame, int timeMs)
     return fit(std::move(p), edge);
 }
 
-Preview Renderer::scene(int edge, const std::function<void(int)> &progress)
+Preview Renderer::scene(int edge, const std::function<void(int)> &progress, const LayerObserver &onLayer)
 {
     const auto root = doc.get({}, "").toObject();
     const auto general = root.value("general").toObject();
@@ -237,6 +237,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress)
                 issue(issues, id, "effect-carrier");
                 continue;
             }
+            if (onLayer) onLayer(id, p);
             if (!solid) tint(p.pixels, color(obj.value("color")));
             const auto target = bounds(obj, p.pixels.size());
             painter.setWorldTransform(state.world);

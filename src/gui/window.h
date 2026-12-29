@@ -3,7 +3,7 @@
 #include "preview/preview.h"
 #include "theme.h"
 #include <QThread>
-#include <QWidget>
+#include <QMainWindow>
 #include <atomic>
 
 class QComboBox;
@@ -13,7 +13,8 @@ class QListWidget;
 class QPushButton;
 class QSpinBox;
 class QProgressBar;
-class QStackedWidget;
+class QDockWidget;
+class QSlider;
 class QTimer;
 class QTabBar;
 class QTreeWidget;
@@ -22,7 +23,7 @@ namespace wpe::gui {
 class Canvas;
 class Worker;
 struct Reply;
-class Window final : public QWidget {
+class Window final : public QMainWindow {
 public:
     explicit Window(bool light = false);
     ~Window() override;
@@ -44,11 +45,11 @@ private:
     void cache(int limit);
     void updateCache(const QJsonObject &state);
     void save();
-    QWidget *header();
+    void menus();
+    void setLook(bool light);
     QWidget *sidebar();
     QWidget *toolbar();
     QWidget *footer();
-    QWidget *welcome();
     void choose();
     void responsive();
     void progress(bool active);
@@ -67,12 +68,13 @@ private:
     QLineEdit *search;
     QTabBar *tabs;
     QListWidget *problems;
-    QPushButton *all, *exportPng, *fit, *issues, *openButton, *clear, *cacheButton, *toggle, *begin, *one;
+    QPushButton *all, *exportPng, *fit, *issues, *openButton, *clear, *cacheButton, *toggle, *one;
     QComboBox *limit;
-    QLabel *project, *title, *status, *scale, *unit, *dimensions, *notice, *noMatch;
+    QLabel *project, *title, *status, *scale, *unit, *dimensions, *noMatch;
     QSpinBox *step;
-    QWidget *panel, *controls, *settings, *workspace;
-    QStackedWidget *pages;
+    QDockWidget *panel;
+    QWidget *controls, *settings, *workspace;
+    QSlider *slider;
     QProgressBar *meter, *busyBar;
     QTimer *timer;
     int elapsed = 0;

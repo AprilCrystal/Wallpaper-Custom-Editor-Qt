@@ -8,6 +8,7 @@ namespace wpe::gui {
 class Canvas final : public QGraphicsView {
 public:
     explicit Canvas(const Theme &theme);
+    void setLook(const Theme &theme);
     void display(const QImage &image, const QString &message = {});
     void fit();
     void zoom(double factor, bool absolute = false);
