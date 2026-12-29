@@ -1,0 +1,1272 @@
+{
+  "method": "named-playInWindow-Windows.Graphics.Capture",
+  "delaySeconds": 1.75,
+  "packages": [
+    {
+      "sample": "S01",
+      "editedLayer": 34,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 64.19,
+        "variation": 1.04,
+        "coverMae": 27.31
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 64.18,
+        "variation": 1.54,
+        "coverMae": 26.98
+      },
+      "pairMae": 1.91
+    },
+    {
+      "sample": "S02",
+      "editedLayer": 13,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 30.22,
+        "variation": 2.88,
+        "coverMae": 16.54
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 30.3,
+        "variation": 2.68,
+        "coverMae": 16.9
+      },
+      "pairMae": 5.76
+    },
+    {
+      "sample": "S03",
+      "editedLayer": 211,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 35.96,
+        "variation": 0.74,
+        "coverMae": 20.68
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 35.94,
+        "variation": 0.79,
+        "coverMae": 21.34
+      },
+      "pairMae": 3.5
+    },
+    {
+      "sample": "S04",
+      "editedLayer": 13,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 49.05,
+        "variation": 0.36,
+        "coverMae": 21.15
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 49.07,
+        "variation": 0.43,
+        "coverMae": 21.27
+      },
+      "pairMae": 0.71
+    },
+    {
+      "sample": "S05",
+      "editedLayer": 13,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 42.83,
+        "variation": 1.9,
+        "coverMae": 16.7
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 43.64,
+        "variation": 1.31,
+        "coverMae": 17.17
+      },
+      "pairMae": 2.43
+    },
+    {
+      "sample": "S06",
+      "editedLayer": 62,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 44.65,
+        "variation": 1.34,
+        "coverMae": 16.93
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 42.01,
+        "variation": 2.71,
+        "coverMae": 14.83
+      },
+      "pairMae": 6.57
+    },
+    {
+      "sample": "S07",
+      "editedLayer": 27,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 46.75,
+        "variation": 5.07,
+        "coverMae": 20.75
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 47.31,
+        "variation": 4.24,
+        "coverMae": 19.83
+      },
+      "pairMae": 3.77
+    },
+    {
+      "sample": "S08",
+      "editedLayer": 21,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 28.92,
+        "variation": 0.13,
+        "coverMae": 53.03
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 28.38,
+        "variation": 0.37,
+        "coverMae": 52.51
+      },
+      "pairMae": 0.59
+    },
+    {
+      "sample": "S09",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 40.54,
+        "variation": 0.17,
+        "coverMae": 21.65
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 40.63,
+        "variation": 0.22,
+        "coverMae": 21.51
+      },
+      "pairMae": 0.59
+    },
+    {
+      "sample": "S10",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 46.55,
+        "variation": 0.45,
+        "coverMae": 23.92
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 46.48,
+        "variation": 0.52,
+        "coverMae": 23.7
+      },
+      "pairMae": 0.7
+    },
+    {
+      "sample": "S11",
+      "editedLayer": 372,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 62.5,
+        "variation": 0.98,
+        "coverMae": 22.84
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 61.79,
+        "variation": 0.69,
+        "coverMae": 22.43
+      },
+      "pairMae": 3.97
+    },
+    {
+      "sample": "S12",
+      "editedLayer": 2049,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 48.8,
+        "variation": 1.69,
+        "coverMae": 25.56
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 47.85,
+        "variation": 3.02,
+        "coverMae": 24.34
+      },
+      "pairMae": 4.23
+    },
+    {
+      "sample": "S13",
+      "editedLayer": 417,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 46.53,
+        "variation": 1.53,
+        "coverMae": 34.32
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 46.19,
+        "variation": 1.41,
+        "coverMae": 33.96
+      },
+      "pairMae": 1.33
+    },
+    {
+      "sample": "S14",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 59.9,
+        "variation": 1.99,
+        "coverMae": 38.45
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 59.9,
+        "variation": 2.13,
+        "coverMae": 38.73
+      },
+      "pairMae": 3.61
+    },
+    {
+      "sample": "S15",
+      "editedLayer": 1166,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 34.54,
+        "variation": 6.29,
+        "coverMae": 119.82
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 34.0,
+        "variation": 2.43,
+        "coverMae": 121.43
+      },
+      "pairMae": 8.58
+    },
+    {
+      "sample": "S16",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 67.68,
+        "variation": 0.05,
+        "coverMae": 14.84
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 67.71,
+        "variation": 0.18,
+        "coverMae": 14.98
+      },
+      "pairMae": 0.37
+    },
+    {
+      "sample": "S17",
+      "editedLayer": 209,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 33.65,
+        "variation": 1.4,
+        "coverMae": 40.96
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 33.43,
+        "variation": 0.34,
+        "coverMae": 40.83
+      },
+      "pairMae": 1.98
+    },
+    {
+      "sample": "S18",
+      "editedLayer": 278,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 55.28,
+        "variation": 5.58,
+        "coverMae": 30.74
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 54.97,
+        "variation": 4.69,
+        "coverMae": 30.75
+      },
+      "pairMae": 0.6
+    },
+    {
+      "sample": "S19",
+      "editedLayer": 332,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 52.34,
+        "variation": 1.25,
+        "coverMae": 26.7
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 51.26,
+        "variation": 1.2,
+        "coverMae": 25.89
+      },
+      "pairMae": 2.6
+    },
+    {
+      "sample": "S20",
+      "editedLayer": 1205,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 62.83,
+        "variation": 0.5,
+        "coverMae": 32.69
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 63.02,
+        "variation": 0.38,
+        "coverMae": 32.75
+      },
+      "pairMae": 0.49
+    },
+    {
+      "sample": "S21",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 50.79,
+        "variation": 6.5,
+        "coverMae": 23.87
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 48.51,
+        "variation": 3.39,
+        "coverMae": 21.75
+      },
+      "pairMae": 8.77
+    },
+    {
+      "sample": "S22",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 50.81,
+        "variation": 1.38,
+        "coverMae": 20.71
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 50.34,
+        "variation": 0.25,
+        "coverMae": 20.72
+      },
+      "pairMae": 1.38
+    },
+    {
+      "sample": "S23",
+      "editedLayer": 229,
+      "dx": 720,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 56.02,
+        "variation": 1.77,
+        "coverMae": 82.97
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 56.63,
+        "variation": 83.85,
+        "coverMae": 83.85
+      },
+      "pairMae": 4.67
+    },
+    {
+      "sample": "S24",
+      "editedLayer": 131,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 45.8,
+        "variation": 9.01,
+        "coverMae": 38.88
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 47.44,
+        "variation": 4.24,
+        "coverMae": 40.89
+      },
+      "pairMae": 16.11
+    },
+    {
+      "sample": "S25",
+      "editedLayer": 346,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 23.44,
+        "variation": 21.89,
+        "coverMae": 57.02
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 39.48,
+        "variation": 31.31,
+        "coverMae": 70.8
+      },
+      "pairMae": 38.61
+    },
+    {
+      "sample": "S26",
+      "editedLayer": 1210,
+      "dx": 610,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 50.89,
+        "variation": 2.28,
+        "coverMae": 155.44
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 5,
+        "contrast": 50.6,
+        "variation": 99.87,
+        "coverMae": 155.13
+      },
+      "pairMae": 3.83
+    },
+    {
+      "sample": "S27",
+      "editedLayer": 10859,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 43.38,
+        "variation": 1.12,
+        "coverMae": 24.16
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 42.84,
+        "variation": 1.67,
+        "coverMae": 24.97
+      },
+      "pairMae": 2.8
+    },
+    {
+      "sample": "S28",
+      "editedLayer": 16,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 59.19,
+        "variation": 1.14,
+        "coverMae": 18.53
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 59.25,
+        "variation": 1.07,
+        "coverMae": 18.78
+      },
+      "pairMae": 2.02
+    },
+    {
+      "sample": "S29",
+      "editedLayer": 226,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 55.46,
+        "variation": 97.07,
+        "coverMae": 76.09
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 55.88,
+        "variation": 97.59,
+        "coverMae": 75.85
+      },
+      "pairMae": 1.65
+    },
+    {
+      "sample": "S30",
+      "editedLayer": 149,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 24.89,
+        "variation": 1.26,
+        "coverMae": 36.79
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 24.01,
+        "variation": 1.27,
+        "coverMae": 37.23
+      },
+      "pairMae": 4.23
+    },
+    {
+      "sample": "S31",
+      "editedLayer": 314,
+      "dx": 30,
+      "packed": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 34.42,
+        "variation": 0.66,
+        "coverMae": 8.82
+      },
+      "loose": {
+        "window": true,
+        "size": [
+          644,
+          407
+        ],
+        "frames": 4,
+        "contrast": 34.62,
+        "variation": 0.81,
+        "coverMae": 8.72
+      },
+      "pairMae": 0.99
+    }
+  ],
+  "windows": 62,
+  "nonuniform": 62,
+  "totalFrames": 249,
+  "payloadAndCoverIdenticalPairs": 31,
+  "extendedDelay": {
+    "method": "named-playInWindow-Windows.Graphics.Capture",
+    "delaySeconds": 5.0,
+    "packages": [
+      {
+        "sample": "S23",
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 64.53,
+          "variation": 2.98,
+          "coverMae": 66.99
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 62.07,
+          "variation": 1.84,
+          "coverMae": 78.74
+        },
+        "pairMae": 15.3
+      },
+      {
+        "sample": "S24",
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 47.03,
+          "variation": 5.42,
+          "coverMae": 39.13
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 47.23,
+          "variation": 6.21,
+          "coverMae": 38.61
+        },
+        "pairMae": 9.18
+      },
+      {
+        "sample": "S25",
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 44.72,
+          "variation": 20.43,
+          "coverMae": 52.87
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 55.45,
+          "variation": 7.37,
+          "coverMae": 34.92
+        },
+        "pairMae": 54.23
+      }
+    ],
+    "windows": 6,
+    "nonuniform": 6
+  },
+  "seriesComparison": {
+    "method": "named-playInWindow-Windows.Graphics.Capture",
+    "delaySeconds": 2.0,
+    "packages": [
+      {
+        "sample": "S25",
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 80,
+          "contrast": 52.73,
+          "variation": 50.86,
+          "coverMae": 23.46
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 80,
+          "contrast": 56.16,
+          "variation": 66.0,
+          "coverMae": 30.23
+        },
+        "pairMae": 30.11,
+        "seriesMae": {
+          "sameIndex": {
+            "min": 16.83,
+            "median": 37.6,
+            "max": 56.21
+          },
+          "closestLoose": {
+            "min": 0,
+            "median": 3.09,
+            "max": 30.11
+          },
+          "closestPacked": {
+            "min": 0,
+            "median": 3.05,
+            "max": 36.89
+          }
+        }
+      }
+    ],
+    "windows": 2,
+    "nonuniform": 2
+  },
+  "offsetComparison": {
+    "method": "named-playInWindow-Windows.Graphics.Capture",
+    "delaySeconds": 2.0,
+    "packages": [
+      {
+        "sample": "S25",
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 80,
+          "contrast": 45.51,
+          "variation": 45.73,
+          "coverMae": 30.09
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 80,
+          "contrast": 41.16,
+          "variation": 48.4,
+          "coverMae": 36.72
+        },
+        "pairMae": 9.77,
+        "seriesMae": {
+          "sameIndex": {
+            "min": 0,
+            "median": 4.78,
+            "max": 14.78
+          },
+          "closestLoose": {
+            "min": 0,
+            "median": 3.98,
+            "max": 14.19
+          },
+          "closestPacked": {
+            "min": 0,
+            "median": 3.65,
+            "max": 14.12
+          },
+          "looseOffset": 0,
+          "overlap": 80,
+          "shifted": {
+            "min": 0,
+            "median": 4.78,
+            "max": 14.78
+          }
+        }
+      }
+    ],
+    "windows": 2,
+    "nonuniform": 2
+  },
+  "repeatComparison": {
+    "method": "named-playInWindow-Windows.Graphics.Capture",
+    "delaySeconds": 3.0,
+    "packages": [
+      {
+        "sample": "S25",
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 38.06,
+          "variation": 17.6,
+          "coverMae": 64.77
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 32.56,
+          "variation": 17.8,
+          "coverMae": 57.0
+        },
+        "pairMae": 32.07,
+        "additionalRuns": [
+          {
+            "packed": {
+              "window": true,
+              "size": [
+                644,
+                407
+              ],
+              "frames": 4,
+              "contrast": 38.83,
+              "variation": 20.94
+            },
+            "loose": {
+              "window": true,
+              "size": [
+                644,
+                407
+              ],
+              "frames": 4,
+              "contrast": 28.51,
+              "variation": 22.43
+            }
+          },
+          {
+            "packed": {
+              "window": true,
+              "size": [
+                644,
+                407
+              ],
+              "frames": 4,
+              "contrast": 36.09,
+              "variation": 16.55
+            },
+            "loose": {
+              "window": true,
+              "size": [
+                644,
+                407
+              ],
+              "frames": 4,
+              "contrast": 26.32,
+              "variation": 21.57
+            }
+          }
+        ],
+        "withinMae": {
+          "packed": [
+            4.76,
+            16.23,
+            18.59
+          ],
+          "loose": [
+            29.37,
+            27.38,
+            18.62
+          ]
+        },
+        "crossMae": [
+          32.07,
+          34.03,
+          36.57,
+          31.72,
+          34.72,
+          37.25,
+          33.34,
+          31.26,
+          33.23
+        ]
+      }
+    ],
+    "windows": 6,
+    "nonuniform": 6
+  },
+  "controlComparison": {
+    "method": "named-playInWindow-Windows.Graphics.Capture",
+    "delaySeconds": 3.0,
+    "packages": [
+      {
+        "sample": "S09",
+        "control": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 40.53,
+          "variation": 0.27,
+          "coverMae": 21.86
+        },
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 42.47,
+          "variation": 0.28,
+          "coverMae": 20.73
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 42.36,
+          "variation": 0.24,
+          "coverMae": 20.73
+        },
+        "pairMae": 1.08,
+        "controlMae": {
+          "packed": 23.37,
+          "loose": 23.47
+        },
+        "editedLayer": 16,
+        "dx": 180,
+        "dy": 0
+      },
+      {
+        "sample": "S16",
+        "control": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 67.28,
+          "variation": 0.2,
+          "coverMae": 15.09
+        },
+        "packed": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 68.15,
+          "variation": 0.28,
+          "coverMae": 14.95
+        },
+        "loose": {
+          "window": true,
+          "size": [
+            644,
+            407
+          ],
+          "frames": 4,
+          "contrast": 68.15,
+          "variation": 0.28,
+          "coverMae": 14.95
+        },
+        "pairMae": 0.0,
+        "controlMae": {
+          "packed": 23.73,
+          "loose": 23.72
+        },
+        "editedLayer": 16,
+        "dx": 180,
+        "dy": 0
+      }
+    ],
+    "windows": 6,
+    "nonuniform": 6
+  }
+}
