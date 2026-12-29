@@ -29,6 +29,9 @@ public:
     qint64 dataStart() const { return m_dataStart; }
 
     void copyEntry(const QString &path, QIODevice &destination);
+    QByteArray readEntry(const QString &path, qint64 limit);
+    // Save one edited entry to a new archive; stream every other entry verbatim.
+    void saveWithEntry(const QString &path, const QByteArray &content, const QString &newFile);
     void extract(const QString &path, const QString &newFile);
     // Creates newDirectory/{wpe-package.json,files/} as one publication.
     void unpack(const QString &newDirectory);
@@ -43,5 +46,6 @@ private:
 
 // The manifest supplies version and order only. Sizes are read from files/.
 void pack(const QString &workspace, const QString &newFile);
+void checkInputFile(const QString &file);
 
 } // namespace wpe::pkg

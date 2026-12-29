@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+
+#include "pkg/archive.h"
+#include "jsonedit.h"
+
+#include <QAbstractItemModel>
+#include <QHash>
+#include <QJsonArray>
+#include <QSet>
+#include <QTemporaryDir>
+#include <QUndoStack>
+#include <memory>
+#include <optional>
+
+namespace wpe::scene {
+using ObjectId = std::optional<qint64>;
+
+// Model indexes carry the original objects[] index, never a mutable display row.
+// A missing ID selects the scene root instead of a particular layer.
+class Document final : public QAbstractItemModel {
+public:
+    enum Role { IdRole = Qt::UserRole + 1, OrderRole, KindRole };
+    explicit Document(const QString &source, const QString &project = {});
+
+    QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
+    QModelIndex parent(const QModelIndex &child) const override;
+    int rowCount(const QModelIndex &parent = {}) const override;
+    int columnCount(const QModelIndex & = {}) const override { return 1; }
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+
+    QJsonObject status() const;
+    QJsonObject tree() const;
+    QJsonObject controls() const;
+    QJsonValue get(ObjectId id, const QString &pointer) const;
+    QJsonArray bindings(ObjectId id = {}) const;
+    void set(ObjectId id, const QString &pointer, const QJsonValue &value);
+    void bind(ObjectId id, const QString &pointer, const QJsonValue &user);
+    void undo();
+    void redo();
+    void save(const QString &newPackage);
+    bool dirty() const { return !m_history.isClean(); }
+
+private:
+    struct Node {
+        qint64 id;
+        int parent = -1;
+        int row = -1;
+        QList<int> children;
+    };
+    class Edit;
+    void buildTree();
+    int order(qint64 id) const;
+    QJsonObject layer(int i) const;
+    QModelIndex modelIndex(int i) const;
+    QStringList resolve(ObjectId id, const QString &pointer, bool edit = false) const;
+    void change(const QStringList &path, const QJsonValue &value, const QString &label);
+    void apply(const json::Patch &patch, bool forward, int layer);
+
+    std::unique_ptr<QTemporaryDir> m_workspace;
+    std::unique_ptr<pkg::Archive> m_archive;
+    QByteArray m_raw;
+    QJsonObject m_scene;
+    std::optional<QJsonObject> m_project;
+    QList<Node> m_nodes;
+    QHash<qint64, int> m_order;
+    QList<int> m_roots;
+    QUndoStack m_history;
+};
+} // namespace wpe::scene

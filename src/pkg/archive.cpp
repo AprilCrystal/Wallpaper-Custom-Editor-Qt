@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "archive.h"
 
+#include <QBuffer>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -11,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QtEndian>
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -178,6 +180,20 @@ void writeString(QIODevice &out, const QString &text)
     writeBytes(out, bytes.constData(), bytes.size());
 }
 
+void writeIndex(QIODevice &out, const QString &version, const QList<Entry> &entries)
+{
+    writeString(out, version);
+    write32(out, quint32(entries.size()));
+    qint64 offset = 0;
+    for (const auto &entry : entries) {
+        check(offset + entry.size <= MaxPayload, "PKG payload exceeds 32-bit limit");
+        writeString(out, entry.path);
+        write32(out, quint32(offset));
+        write32(out, entry.size);
+        offset += entry.size;
+    }
+}
+
 void checkRegularFile(const QString &name)
 {
     const QFileInfo info(name);
@@ -234,6 +250,12 @@ QString assetPath(const QDir &files, const QString &path)
 }
 } // namespace
 
+void checkInputFile(const QString &file)
+{
+    checkDirectory(QFileInfo(file).absolutePath());
+    checkRegularFile(file);
+}
+
 Archive::Archive(const QString &fileName) : m_file(fileName)
 {
     if (!m_file.open(QIODevice::ReadOnly))
@@ -272,6 +294,38 @@ void Archive::copyEntry(const QString &path, QIODevice &destination)
             return copy(entry, destination);
     }
     throw Error("Entry not found: " + path);
+}
+
+QByteArray Archive::readEntry(const QString &path, qint64 limit)
+{
+    for (const auto &entry : std::as_const(m_entries)) {
+        if (entry.path != path)
+            continue;
+        check(entry.size <= limit, "Entry too large: " + path);
+        QBuffer result;
+        result.open(QIODevice::WriteOnly);
+        copy(entry, result);
+        return result.data();
+    }
+    throw Error("Entry not found: " + path);
+}
+
+void Archive::saveWithEntry(const QString &path, const QByteArray &content, const QString &newFile)
+{
+    check(content.size() <= MaxPayload, "Replacement too large");
+    auto output = m_entries;
+    auto it = std::find_if(output.begin(), output.end(), [&](const Entry &e) { return e.path == path; });
+    check(it != output.end(), "Entry not found: " + path);
+    it->size = quint32(content.size());
+    publishFile(newFile, [&](QIODevice &out) {
+        writeIndex(out, m_version, output);
+        for (const auto &entry : std::as_const(m_entries)) {
+            if (entry.path == path)
+                writeBytes(out, content.constData(), content.size());
+            else
+                copy(entry, out);
+        }
+    });
 }
 
 void Archive::extract(const QString &path, const QString &newFile)
@@ -328,13 +382,7 @@ void pack(const QString &workspace, const QString &newFile)
         next += size;
     }
     publishFile(newFile, [&](QIODevice &out) {
-        writeString(out, version);
-        write32(out, quint32(entries.size()));
-        for (const auto &entry : std::as_const(entries)) {
-            writeString(out, entry.path);
-            write32(out, entry.offset);
-            write32(out, entry.size);
-        }
+        writeIndex(out, version, entries);
         for (const auto &entry : std::as_const(entries)) {
             QFile input(assetPath(files, entry.path));
             openInput(input);

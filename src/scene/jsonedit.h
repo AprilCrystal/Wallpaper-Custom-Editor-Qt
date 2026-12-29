@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+
+#include <QJsonObject>
+#include <QStringList>
+
+namespace wpe::scene::json {
+QJsonObject object(const QByteArray &raw, const QString &label);
+QStringList splitPointer(const QString &pointer);
+QString escape(QString token);
+QJsonValue at(QJsonValue root, const QStringList &path);
+struct Patch {
+    qsizetype offset;
+    QByteArray before;
+    QByteArray after;
+};
+Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonValue &value);
+} // namespace wpe::scene::json
