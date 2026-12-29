@@ -42,6 +42,9 @@ public:
     void undo();
     void redo();
     void save(const QString &newPackage);
+    // Publish a separate project without changing this document's save point.
+    QJsonObject exportProject(const QString &newDirectory, const QString &format,
+                              const QString &title, const QByteArray &previewPng = {});
     bool dirty() const { return !m_history.isClean(); }
     pkg::Archive &assets() const { return *m_archive; }
 
@@ -65,6 +68,7 @@ private:
 
     std::unique_ptr<QTemporaryDir> m_workspace;
     std::unique_ptr<pkg::Archive> m_archive;
+    QString m_inputDirectory;
     QByteArray m_raw;
     QJsonObject m_scene;
     std::optional<QJsonObject> m_project;

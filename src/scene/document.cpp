@@ -60,25 +60,36 @@ void checkVector(const QString &field, const QJsonValue &old, const QJsonValue &
 Document::Document(const QString &source, const QString &project)
 {
     const QFileInfo input(source);
+    const bool directory = input.isDir();
+    const bool descriptor = !directory && input.fileName().compare("project.json", Qt::CaseInsensitive) == 0;
     QString package = input.absoluteFilePath();
-    const QDir base = input.isDir() ? QDir(package) : input.absoluteDir();
-    if (input.isDir()) {
-        // Snapshot through the validated PKG workspace reader. The temporary
-        // directory outlives the archive handle and is removed on close.
-        m_workspace = std::make_unique<QTemporaryDir>();
-        if (!m_workspace->isValid())
-            throw Error(m_workspace->errorString());
-        package = m_workspace->filePath("snapshot.pkg");
-        pkg::pack(input.absoluteFilePath(), package);
-    } else {
-        pkg::checkInputFile(package);
+    const QDir base = directory ? QDir(package) : input.absoluteDir();
+    const auto descriptorPath = descriptor ? package : base.filePath("project.json");
+    if (directory || descriptor) {
+        if (descriptor) pkg::checkInputFile(descriptorPath);
+        // Never resolve metadata's "file" or "preview" against the host.
+        // Both supported manifest layouts are snapshotted through pkg::pack.
+        const QFileInfo manifest(base.filePath("wpe-package.json"));
+        if (manifest.exists() || manifest.isSymLink()) {
+            m_workspace = std::make_unique<QTemporaryDir>();
+            if (!m_workspace->isValid())
+                throw Error(m_workspace->errorString());
+            package = m_workspace->filePath("snapshot.pkg");
+            pkg::pack(base.absolutePath(), package);
+        } else {
+            pkg::checkInputFile(descriptorPath);
+            package = base.filePath("scene.pkg");
+        }
+        m_inputDirectory = base.canonicalPath();
+        if (m_inputDirectory.isEmpty()) throw Error("Invalid input directory");
     }
+    pkg::checkInputFile(package);
     m_archive = std::make_unique<pkg::Archive>(package);
     m_raw = m_archive->readEntry(SceneFile, MaxDocument);
     m_scene = json::object(m_raw, SceneFile);
     buildTree();
 
-    const QString meta = project.isEmpty() ? base.filePath("project.json") : project;
+    const QString meta = project.isEmpty() ? descriptorPath : project;
     if (!project.isEmpty() || QFileInfo::exists(meta)) {
         pkg::checkInputFile(meta);
         QFile file(meta);
@@ -436,5 +447,30 @@ void Document::save(const QString &newPackage)
 {
     m_archive->saveWithEntry(SceneFile, m_raw, newPackage);
     m_history.setClean();
+}
+
+QJsonObject Document::exportProject(const QString &newDirectory, const QString &format,
+                                    const QString &title, const QByteArray &previewPng)
+{
+    if (format != "packed" && format != "loose") throw Error("Expected packed or loose project");
+    const auto requested = title.isEmpty() ? QFileInfo(newDirectory).fileName() : title;
+    const auto name = requested.trimmed();
+    if (name.isEmpty() || std::any_of(requested.cbegin(), requested.cend(), [](QChar ch) {
+            return ch.category() == QChar::Other_Control;
+        }))
+        throw Error("Expected a non-blank project title without control characters");
+
+    QJsonObject metadata{{"type", "scene"}, {"file", SceneFile}, {"title", name}, {"general", QJsonObject{}}};
+    if (m_project) {
+        for (auto key : {"general", "version", "contentrating", "ratingsex", "ratingviolence", "tags"})
+            if (m_project->contains(key)) metadata.insert(key, m_project->value(key));
+    }
+    const bool preview = !previewPng.isEmpty(), packed = format == "packed";
+    if (preview) metadata.insert("preview", "preview.png");
+    const auto bytes = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
+    if (bytes.size() > MaxDocument) throw Error("Exported project metadata too large");
+    m_archive->publishProject(newDirectory, m_inputDirectory, packed, bytes, m_raw, previewPng);
+    return {{"format", format}, {"title", name}, {"files", m_archive->entries().size()},
+            {"preview", preview}, {"project", "project.json"}, {"entry", packed ? "scene.pkg" : "scene.json"}};
 }
 } // namespace wpe::scene

@@ -10,6 +10,13 @@ using scene::Document;
 
 #include "scene_sample.h"
 
+static QByteArray readBytes(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) throw pkg::Error(file.errorString());
+    return file.readAll();
+}
+
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
@@ -120,6 +127,107 @@ private slots:
         doc.undo();
         doc.undo();
         QVERIFY(!doc.dirty());
+    }
+
+    void independentProject_data()
+    {
+        QTest::addColumn<QString>("format");
+        QTest::newRow("packed") << QString("packed");
+        QTest::newRow("loose") << QString("loose");
+    }
+
+    void independentProject()
+    {
+        QFETCH(QString, format);
+        const bool packed = format == "packed";
+        Sample sample;
+        const QJsonObject general{{"properties", QJsonObject{{"flag", QJsonObject{{"type", "bool"}}}}},
+                                  {"extra", QJsonArray{1, "keep", true}}};
+        QJsonObject expected{{"general", general}, {"version", 9}, {"contentrating", "Everyone"},
+                             {"ratingsex", 1}, {"ratingviolence", 2}, {"tags", QJsonArray{"Cloud"}}};
+        auto source = expected;
+        for (auto key : {"type", "file", "title", "preview", "description", "workshopid", "author", "unknown"})
+            source.insert(key, "../do-not-use");
+        put(sample.project, QJsonDocument(source).toJson());
+        Document doc(sample.pkg);
+        doc.set(4, "/name", "renamed");
+        doc.set(9, "/visible", false);
+        doc.undo();
+        const auto status = doc.status();
+        QVERIFY(doc.dirty() && status.value("canRedo").toBool());
+        const auto output = sample.tmp.filePath("独立项目");
+        const auto png = QByteArray::fromBase64(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
+        const auto result = doc.exportProject(output, format, "  云层  ", png);
+        const QJsonObject response{{"format", format}, {"title", "云层"}, {"files", 2}, {"preview", true},
+                                   {"project", "project.json"}, {"entry", packed ? "scene.pkg" : "scene.json"}};
+        QCOMPARE(result, response);
+        QCOMPARE(doc.status(), status);
+        QCOMPARE(readBytes(output + "/preview.png"), png);
+        expected.insert("type", "scene");
+        expected.insert("file", "scene.json");
+        expected.insert("title", "云层");
+        expected.insert("preview", "preview.png");
+        const auto descriptor = output + "/project.json";
+        QCOMPARE(QJsonDocument::fromJson(readBytes(descriptor)).object(), expected);
+        const auto bytes = QByteArray(Scene).replace("\"root\"", "\"renamed\"");
+        QCOMPARE(QFileInfo::exists(output + "/scene.pkg"), packed);
+        QCOMPARE(QFileInfo::exists(output + "/wpe-package.json"), !packed);
+        QCOMPARE(QFileInfo::exists(output + "/scene.json"), !packed);
+        QVERIFY(!QFileInfo::exists(output + "/files"));
+        if (!packed) {
+            QCOMPARE(readBytes(output + "/scene.json"), bytes);
+            QCOMPARE(readBytes(output + "/keep.bin"), QByteArray("\0X", 2));
+        }
+        for (const auto &input : {output, descriptor}) {
+            Document reopened(input);
+            QVERIFY(!reopened.dirty());
+            QCOMPARE(reopened.get({}, ""), doc.get({}, ""));
+            QCOMPARE(reopened.controls(), doc.controls());
+            QCOMPARE(reopened.assets().version(), "PKGV0021");
+            QCOMPARE(reopened.assets().entries().at(1).path, "keep.bin");
+            QCOMPARE(reopened.assets().readEntry("scene.json", 10000), bytes);
+            QCOMPARE(reopened.assets().readEntry("keep.bin", 2), QByteArray("\0X", 2));
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, reopened.exportProject(output + "/nested", format, {}));
+            QVERIFY(!QFileInfo::exists(output + "/nested"));
+        }
+        Document copy(descriptor);
+        const auto second = sample.tmp.filePath("second");
+        const auto again = copy.exportProject(second, packed ? "loose" : "packed", {});
+        QCOMPARE(again.value("title").toString(), "second");
+        QVERIFY(!again.value("preview").toBool());
+        QVERIFY(!QFileInfo::exists(second + "/preview.png"));
+        expected.remove("preview");
+        expected.insert("title", "second");
+        QCOMPARE(QJsonDocument::fromJson(readBytes(second + "/project.json")).object(), expected);
+        QCOMPARE(Document(second).get({}, ""), doc.get({}, ""));
+        QVERIFY(!copy.dirty());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.exportProject(output, format, "duplicate"));
+        QCOMPARE(doc.status(), status);
+        doc.redo();
+        QCOMPARE(doc.get(9, "/visible/value").toBool(), false);
+        QCOMPARE(pkg::Archive(sample.pkg).readEntry("scene.json", 10000), Scene);
+        QCOMPARE(QJsonDocument::fromJson(readBytes(sample.project)).object(), source);
+    }
+
+    void projectValidation()
+    {
+        Sample sample(Scene, false);
+        Document doc(sample.pkg);
+        const auto output = sample.tmp.filePath("new");
+        const auto before = doc.status();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.exportProject(output, "invalid", "valid"));
+        for (const auto &title : {QString("  "), QString("  \nname"), QString("a\tb"), QString::fromLatin1("a\0b", 3)})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.exportProject(output, "packed", title));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, doc.exportProject(sample.tmp.filePath("missing/new"), "loose", {}));
+        Document workspace(sample.tmp.path());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, workspace.exportProject(output, "packed", {}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error, workspace.exportProject(sample.tmp.filePath("files/nested"), "loose", {}));
+        QVERIFY(!QFileInfo::exists(output));
+        doc.exportProject(output, "loose", {});
+        const QJsonObject expected{{"file", "scene.json"}, {"type", "scene"}, {"title", "new"}, {"general", QJsonObject{}}};
+        QCOMPARE(QJsonDocument::fromJson(readBytes(output + "/project.json")).object(), expected);
+        QCOMPARE(doc.status(), before);
     }
 
     void atomicLayerProperties()

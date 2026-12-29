@@ -36,16 +36,22 @@ public:
     void extract(const QString &path, const QString &newFile);
     // Creates newDirectory/{wpe-package.json,files/} as one publication.
     void unpack(const QString &newDirectory);
+    // Stage and publish a complete project. The scene replaces the indexed
+    // scene.json, every other entry is streamed unchanged.
+    void publishProject(const QString &newDirectory, const QString &inputDirectory, bool packed,
+                        const QByteArray &project, const QByteArray &scene, const QByteArray &previewPng);
 
 private:
     void copy(const Entry &entry, QIODevice &destination);
+    void writeWorkspace(const QString &directory, const QByteArray *looseScene);
     QFile m_file;
     QString m_version;
     QList<Entry> m_entries;
     qint64 m_dataStart = 0;
 };
 
-// The manifest supplies version and order only. Sizes are read from files/.
+// The format fixes the base directory to files/ (workspace) or . (loose
+// project). The manifest supplies version and order, never a caller-defined root.
 void pack(const QString &workspace, const QString &newFile);
 void checkInputFile(const QString &file);
 void writeNewFile(const QString &path, const QByteArray &data);

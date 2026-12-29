@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <filesystem>
 
 using namespace wpe::pkg;
 
@@ -178,6 +179,74 @@ private slots:
         QVERIFY(!QFileInfo::exists(work));
         const auto folders = QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot;
         QVERIFY(QDir(dir.path()).entryList(folders).isEmpty());
+    }
+
+    void looseProject()
+    {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("source.pkg");
+        const auto output = dir.filePath("project");
+        const auto repacked = dir.filePath("repacked.pkg");
+        Files entries{{"models/tree.json", "{}"}, {"scene.json", "old"}, {"files/name", "literal files/"}};
+        put(source, fixture(entries));
+        Archive(source).publishProject(output, {}, false, "{}", "edited", "preview");
+        entries[1].second = "edited";
+        QCOMPARE(get(output + "/files/name"), entries[2].second);
+        const auto manifest = QJsonDocument::fromJson(get(output + "/wpe-package.json")).object();
+        QCOMPARE(manifest.value("format").toString(), "wpe-scene-1");
+        QCOMPARE(manifest.value("version").toString(), "PKGV0024");
+        pack(output, repacked);
+        QCOMPARE(get(repacked), fixture(entries));
+
+        put(dir.filePath("private.bin"), "outside");
+        for (auto name : {"../private.bin", "models/../../private.bin", "PROJECT.json", "preview.png",
+                          "wpe-package.json", "scene.pkg", "models/../project.json", "scene.json:stream"}) {
+            auto tampered = manifest;
+            tampered.insert("entries", QJsonArray{"scene.json", name});
+            put(output + "/wpe-package.json", QJsonDocument(tampered).toJson());
+            const auto target = dir.filePath("unsafe.pkg");
+            QVERIFY_THROWS_EXCEPTION(Error, pack(output, target));
+            QVERIFY(!QFileInfo::exists(target));
+        }
+    }
+
+    void projectConflictsAndCleanup()
+    {
+        QTemporaryDir dir;
+        const auto src = dir.filePath("source.pkg");
+        const auto dest = dir.filePath("export");
+        for (auto name : {"Project.JSON", "preview.png", "WPE-PACKAGE.JSON/resource", "scene.pkg"}) {
+            put(src, fixture({{"scene.json", "{}"}, {name, "conflict"}}));
+            for (bool packed : {true, false})
+                QVERIFY_THROWS_EXCEPTION(Error, Archive(src).publishProject(dest, {}, packed, "{}", "{}", {}));
+        }
+        put(src, fixture({{"scene.json", "{}"}, {"assets/tail", QByteArray(65536, 'x')}}));
+        Archive archive(src);
+        QVERIFY(QFile::resize(src, 256));
+        for (bool packed : {true, false})
+            QVERIFY_THROWS_EXCEPTION(Error, archive.publishProject(dest, {}, packed, "{}", "{}", "cover"));
+        QVERIFY(QDir(dir.path()).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    void rejectHardLinkedResource()
+    {
+        QTemporaryDir dir;
+        const auto project = dir.filePath("project");
+        QVERIFY(QDir().mkpath(project));
+        put(project + "/scene.json", "{}");
+        put(project + "/project.json", "{}");
+        put(project + "/wpe-package.json",
+            R"({"format":"wpe-scene-1","version":"PKGV0021","entries":["scene.json","linked.bin"]})");
+        const auto outside = dir.filePath("outside.bin");
+        put(outside, "private");
+        std::error_code error;
+        std::filesystem::create_hard_link(QFileInfo(outside).filesystemFilePath(),
+                                          QFileInfo(project + "/linked.bin").filesystemFilePath(), error);
+        if (error) QSKIP("Temporary filesystem does not support creating hard links");
+        const auto target = dir.filePath("unsafe.pkg");
+        QVERIFY_THROWS_EXCEPTION(Error, pack(project, target));
+        QVERIFY(!QFileInfo::exists(target));
+        QCOMPARE(get(outside), "private");
     }
 };
 

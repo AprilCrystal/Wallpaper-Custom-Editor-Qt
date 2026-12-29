@@ -18,6 +18,9 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <io.h>
+#elif defined(Q_OS_UNIX)
+#include <sys/stat.h>
 #endif
 
 namespace wpe::pkg {
@@ -29,6 +32,7 @@ constexpr qint64 MaxPayload = std::numeric_limits<quint32>::max();
 constexpr qint64 Chunk = 1024 * 1024;
 const QString Manifest = QStringLiteral("wpe-package.json");
 const QString Format = QStringLiteral("wpe-pkg-1");
+const QString LooseFormat = QStringLiteral("wpe-scene-1");
 
 void check(bool ok, const QString &message)
 {
@@ -40,6 +44,13 @@ void checkVersion(const QString &version)
 {
     static const QRegularExpression pattern(QStringLiteral(R"(\APKGV[0-9]{4}\z)"));
     check(pattern.match(version).hasMatch(), "Invalid PKG version");
+}
+
+void checkProjectEntry(const QString &path)
+{
+    const auto first = path.section('/', 0, 0).normalized(QString::NormalizationForm_C).toCaseFolded();
+    check(first != Manifest && first != "project.json" && first != "preview.png" && first != "scene.pkg",
+          "Reserved project path: " + path);
 }
 
 void checkComponent(const QString &name)
@@ -205,6 +216,18 @@ void openInput(QFile &file)
     checkRegularFile(file.fileName());
     if (!file.open(QIODevice::ReadOnly))
         throw Error(file.fileName() + ": " + file.errorString());
+    // A hard link looks like a regular file to QFileInfo. Reject aliases to
+    // other files when reading manifests and their untrusted asset lists.
+#ifdef Q_OS_WIN
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
+    check(GetFileInformationByHandle(handle, &info) && info.nNumberOfLinks == 1,
+          "Cannot verify unique workspace file: " + file.fileName());
+#elif defined(Q_OS_UNIX)
+    struct stat info{};
+    check(fstat(file.handle(), &info) == 0 && info.st_nlink == 1,
+          "Cannot verify unique workspace file: " + file.fileName());
+#endif
 }
 
 template<class Writer>
@@ -231,7 +254,8 @@ QJsonObject readManifest(const QDir &workspace)
     const auto doc = QJsonDocument::fromJson(raw, &error);
     check(doc.isObject(), "Bad manifest: " + error.errorString());
     const auto result = doc.object();
-    check(result.value("format").toString() == Format, "Unsupported workspace format");
+    const auto format = result.value("format").toString();
+    check(format == Format || format == LooseFormat, "Unsupported workspace format");
     return result;
 }
 
@@ -358,22 +382,64 @@ void Archive::unpack(const QString &newDirectory)
     const QString dest = newDestination(newDirectory);
     QTemporaryDir staging(QFileInfo(dest).absolutePath() + "/.wpe-unpack-XXXXXX");
     check(staging.isValid(), "Cannot create temporary workspace: " + staging.errorString());
-    const QDir files(staging.filePath("files"));
+    writeWorkspace(staging.path(), nullptr);
+    check(QDir().rename(staging.path(), dest), "Cannot publish workspace: " + dest);
+    staging.setAutoRemove(false);
+}
+
+void Archive::writeWorkspace(const QString &directory, const QByteArray *looseScene)
+{
+    const QDir root(directory);
+    const QDir files(looseScene ? directory : root.filePath("files"));
     QJsonArray paths;
     for (const auto &entry : std::as_const(m_entries)) {
         const auto path = files.filePath(entry.path);
         const auto parent = QFileInfo(path).absolutePath();
         check(QDir().mkpath(parent), "Cannot create asset directory: " + parent);
         checkDirectory(parent);
-        createFile(path, [&](QFile &file) { copy(entry, file); });
+        createFile(path, [&](QFile &file) {
+            if (looseScene && entry.path == "scene.json")
+                writeBytes(file, looseScene->constData(), looseScene->size());
+            else
+                copy(entry, file);
+        });
         paths.append(entry.path);
     }
-    const QJsonObject manifest{{"format", Format}, {"version", m_version}, {"entries", paths}};
+    const QJsonObject manifest{{"format", looseScene ? LooseFormat : Format}, {"version", m_version}, {"entries", paths}};
     const auto bytes = QJsonDocument(manifest).toJson();
-    createFile(staging.filePath(Manifest), [&](QFile &file) {
+    createFile(root.filePath(Manifest), [&](QFile &file) {
         writeBytes(file, bytes.constData(), bytes.size());
     });
-    check(QDir().rename(staging.path(), dest), "Cannot publish workspace: " + dest);
+}
+
+void Archive::publishProject(const QString &newDirectory, const QString &inputDirectory, bool packed,
+                             const QByteArray &project, const QByteArray &scene, const QByteArray &previewPng)
+{
+    const QString dest = newDestination(newDirectory);
+    const auto parent = QFileInfo(dest).absoluteDir().canonicalPath();
+    check(!parent.isEmpty(), "Missing project parent");
+    if (!inputDirectory.isEmpty()) {
+        const auto relative = QDir(inputDirectory).relativeFilePath(parent);
+        check(QDir::isAbsolutePath(relative) || relative == ".." || relative.startsWith("../"),
+              "Cannot export inside the input project or workspace");
+    }
+    bool hasScene = false;
+    qint64 total = scene.size();
+    for (const auto &entry : std::as_const(m_entries)) {
+        checkProjectEntry(entry.path);
+        if (entry.path == "scene.json") hasScene = true;
+        else total += entry.size;
+    }
+    check(hasScene && total <= MaxPayload, "Missing scene.json or project exceeds PKG limits");
+    QTemporaryDir staging(parent + "/.wpe-project-XXXXXX");
+    check(staging.isValid(), "Cannot create temporary project: " + staging.errorString());
+    writeNewFile(staging.filePath("project.json"), project);
+    if (!previewPng.isEmpty()) writeNewFile(staging.filePath("preview.png"), previewPng);
+    if (packed)
+        saveWithEntry("scene.json", scene, staging.filePath("scene.pkg"));
+    else
+        writeWorkspace(staging.path(), &scene);
+    check(QDir().rename(staging.path(), dest), "Cannot publish project: " + dest);
     staging.setAutoRemove(false);
 }
 
@@ -381,19 +447,24 @@ void pack(const QString &workspace, const QString &newFile)
 {
     check(!workspace.isEmpty(), "Workspace path is empty");
     const QDir root(QDir(workspace).absolutePath());
-    const QDir files(root.filePath("files"));
-    checkDirectory(files.absolutePath());
+    checkDirectory(root.absolutePath());
     const auto manifest = readManifest(root);
+    const bool loose = manifest.value("format").toString() == LooseFormat;
+    const QDir files(loose ? root.absolutePath() : root.filePath("files"));
+    if (loose) checkRegularFile(root.filePath("project.json"));
+    else checkDirectory(files.absolutePath());
     const auto version = manifest.value("version").toString();
     checkVersion(version);
     const auto paths = manifest.value("entries").toArray();
     check(!paths.isEmpty() && paths.size() <= MaxEntries, "Invalid manifest entry count");
+    check(!loose || paths.contains("scene.json"), "Loose project requires scene.json");
     PathTable table;
     QList<Entry> entries;
     qint64 next = 0;
     for (const auto &value : paths) {
         const auto path = value.toString();
         table.add(path);
+        if (loose) checkProjectEntry(path);
         const auto asset = assetPath(files, path);
         checkRegularFile(asset);
         const qint64 size = QFileInfo(asset).size();
