@@ -321,6 +321,7 @@ void LiveSurface::attach(NativeTarget target, QSize scene, bool edit)
     editMode = edit;
     if (scene.isEmpty()) throw pkg::Error("Cannot preview an empty scene extent");
     geometry.scene = scene;
+    guides.scene = scene;
 #ifdef Q_OS_WIN
     b.root = reinterpret_cast<HWND>(window()->winId());
     b.view = reinterpret_cast<HWND>(winId());
@@ -521,7 +522,9 @@ void LiveSurface::paintEvent(QPaintEvent *)
     p.scale(1. / ratio, 1. / ratio);
     p.setRenderHint(QPainter::SmoothPixmapTransform, frame.size() != geometry.content.size());
     p.drawImage(geometry.content, frame);
-    if (!editMode || selection.isEmpty() || geometry.scene.isEmpty()) return;
+    if (!editMode || geometry.scene.isEmpty()) return;
+    guides.paint(p,geometry.content,ratio,moving ? &guideMove : nullptr);
+    if (selection.isEmpty()) return;
     QPolygonF polygon;
     for (auto point : selection) {
         point += delta;
@@ -544,6 +547,7 @@ void LiveSurface::mousePressEvent(QMouseEvent *event)
     if (!geometry.visible().contains(position.toPoint())) return;
     start = geometry.map(position);
     delta = {};
+    guideMove = {};
     if (pick) pick(start);
     moving = !selection.isEmpty();
 }
@@ -551,7 +555,8 @@ void LiveSurface::mousePressEvent(QMouseEvent *event)
 void LiveSurface::mouseMoveEvent(QMouseEvent *event)
 {
     if (moving) {
-        delta = geometry.map(event->position() * devicePixelRatioF()) - start;
+        guideMove = guides.move(geometry.map(event->position() * devicePixelRatioF()) - start,viewScale());
+        delta = guideMove.delta;
         update();
     }
 }
@@ -560,7 +565,7 @@ void LiveSurface::mouseReleaseEvent(QMouseEvent *event)
 {
     if (!moving || event->button() != Qt::LeftButton) return;
     moving = false;
-    const auto motion = geometry.map(event->position() * devicePixelRatioF()) - start;
+    const auto motion = guides.move(geometry.map(event->position() * devicePixelRatioF()) - start,viewScale()).delta;
     delta = {};
     if (moveBy && motion.manhattanLength() > .01) moveBy(motion);
     update();

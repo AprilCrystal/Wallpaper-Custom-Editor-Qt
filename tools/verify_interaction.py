@@ -49,6 +49,11 @@ def verify(api, pkg, reference, point, controls):
         picked = api("native_click", x=point[0], y=point[1])
         require(api("canvas_select", x=point[0], y=point[1]) == picked, "live and static hit tests differ")
         api("canvas_select", id=reference["editedLayer"])
+        options = api("canvas_guides", grid=True, thirds=True, spacing=64, smart=True, snap=False)
+        require(options == api("canvas_guides") and options["grid"] and options["thirds"], "guide settings")
+        hint = api("canvas_align", dx=reference["dx"], dy=0)
+        require(hint["dx"]==reference["dx"] and hint["dy"]==0 and api("scene_status")==initial,
+                "unsnapped guide preview changed the move or document")
         changed = api("native_drag", dx=reference["dx"], dy=0)
         close(changed["layer"]["canvasX"], original["canvasX"]+reference["dx"], TOLERANCE)
         close(changed["layer"]["canvasY"], original["canvasY"], TOLERANCE)
@@ -71,7 +76,8 @@ def verify(api, pkg, reference, point, controls):
         require(api("native_mode",mode="interact")["mode"]=="interact","mode switch failed")
         require(api("scene_redo")["undoCount"]==1 and api("canvas_state")==changed["layer"],"redo failed")
         return dict(fit=[fit["width"],fit["height"]], zoom=[larger["width"],larger["height"]],
-                    pick=picked.get("id"), layer=changed["layer"]["id"], matches=5)
+                    pick=picked.get("id"), layer=changed["layer"]["id"], matches=5,
+                    axesMatched=sum(k in hint for k in ("horizontal","vertical")))
     finally:
         api("native_stop")
         require(not api("native_status")["active"] and not list(api.root.glob("wpe-native-*")), "cleanup failed")

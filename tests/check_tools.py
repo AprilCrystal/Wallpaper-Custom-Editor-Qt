@@ -55,6 +55,12 @@ def editor_requests(work, files, raw, mcp):
         "open": request("scene_open", input="editor", discard=True),
         "initial": request("canvas_state"),
         "hit": request("canvas_select", x=1.5, y=0.5),
+        "guides_default": request("canvas_guides"),
+        "guides_on": request("canvas_guides", grid=True, thirds=True, spacing=32, snap=True),
+        "align": request("canvas_align", dx=0.1, dy=-0.2),
+        "reject_spacing": request("canvas_guides", spacing=0),
+        "reject_guide_scale": request("canvas_align", dx=1, dy=0, scale=-1),
+        "guides_off": request("canvas_guides", grid=False, thirds=False, spacing=64, snap=False),
         "transparent": request("canvas_select", x=2.5, y=1.5),
         "reject_unselected": request("canvas_drag", dx=1, dy=1),
         "select": request("canvas_select", id=7),
@@ -154,6 +160,9 @@ def check_editor(results, work, files, entry):
                                   rotation=degrees).items():
             assert math.isclose(item[key], expected, abs_tol=1e-6), (case, key, item)
 
+    assert results["guides_default"] == results["guides_off"] == dict(grid=False, thirds=False, smart=True, snap=False, spacing=64)
+    assert results["guides_on"]["spacing"] == 32 and results["guides_on"]["snap"]
+    assert "vertical" in results["align"] and "horizontal" in results["align"]
     state("hit", 7, 1, 0, 2, 1)
     assert results["hit"]["visible"] is True and results["hit"]["opacity"] == 1
     state("transform", 8, 2, 1, 2, 3, 2, 3, 90)
@@ -373,7 +382,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 50
+    assert len(advertised) == len(tools) == 52
     assert set(tools) == {c["name"] for c in calls}
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
@@ -389,7 +398,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 50
+        assert len(server) == len(remote) == 52
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]

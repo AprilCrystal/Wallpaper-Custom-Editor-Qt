@@ -79,6 +79,12 @@ QJsonArray definitions(bool mcp)
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
     const QJsonObject real{{"type", "number"}};
     const QJsonObject layer{{"type","integer"},{"minimum",0},{"description","Layer ID. Editing defaults to current selection."}};
+    add("canvas_guides", "Read or update session design guides for the Qt workspace and live edit view. No document changes.",
+        {{"grid",boolean},{"thirds",boolean},{"smart",boolean},{"snap",boolean},
+         {"spacing",QJsonObject{{"type","integer"},{"minimum",4},{"maximum",1024}}}});
+    add("canvas_align", "Preview a move and return matching guide coordinates and effective dx,dy without editing. Scale is view pixels per scene pixel.",
+        {{"id",layer},{"dx",real},{"dy",real},{"scale",QJsonObject{{"type","number"},{"minimum",.001},{"maximum",64}}}},
+        {"dx","dy"});
     add("canvas_select", "Select by ID or hit-test original top-left pixel x,y. Omit all to deselect.",
         {{"id",layer},{"x",real},{"y",real}});
     add("canvas_state", "Read local transform, canvas anchor and default values of a layer or current selection.", {{"id",layer}});
@@ -296,6 +302,18 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
     const bool discard = args.value("discard").toBool();
+    if (name == "canvas_guides") {
+        m_guides.grid = args.value("grid").toBool(m_guides.grid);
+        m_guides.thirds = args.value("thirds").toBool(m_guides.thirds);
+        m_guides.smart = args.value("smart").toBool(m_guides.smart);
+        m_guides.snap = args.value("snap").toBool(m_guides.snap);
+        m_guides.spacing = args.value("spacing").toInt(m_guides.spacing);
+        if (m_surface) {
+            m_surface->guides.options = m_guides;
+            m_surface->update();
+        }
+        return m_guides.json();
+    }
     if (name == "native_status") {
         auto result = m_native.status();
         // Two imports can have identical JSON but different pixels. Both the
@@ -435,11 +453,20 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         } else if (!id) id = m_selected;
         if (name == "canvas_select" || name == "canvas_state") {
             const auto result = id ? Layout::from(*m_doc).at(*id).state() : QJsonObject{{"selected",false}};
-            if (name == "canvas_select") m_selected = id;
+            if (name == "canvas_select") {
+                m_selected = id;
+                if (m_surface && m_surface->editing() && !stale()) outline();
+            }
             return result;
         }
         if (!id) throw Error("Select a layer first or specify id");
-        const auto result = editLayer(*m_doc, *id, args);
+        if (name == "canvas_align") return alignment(*id,args,args.value("scale").toDouble(1)).json();
+        auto fields = args;
+        if (name == "canvas_drag" && m_guides.snap) {
+            const auto delta = alignment(*id,args,1).delta;
+            fields = {{"dx",delta.x()},{"dy",delta.y()}};
+        }
+        const auto result = editLayer(*m_doc, *id, fields);
         m_selected = id;
         return result;
     }
@@ -464,7 +491,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         } else if (name == "ui_preview") {
             preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),
-                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected);
+                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected, m_guides);
         } else if (name == "scene_preview") {
             preview = m_renderer->scene(edge);
         } else if (id) {

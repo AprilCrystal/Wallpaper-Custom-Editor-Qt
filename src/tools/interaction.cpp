@@ -44,11 +44,25 @@ void Tools::pump()
     if (!next.pixels.isNull()) m_surface->present(next);
 }
 
+GuideMove Tools::alignment(qint64 id, const QJsonObject &args, double scale)
+{
+    Layout layout;
+    m_renderer->scene(64, {}, {}, &layout);
+    layout.at(id);
+    Guides guides;
+    guides.options = m_guides;
+    guides.prepare(layout,id);
+    return guides.move({args.value("dx").toDouble(),args.value("dy").toDouble()},scale);
+}
+
 void Tools::outline()
 {
+    m_surface->guides.options = m_guides;
     QPolygonF polygon;
     if (m_surface->editing() && m_selected) {
-        const auto layout = Layout::from(*m_doc);
+        Layout layout;
+        m_renderer->scene(64, {}, {}, &layout);
+        m_surface->guides.prepare(layout,m_selected);
         if (layout.index.contains(*m_selected)) {
             const auto &layer = layout.at(*m_selected);
             polygon = layer.imageMatrix().map(QPolygonF(layer.rect));
@@ -148,12 +162,23 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         m_renderer->scene(64, {}, {}, &layout);
         m_selected = layout.pick({x.toDouble(),y.toDouble()});
         const auto result = m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
-        outline();
+        m_surface->guides.prepare(layout,m_selected);
+        QPolygonF polygon;
+        if (m_selected) {
+            const auto &layer = layout.at(*m_selected);
+            polygon = layer.imageMatrix().map(QPolygonF(layer.rect));
+        }
+        m_surface->setSelection(polygon);
         return result;
     }
     if (args.size()!=2 || !args.contains("dx") || !args.contains("dy") || !m_selected)
         throw Error("Edit drag requires a selected layer and dx,dy");
-    const auto layer = editLayer(*m_doc,*m_selected,args);
+    auto fields = args;
+    if (m_guides.snap) {
+        const auto delta = alignment(*m_selected,args,m_surface->viewScale()).delta;
+        fields = {{"dx",delta.x()},{"dy",delta.y()}};
+    }
+    const auto layer = editLayer(*m_doc,*m_selected,fields);
     auto result = refresh();
     result.insert("layer",layer);
     return result;

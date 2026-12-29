@@ -908,9 +908,117 @@ private slots:
         QCOMPARE(view->target().token,token);
         QVERIFY(!w.isWindowModified());
         QVERIFY(mouse.restore());
+
+        // An unrelated top-level over the middle must close direct input.
+        // This is our own opaque test widget, never another application's HWND.
+        const auto host = reinterpret_cast<HWND>(w.winId());
+        SetForegroundWindow(host);
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct() && GetForegroundWindow()==host,2000);
+        QWidget blocker(&w, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+        blocker.setAttribute(Qt::WA_ShowWithoutActivating);
+        blocker.setGeometry(QRect(view->mapToGlobal(view->rect().center())-QPoint(45,45),QSize(90,90)));
+        blocker.show();
+        blocker.raise();
+        QTRY_VERIFY_WITH_TIMEOUT(!view->direct(),2000);
+        blocker.hide();
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct(),3000);
+        const auto player = reinterpret_cast<HWND>(view->target().handle);
+        const auto visible = view->viewport().visible().translated(mouse.origin()-view->viewport().content.topLeft());
+        QVERIFY(view->target().valid());
+        // Force just our preview below its shield. Before the next Qt timer,
+        // all nine points must already belong to this process's guard.
+        QVERIFY(SetWindowPos(player,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE));
+        for (int x : {visible.left()+8,visible.center().x(),visible.right()-8})
+            for (int y : {visible.top()+8,visible.center().y(),visible.bottom()-8}) {
+                const auto guard = GetAncestor(WindowFromPoint({x,y}),GA_ROOT);
+                DWORD pid=0;
+                QVERIFY(guard && guard!=host && GetWindowThreadProcessId(guard,&pid));
+                QCOMPARE(pid,GetCurrentProcessId());
+            }
+        QTRY_VERIFY_WITH_TIMEOUT(!view->direct(),1000);
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct(),3000);
         w.stopNative();
         QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive(),15000);
 #endif
+    }
+
+    void guideTargets()
+    {
+        Layout layout;
+        layout.size={900,600};
+        auto add = [&](int id, QRectF rect, bool visible, int parent=-1) {
+            Layer layer;
+            layer.id=id;
+            layer.rect=rect;
+            layer.visible=visible;
+            layer.object.insert("parent",parent);
+            layer.world.scale(1,-1);
+            layout.index.insert(id,layout.layers.size());
+            layout.hierarchy.append(layout.layers.size());
+            layout.layers.append(layer);
+        };
+        add(1,{5,5,50,30},true);
+        add(2,{115,145,50,30},true);
+        add(3,{110,144,50,30},false);
+        add(4,{111,141,50,30},true,1);
+        Guides guides;
+        guides.prepare(layout,1);
+        QCOMPARE(guides.peers.size(),1);
+        const QPointF raw(108,141);
+        const auto hint=guides.move(raw,1);
+        QCOMPARE(hint.delta,raw);
+        QVERIFY(hint.x && hint.y);
+        guides.options.snap=true;
+        QCOMPARE(guides.move(raw,1).delta,QPointF(110,140));
+        QCOMPARE(guides.move(raw,6).delta,raw);
+        guides.options.thirds=true;
+        QCOMPARE(guides.move({269,179},1).delta,QPointF(270,180));
+        guides.options.grid=true;
+        QCOMPARE(guides.move({33,45},1).delta,QPointF(34,44));
+        QVERIFY(guides.move({},1).delta.isNull());
+    }
+
+    void designGuides_data() { nativePreview_data(); }
+
+    void designGuides()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        gui::Window w(layout,theme);
+        w.resize(1280,820);
+        w.show();
+        w.open(fixture(dir,true));
+        QTRY_VERIFY(!w.busy());
+        const auto original = w.image();
+        auto *canvas = w.findChild<QGraphicsView *>("canvas");
+        auto *view = canvas->viewport();
+        const auto before = view->grab().toImage();
+        for (auto name : {"guideGrid","guideThirds","guideSnap"}) {
+            auto *action = w.findChild<QAction *>(name);
+            QVERIFY(action && !action->isChecked());
+            action->trigger();
+        }
+        QVERIFY(w.findChild<QAction *>("guideSmart")->isChecked());
+        QVERIFY(before != view->grab().toImage());
+        QCOMPARE(w.image(),original);
+        QVERIFY(!w.isWindowModified());
+        const auto from = canvas->mapFromScene(805,324);
+        const auto to = canvas->mapFromScene(642,361);
+        QTest::mousePress(view,Qt::LeftButton,{},from);
+        QMouseEvent motion(QEvent::MouseMove,to,view->mapToGlobal(to),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&motion);
+        capture(w,"guides-"+layout);
+        QVERIFY(hasContent(view->grab().toImage()));
+        QTest::mouseRelease(view,Qt::LeftButton,{},to);
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(w.isWindowModified());
+        QCOMPARE(w.findChild<QDoubleSpinBox *>("layerX")->value(),640.);
+        QCOMPARE(w.findChild<QDoubleSpinBox *>("layerY")->value(),360.);
+        w.findChild<QAction *>("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image(),original);
+        QVERIFY(!w.isWindowModified());
     }
 
     void nativeGeometry()
@@ -1035,6 +1143,12 @@ private slots:
             QCOMPARE(surface->zoom(),.8);
             QTest::qWait(200);
             capture(w,"edit-"+layout);
+            const auto liveImage = w.image();
+            w.findChild<QAction *>("guideThirds")->trigger();
+            w.findChild<QAction *>("guideGrid")->trigger();
+            QCOMPARE(w.image(),liveImage);
+            QVERIFY(surface->guides.options.grid && surface->guides.options.thirds);
+            capture(w,"live-guides-"+layout);
             undo->trigger();
             QTRY_VERIFY_WITH_TIMEOUT(!w.isWindowModified() && ready() && redo->isEnabled(),12000);
             redo->trigger();
@@ -1060,12 +1174,16 @@ private slots:
         QCOMPARE(QFileInfo(path).lastModified(), modified);
     }
 
+    void localSamples_data() { nativePreview_data(); }
+
     void localSamples()
     {
         const auto root = qEnvironmentVariable("WPE_TEST_SAMPLES");
         if (root.isEmpty()) return;
         QDirIterator it(root, {"scene.pkg"}, QDir::Files, QDirIterator::Subdirectories);
-        gui::Window w;
+        QFETCH(QString, layout);
+        QFETCH(QString, theme);
+        gui::Window w(layout, theme);
         w.setAttribute(Qt::WA_DontShowOnScreen);
         w.show();
         int scenes = 0, tex = 0;

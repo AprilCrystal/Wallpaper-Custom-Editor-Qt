@@ -50,6 +50,7 @@ void Canvas::display(const QImage &image, const QString &message, bool keepZoom)
 void Canvas::setLayers(Layout layout, scene::ObjectId id)
 {
     current = std::move(layout);
+    guides.scene = current.size;
     selected = id;
     gesture = Gesture::None;
     pending = {};
@@ -117,6 +118,10 @@ void Canvas::mousePressEvent(QMouseEvent *e)
     }
     const auto *layer = selection();
     if (!layer || !layer->parent.isInvertible()) { gesture = Gesture::None; return; }
+    if (gesture == Gesture::Move) {
+        guides.prepare(current, selected);
+        guideMove = {};
+    }
     initial = layer->pose;
     anchor = viewportTransform().map(layer->anchor());
     viewport()->setCursor(gesture == Gesture::Move ? Qt::SizeAllCursor :
@@ -130,11 +135,13 @@ void Canvas::previewGesture(QPointF pos)
     const auto relative = [&](QPointF v) { return layer.localDelta(v / transform().m11()); };
     auto pose = initial;
     pending = {};
+    guideMove = {};
     if (pos != start) {
         if (gesture == Gesture::Move) {
-            const auto delta = (pos - start) / transform().m11();
+            guideMove = guides.move((pos-start)/transform().m11(),transform().m11());
+            const auto delta = guideMove.delta;
             pose.origin += layer.localDelta(delta);
-            pending = {{"dx", delta.x()}, {"dy", delta.y()}};
+            if (!delta.isNull()) pending = {{"dx", delta.x()}, {"dy", delta.y()}};
         } else {
             const QPointF a = relative(start - anchor), b = relative(pos - anchor);
             if (gesture == Gesture::Scale) {
@@ -181,8 +188,10 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e)
 {
     if (locked || gesture == Gesture::None || e->button() != pressed) return;
     if (gesture != Gesture::Pan) previewGesture(e->position());
+    const bool pickedLayer = gesture == Gesture::Move;
     gesture = Gesture::None;
     viewport()->unsetCursor();
+    if (pickedLayer && selected && finishedPicking) finishedPicking();
     const auto changes = std::exchange(pending, QJsonObject{});
     if (selected && !changes.isEmpty() && edited) edited(*selected, changes);
 }
@@ -280,6 +289,8 @@ void Canvas::drawForeground(QPainter *p, const QRectF &)
     }
     p->save();
     p->resetTransform();
+    guides.paint(*p,viewportTransform().mapRect(QRectF(QPointF(),current.size)),1,
+                 gesture==Gesture::Move ? &guideMove : nullptr);
     const auto points = handles();
     if (!points.isEmpty()) {
         p->setRenderHint(QPainter::Antialiasing);
@@ -295,6 +306,7 @@ void Canvas::drawForeground(QPainter *p, const QRectF &)
         p->drawEllipse(viewportTransform().map(selection()->anchor()), 3, 3);
     }
     if (hasFocus()) {
+        p->setBrush(Qt::NoBrush);
         p->setPen(QPen(m_theme.accent, 2));
         p->drawRect(viewport()->rect().adjusted(1, 1, -2, -2));
     }

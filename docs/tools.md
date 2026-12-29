@@ -1,6 +1,6 @@
 # WPE Tools 0.7 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **50 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **52 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -120,7 +120,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`canvas_guides`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
 
 ### 创建场景、导入图片和应用效果（4 个）
 
@@ -176,9 +176,11 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
+| `canvas_guides` | grid?, thirds?, smart?, snap?, spacing? | 读写会话中的网格、三等分线、智能对齐线、吸附和基础间距。默认 false、false、true、false、64，间距为 4 至 1024 的整数。无参数返回当前设置，作用于 `ui_preview` 和原生编辑视口 |
+| `canvas_align` | id?, dx, dy, scale? | 试算一次移动，返回有效 dx、dy，以及命中的 `vertical` 和 `horizontal` 场景坐标。scale 表示每场景像素对应的视图逻辑像素，默认 1，范围 0.001 至 64。不会写文档或生成撤销步骤 |
 | `canvas_select` | id 或 x, y 或无 | 传 ID 选层，传一对画布坐标选最上方的非透明像素。省略全部参数或未命中时取消选择 |
 | `canvas_state` | id? | 查询指定层或当前选择，不更改当前选择 |
-| `canvas_drag` | id?, dx, dy | 按原分辨率画布像素相对移动，向右、向下为正。自动换算父层变换 |
+| `canvas_drag` | id?, dx, dy | 按原分辨率画布像素相对移动，向右、向下为正。自动换算父层变换。启用吸附时以 scale 为 1 计算，动态编辑中的 `native_drag` 使用交互视口的实际比例 |
 | `canvas_transform` | id?, x?, y?, scaleX?, scaleY?, rotation? | 设置至少一个绝对值。位置为本地坐标，缩放为倍率，旋转为逆时针角度。一次调用中的变换合并为一步撤销 |
 | `canvas_visible` | id?, visible | 设置本层显隐，传布尔值 |
 | `canvas_opacity` | id?, opacity | 设置本层不透明度，传 0 到 1 之间的数值，0 表示完全透明 |

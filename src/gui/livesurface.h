@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #pragma once
 #include "native/preview.h"
+#include "preview/guides.h"
 #include <QAbstractNativeEventFilter>
 #include <QTimer>
 #include <QWidget>
@@ -36,6 +37,8 @@ public:
     Viewport viewport() const { return geometry; }
     void restore(const Viewport &saved);
     void setSelection(QPolygonF polygon);
+    Guides guides;
+    double viewScale() const { return geometry.content.width()/devicePixelRatioF()/qMax(1,geometry.scene.width()); }
     std::function<void(QPointF)> pick;
     std::function<void(QPointF)> moveBy;
     std::function<void()> changed;
@@ -59,6 +62,7 @@ private:
     qint64 timestamp = 0;
     bool editMode = false, moving = false;
     QPointF start, delta;
+    GuideMove guideMove;
     QPolygonF selection;
     void sync();
     void notify();

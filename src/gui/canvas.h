@@ -2,7 +2,7 @@
 #pragma once
 #include <QGraphicsView>
 #include "theme.h"
-#include "preview/layout.h"
+#include "preview/guides.h"
 #include <functional>
 
 namespace wpe::gui {
@@ -16,8 +16,11 @@ public:
     const Layer *selection() const;
     scene::ObjectId pick(QPointF point) const { return current.pick(point); }
     bool cancel();
+    Guides guides;
+    const Layout &sceneLayout() const { return current; }
     bool locked = false;
     std::function<void(scene::ObjectId)> picked;
+    std::function<void()> finishedPicking;
     std::function<void(const Layer &)> live;
     std::function<void(qint64, const QJsonObject &)> edited;
     void fit();
@@ -45,6 +48,7 @@ private:
     Qt::MouseButton pressed = Qt::NoButton;
     QPointF start, anchor;
     Pose initial;
+    GuideMove guideMove;
     QJsonObject pending;
     QGraphicsScene m_scene;
     QGraphicsPixmapItem *m_item;

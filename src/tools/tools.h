@@ -19,6 +19,8 @@ private:
     QString path(const QString &value, bool output = false) const;
     QJsonObject stopNative();
     scene::ObjectId m_selected;
+    GuideOptions m_guides;
+    GuideMove alignment(qint64 id, const QJsonObject &args, double scale);
     QString m_root;
     QString m_filename;
     QStringList m_readRoots;

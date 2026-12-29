@@ -13,6 +13,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QCloseEvent>
+#include <QInputDialog>
 #include <QActionGroup>
 #include <QDockWidget>
 #include <QHeaderView>
@@ -265,11 +266,14 @@ Window::Window(QString style, QString mode)
         if (id && tabs->currentIndex() != 0) tabs->setCurrentIndex(0);
         auto *target = id ? layerItems.value(*id) : nullptr;
         if (target && target->isHidden()) search->clear();
-        select(target);
+        // Showing the inspector on press resizes a fit-to-window canvas
+        // during the gesture, changing its coordinate system under the mouse.
+        select(target,false);
         if (target) layers->scrollToItem(target);
     };
     editor->assets = [this] { assetReport(selected); };
     editor->draftChanged = [this] { updateActions(); };
+    canvas->finishedPicking = [this] { inspectorAction->setChecked(true); };
     canvas->live = [this](const Layer &layer) { editor->display(layer, true); };
     canvas->edited = editor->edited = [this](qint64 id, QJsonObject fields) {
         change([id, fields](scene::Document &doc) { editLayer(doc, id, fields); });
@@ -425,6 +429,34 @@ void Window::menus()
     });
     redoAction->setObjectName("redo");
     redoAction->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
+    auto guideAction = [&](QString label, QString key, const char *name, bool GuideOptions::*field) {
+        auto *action = view->addAction(label);
+        action->setObjectName(name);
+        action->setCheckable(true);
+        action->setShortcut(QKeySequence(key));
+        action->setChecked(canvas->guides.options.*field);
+        connect(action,&QAction::toggled,this,[this,field](bool enabled) {
+            canvas->guides.options.*field = enabled;
+            liveSurface->guides.options = canvas->guides.options;
+            canvas->viewport()->update();
+            liveSurface->update();
+        });
+    };
+    guideAction(tr("辅助网格"),"Ctrl+G","guideGrid",&GuideOptions::grid);
+    view->addAction(tr("网格间距…"),this,[this] {
+        bool ok = false;
+        const int spacing = QInputDialog::getInt(this,tr("网格间距"),tr("场景像素"),
+            canvas->guides.options.spacing,4,1024,1,&ok);
+        if (!ok) return;
+        canvas->guides.options.spacing = liveSurface->guides.options.spacing = spacing;
+        findChild<QAction *>("guideGrid")->setChecked(true);
+        canvas->viewport()->update();
+        liveSurface->update();
+    });
+    guideAction(tr("三等分线"),"Ctrl+Shift+G","guideThirds",&GuideOptions::thirds);
+    guideAction(tr("智能对齐线"),"Ctrl+;","guideSmart",&GuideOptions::smart);
+    guideAction(tr("吸附到对齐线"),"Ctrl+Shift+;","guideSnap",&GuideOptions::snap);
+    view->addSeparator();
     soloAction = view->addAction(tr("单层预览"), QKeySequence("Ctrl+L"), this, [this] {
         if (!selected) return;
         if (m_id) {
@@ -479,7 +511,7 @@ void Window::menus()
     view->addSeparator();
     link(view, tr("资源侧栏"), toggle, QKeySequence("Ctrl+B"));
     inspectorAction = view->addAction(tr("属性面板"));
-    inspectorAction->setShortcut(QKeySequence("Ctrl+I"));
+    inspectorAction->setShortcut(QKeySequence("Ctrl+Alt+I"));
     inspectorAction->setCheckable(true);
     connect(inspectorAction, &QAction::toggled, inspector, &QDockWidget::setVisible);
     link(view, tr("预览诊断"), issues, QKeySequence("Ctrl+D"));
@@ -669,6 +701,7 @@ void Window::nativeSelect(scene::ObjectId id)
     all->setChecked(!item);
     m_title = item ? item->text(0) : tr("静态合成");
     const auto *layer = canvas->selection();
+    liveSurface->guides.prepare(canvas->sceneLayout(),id);
     liveSurface->setSelection(layer ? layer->imageMatrix().map(QPolygonF(layer->rect)) : QPolygonF{});
     title->setText(item ? m_title : tr("选择图层"));
     refreshInspector();
@@ -1227,7 +1260,7 @@ void Window::filter()
     search->setToolTip(shown.isEmpty() ? "无匹配项" : QString("显示 %1 项").arg(shown.size()));
 }
 
-void Window::select(QTreeWidgetItem *item)
+void Window::select(QTreeWidgetItem *item, bool revealInspector)
 {
     if (nativeMode) return;
     if (exclusive) return;
@@ -1257,7 +1290,7 @@ void Window::select(QTreeWidgetItem *item)
     step->setValue(0);
     step->hide();
     unit->hide();
-    if (selected) inspectorAction->setChecked(true);
+    if (selected && revealInspector) inspectorAction->setChecked(true);
     if (wasFull && m_entry.isEmpty() && !m_busy && !m_preview.pixels.isNull()) {
         canvas->select(selected);
         refreshInspector();
@@ -1792,10 +1825,11 @@ void Window::dropEvent(QDropEvent *event)
 }
 
 Preview Window::snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
-                         const QString &layout, const QString &mode, QSize size, scene::ObjectId selected)
+                         const QString &layout, const QString &mode, QSize size, scene::ObjectId selected, GuideOptions guides)
 {
     // No desktop capture or preference writes. Render only our own widget tree.
     Window window(layout, mode);
+    window.canvas->guides.options = guides;
     window.setAttribute(Qt::WA_DontShowOnScreen);
     window.resize(size);
     Reply reply;

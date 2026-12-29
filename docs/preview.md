@@ -23,7 +23,7 @@
 | Ctrl+O / Ctrl+Shift+S | 打开场景包 / 导出 PNG |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | 整张场景 / 浏览图层 / 浏览 TEX |
 | Ctrl+B / Ctrl+F | 切换侧栏 / 查找 |
-| Ctrl+I | 显示或收起预览属性 |
+| Ctrl+Alt+I | 显示或收起预览属性 |
 | Ctrl+0 / Ctrl+9 | 适应窗口 / 实际像素 |
 | Ctrl++ / Ctrl+- | 放大 / 缩小 |
 | Ctrl+D / Esc | 切换诊断 / 收起诊断、缓存或清除搜索 |

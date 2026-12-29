@@ -39,7 +39,8 @@ public:
     void stopNative(const QString &reason = {});
     std::function<void(const QString &, const QString &)> preferenceChanged;
     static Preview snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
-                            const QString &layout, const QString &mode, QSize size, scene::ObjectId selected = {});
+                            const QString &layout, const QString &mode, QSize size, scene::ObjectId selected = {},
+                            GuideOptions guides = {});
     void savePackage(const QString &path);
 
 protected:
@@ -64,7 +65,7 @@ private:
     void apply(Reply reply);
     void populate(const QJsonArray &nodes, const QJsonArray &textures);
     void filter();
-    void select(QTreeWidgetItem *item);
+    void select(QTreeWidgetItem *item, bool revealInspector = true);
     void cache(int limit);
     void updateCache(const QJsonObject &state);
     void save();
