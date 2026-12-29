@@ -55,6 +55,7 @@ def main():
 
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
+                    "canvas_selection", "canvas_nudge", "canvas_view",
                     "canvas_guides", "canvas_align", "native_mode", "native_zoom", "native_click", "native_drag", "native_refresh",
                     "scene_new", "image_import", "effect_list", "effect_add"}
         check(required <= {t["name"] for t in specs}, "Missing project or native preview tools")

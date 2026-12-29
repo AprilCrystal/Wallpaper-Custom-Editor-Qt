@@ -27,7 +27,7 @@ def aligned(api, zoom):
     raise RuntimeError("No matching live frame")
 
 
-def verify(api, pkg, reference, point, controls):
+def verify(api, pkg, reference, point, controls, ids):
     initial = api("scene_open", input=str(pkg))
     require(not initial["dirty"] and initial["hasProject"], "expected a clean project")
     original = api("canvas_select", id=reference["editedLayer"])
@@ -43,7 +43,12 @@ def verify(api, pkg, reference, point, controls):
         larger, _ = aligned(api, 1.2)
         require(larger["width"]>fit["width"] and larger["timestamp100ns"]>fit["timestamp100ns"]
                 and api("native_status")["windowName"] == start["windowName"], "zoom restarted playback")
-        require(api("scene_status") == initial, "zoom modified scene")
+        before = api("native_status")["viewport"]["client"]
+        shifted = api("canvas_view",dx=15,dy=-12)
+        require(shifted["client"]["x"]==before["x"]+15 and shifted["client"]["y"]==before["y"]-12,
+                "viewport translation incorrect")
+        api("canvas_view",dx=-15,dy=12)
+        require(api("scene_status") == initial, "zoom or pan modified scene")
         mode = api("native_mode", mode="edit")
         require(mode["mode"]=="edit" and not mode["direct"], "edit must close native aperture")
         picked = api("native_click", x=point[0], y=point[1])
@@ -75,7 +80,19 @@ def verify(api, pkg, reference, point, controls):
         require(restored["width"]==fit["width"],"fit did not restore client")
         require(api("native_mode",mode="interact")["mode"]=="interact","mode switch failed")
         require(api("scene_redo")["undoCount"]==1 and api("canvas_state")==changed["layer"],"redo failed")
-        return dict(fit=[fit["width"],fit["height"]], zoom=[larger["width"],larger["height"]],
+        api("native_stop")
+        before = {i:api("canvas_state", id=i) for i in ids}
+        for i in ids[1:]:
+            api("canvas_select",id=i,toggle=True)
+        require(api("canvas_selection")["ids"]==ids, "selection order")
+        api("canvas_nudge",direction="right")
+        for i in ids:
+            state=api("canvas_state",id=i)
+            close(state["canvasX"],before[i]["canvasX"]+1,TOLERANCE)
+            close(state["canvasY"],before[i]["canvasY"],TOLERANCE)
+        require(api("scene_undo")["undoCount"]==1 and
+                all(api("canvas_state",id=i)==before[i] for i in ids), "group undo failed")
+        return dict(selectionSize=len(ids),fit=[fit["width"],fit["height"]], zoom=[larger["width"],larger["height"]],
                     pick=picked.get("id"), layer=changed["layer"]["id"], matches=5,
                     axesMatched=sum(k in hint for k in ("horizontal","vertical")))
     finally:
@@ -123,9 +140,14 @@ def main():
             meta = path.with_name("project.json")
             raw = meta.read_bytes()
             controls = json.loads(raw)["general"]["properties"]
-            projection = read_scene(path)[0]["general"]["orthogonalprojection"]
+            scene,images,texts=read_scene(path)
+            projection = scene["general"]["orthogonalprojection"]
+            ids=[ref["editedLayer"]]
+            other=next((o["id"] for o in images+texts+scene["objects"] if o["id"] not in ids),None)
+            if other is not None:
+                ids.append(other)
             point = projection["width"]/2, projection["height"]/2
-            cli, mcp = [verify(api,path,ref,point,controls) for api in apis]
+            cli, mcp = [verify(api,path,ref,point,controls,ids) for api in apis]
             require(cli==mcp and original==digest(path) and raw==meta.read_bytes(),"interface or source mismatch")
             records[label]=cli
             results = dict(phase=8, exeSha256=signature, captureSha256=helper, samples=len(records), interfaces=["cli","mcp"],

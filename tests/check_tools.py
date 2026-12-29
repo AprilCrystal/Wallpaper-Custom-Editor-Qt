@@ -79,6 +79,11 @@ def editor_requests(work, files, raw, mcp):
         "reject_text": request("canvas_text", text="not a text layer"),
         "unchanged": request("canvas_state"),
         "clean": request("scene_status"),
+        "add_ancestor": request("canvas_select", id=8, toggle=True),
+        "nudge_family": request("canvas_nudge", direction="right"),
+        "child_once": request("canvas_state", id=7),
+        "undo_family": request("scene_undo"),
+        "restored_child": request("canvas_state", id=7),
         "transform": request("canvas_transform", id=8, x=2, y=1, scaleX=2, scaleY=3, rotation=90),
         "undo": request("scene_undo"),
         "original_parent": request("scene_get", id=8),
@@ -173,6 +178,10 @@ def check_editor(results, work, files, entry):
     assert results["guides_default"] == results["guides_off"] == dict(grid=False, thirds=False, smart=True, snap=False, spacing=64)
     assert results["guides_on"]["spacing"] == 32 and results["guides_on"]["snap"]
     assert "vertical" in results["align"] and "horizontal" in results["align"]
+    # A selected child inherits its selected parent's translation exactly once.
+    state("nudge_family", 8, 2, 3, 2, 1)
+    state("child_once", 7, 1, 0, 3, 1)
+    assert results["undo_family"]["undoCount"] == 0 and results["restored_child"] == results["hit"]
     state("hit", 7, 1, 0, 2, 1)
     assert results["hit"]["visible"] is True and results["hit"]["opacity"] == 1
     state("transform", 8, 2, 1, 2, 3, 2, 3, 90)

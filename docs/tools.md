@@ -1,6 +1,6 @@
 # WPE Tools 0.7 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **52 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **55 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -172,21 +172,34 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 
 项目导出后仍在编辑源文档。若导出前已有未保存修改，`scene_status` 的 `dirty` 仍为真。同一会话内要新建、切换或关闭文档，先用 `scene_save` 另存新包，或在确认可以放弃当前会话的修改后，向 `scene_new`、`scene_open` 或 `scene_close` 传入 `discard: true`。
 
-### 画布（7 个）
+### 画布（12 个）
 
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
 | `canvas_guides` | grid?, thirds?, smart?, snap?, spacing? | 读写会话中的网格、三等分线、智能对齐线、吸附和基础间距。默认 false、false、true、false、64，间距为 4 至 1024 的整数。无参数返回当前设置，作用于 `ui_preview` 和原生编辑视口 |
 | `canvas_align` | id?, dx, dy, scale? | 试算一次移动，返回有效 dx、dy，以及命中的 `vertical` 和 `horizontal` 场景坐标。scale 表示每场景像素对应的视图逻辑像素，默认 1，范围 0.001 至 64。不会写文档或生成撤销步骤 |
-| `canvas_select` | id 或 x, y 或无 | 传 ID 选层，传一对画布坐标选最上方的非透明像素。省略全部参数或未命中时取消选择 |
+| `canvas_select` | id 或 x, y，toggle? | 按 ID 或画布坐标选层，命中最上方的非透明像素。默认替换选择，未命中或无参数则清空。toggle 为 true 时加入或移除命中的层，未命中时保留选择 |
+| `canvas_selection` | 无 | 返回按选择顺序排列的 `ids` 数组，最后一个 ID 为主选层 |
+| `canvas_nudge` | direction, steps? | 按 up、down、left、right 微调整组，每步 1 场景像素，默认 1 步，可传 1 至 1000 的整数。忽略吸附，一次撤销整组。交互视口须处于最新编辑态，移动后自动重载 |
+| `canvas_view` | dx?, dy?, factor? | 仅平移或缩放视图，无参数恢复适应窗口。dx、dy 按视口像素计算，向右、向下为正，单轴范围 ±65536。factor 为适应倍率的 0.25 至 4 倍，原生窗口还受尺寸限制。作用于交互视口或静态 `ui_preview`，不改变图层与历史 |
 | `canvas_state` | id? | 查询指定层或当前选择，不更改当前选择 |
-| `canvas_drag` | id?, dx, dy | 按原分辨率画布像素相对移动，向右、向下为正。自动换算父层变换。启用吸附时以 scale 为 1 计算，动态编辑中的 `native_drag` 使用交互视口的实际比例 |
+| `canvas_drag` | id?, dx, dy | 省略 id 移动整组选中项，指定 id 只移动该层。按原分辨率画布像素计，向右、向下为正。自动换算父层变换。启用吸附时以 scale 为 1 计算，动态编辑中的 `native_drag` 使用交互视口的实际比例 |
 | `canvas_transform` | id?, x?, y?, scaleX?, scaleY?, rotation? | 设置至少一个绝对值。位置为本地坐标，缩放为倍率，旋转为逆时针角度。一次调用中的变换合并为一步撤销 |
 | `canvas_visible` | id?, visible | 设置本层显隐，传布尔值 |
 | `canvas_opacity` | id?, opacity | 设置本层不透明度，传 0 到 1 之间的数值，0 表示完全透明 |
 | `canvas_text` | id?, text | 修改已有文本层的默认字符串，允许空字符串和换行，保留脚本和绑定 |
 
-七个工具均返回图层状态。无选择时，查询当前选择或取消选择会返回 `{"selected":false}`。五个编辑工具省略 `id` 时操作当前选择，显式指定 `id` 并编辑成功后会选中该层。打开新文档会清空选择。查询和选层不增加撤销步数。
+选择、查询单层和编辑操作返回一个图层的状态。无选择时，查询当前层或取消选择会返回 `{"selected":false}`。多选时，整组拖动或微调返回主选层的状态。父子层同时选中时，子层继承父层的移动，保留原有本地坐标。变换、显隐、透明度和文字编辑默认只作用于主选层。显式传入 `id` 编辑成功后选中该层。打开新文档会清空选择。查询、选层和平移视角不增加撤销步数。
+
+以下会话示例假设场景包含 7 和 8 两个图层。前三步仅改变选择和观察位置，第四步把选中的图层上移一个场景像素。
+
+```jsonl
+{"name":"canvas_select","arguments":{"id":7}}
+{"name":"canvas_select","arguments":{"id":8,"toggle":true}}
+{"name":"canvas_view","arguments":{"dx":30,"dy":-20}}
+{"name":"canvas_nudge","arguments":{"direction":"up"}}
+{"name":"scene_undo","arguments":{}}
+```
 
 | 状态字段 | 含义 |
 | --- | --- |
@@ -223,7 +236,7 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `cache_set` | limitMiB | 设定 0 至 2048 MiB 的预算，立即淘汰超额图片，返回新状态 |
 | `cache_clear` | 无 | 清除当前会话的图片和头部缓存并返回状态，保留累计计数 |
 
-### 原生播放器预览（5 个）
+### 原生播放器预览（10 个）
 
 **仅打开可信本地场景。** `native_start` 会把当前文档连同未保存的修改写入临时项目，交给 Windows 上已经运行的 Wallpaper Engine 播放。场景脚本可执行，声音也可能播放。请先手动启动对应的播放器，并确认 `wpe-capture.exe` 与 `wpe-tools.exe` 在同一目录。只查看静态合成时使用 `scene_preview`。
 
@@ -235,8 +248,8 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `native_frame` | timeoutMs?, output?, metadataOnly? | 获取活动窗口的新帧。等待上限为 100 至 30000 整数毫秒，默认 10000。支持内联 PNG、写入新文件或只返回元数据 |
 | `native_mode` | mode | `interact` 直接操作壁纸，`edit` 在动态画面上编辑图层。返回视口状态 |
 | `native_zoom` | factor?, x?, y? | 空对象恢复适应窗口。指定相对倍率 0.25 至 4，锚点为视口左上角起算的物理像素整数，x 和 y 须成对出现。返回实际倍率和裁剪范围 |
-| `native_click` | x?, y?, timeoutMs? | 编辑时传 x、y 选层，返回图层状态或 `selected: false`。交互时读取最近一次真实左键点击 |
-| `native_drag` | dx?, dy?, timeoutMs? | 编辑时传 dx、dy 移动选层并重载原生画面，返回窗口、视口和 `layer`。交互时读取最近一次真实拖拽 |
+| `native_click` | x?, y?, toggle?, timeoutMs? | 编辑时传 x、y 选层，toggle 为 true 时增减选择，返回图层状态或 `selected: false`。交互时读取最近一次真实左键点击 |
+| `native_drag` | dx?, dy?, timeoutMs? | 编辑时传 dx、dy 移动整组选中项并重载原生画面，返回窗口、视口和 `layer`。交互时读取最近一次真实拖拽 |
 | `native_refresh` | 无 | 重新用当前文档建立原生快照，保留模式和视口。返回新窗口状态 |
 | `native_stop` | 无 | 关闭本会话的预览窗口并清理临时项目，成功时返回 `active: false`。可重复调用 |
 
@@ -268,7 +281,7 @@ CLI 的 `player` 必须是本地 `wallpaper64.exe` 或 `wallpaper32.exe` 的完�
 默认 `interactive` 为 false，此时只创建原生窗口，仍可用 `native_focus` 请求激活。上述五个新增工具需要在同一 CLI session 或 MCP 会话中显式设置 `interactive: true`。画布由本进程创建，客户端不能指定 HWND。启动后等待 `native_status.viewport.aligned` 为 true，再核对模式和可用输入。关闭画布会结束本次播放。
 
 - `viewport.direct` 为 true 时，真实鼠标操作直接进入播放器。计数器 `clicks`、`drags` 和最近一次事件只涉及命中本会话原生窗口的左键，坐标为播放器窗口客户区物理像素。两个操作都不向系统注入输入。无参数或 `timeoutMs: 0` 读取最近一次事件。1 至 30000 整数毫秒等待下一次事件。返回 `observed`、`count`、`direct` 和 `event`，未观察到事件时最后一项为 null。交互模式拒绝坐标参数。窗口未激活时应先选择对应 Qt 窗口。
-- `viewport.wheel` 表示已注册画布滚轮或启用编辑模式。倍率 `zoom` 以适应画布为 1，受最长边 3072 和最小尺寸限制。默认锚点在可见内容中央。`client` 与 `visible` 分别是相对视口的原生内容矩形与可见交集。取帧和导出 PNG 使用原生客户区尺寸，不包含编辑轮廓。
+- `viewport.wheel` 表示已注册画布滚轮或启用编辑模式。按住右键拖动来平移，滚轮上下平移，`Alt+滚轮` 左右平移，`Ctrl+滚轮` 锚定指针缩放。倍率 `zoom` 以适应画布为 1，受最长边 3072 和最小尺寸限制。默认锚点在可见内容中央。`client` 与 `visible` 分别是相对视口的原生内容矩形与可见交集。取帧和导出 PNG 使用原生客户区尺寸，不包含编辑轮廓。
 - 编辑模式下，点击和位移均以原场景像素计，原点为左上角，向右、向下为正。可用 `canvas_select` 按 ID 选择。坐标命中使用静态布局和透明度遮罩。编辑模式拒绝 `timeoutMs`。每次移动记一个撤销步骤，重载后需等待新帧。若播放器重载失败，已提交的编辑可用 `scene_undo` 撤销。后台错误由 `native_status.interactionError` 报告。
 - 下面使用 CLI session 格式，先打开可信场景，播放器路径需替换为本机值。MCP 调用用相同的名称与参数，删除 `player`。示例假设中央有可选图层，未命中时先按 ID 选择。
 
