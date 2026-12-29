@@ -122,7 +122,7 @@ def verify(run, pkg, temp, sample, baseline):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path)
-    parser.add_argument("--exe", type=Path, default=ROOT / "dist/wpe-pkg/wpe-pkg.exe")
+    parser.add_argument("--exe", type=Path, default=ROOT / "dist/wpe-tools/wpe-pkg.exe")
     parser.add_argument("--baseline", type=Path, help="Expected test set, e.g. docs/sample-summary.json")
     args = parser.parse_args()
     run = cli_runner(args.exe.resolve(strict=True))

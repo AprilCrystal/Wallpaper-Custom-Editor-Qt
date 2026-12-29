@@ -1,11 +1,13 @@
 # Wallpaper Custom Editor Qt
 
-WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器项目。当前提供 `scene.pkg` 读写库和命令行工具。首版图形编辑器将支持真实贴图预览和画布编辑。
+WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器项目。目前可通过命令行或 MCP 打开 `scene.pkg`，查看图层树和资源依赖，编辑属性和控件关联，撤销、重做并另存场景。真实贴图预览与画布交互将在后续阶段实现。
 
 ## 当前进度
 
-阶段 1 已完成。Qt 命令行工具在 31 个本地场景包上实际解出 2,831 个条目。所有原样回包与源包逐字节相同。逐包修改一个图层的位置后，Qt 和独立的 Python 解析器均能重开新包，其余 2,800 个条目的内容保持一致。原生播放器兼容性尚待验证。
+阶段 2 已完成。CLI 和 MCP 共用 17 个工具。两个入口在 31 个场景包上得到了相同的测试结果，覆盖 1,229 个对象、728 条父子关系、5,632 条资源引用和 2,511 个带绑定的对象直接属性。修改后重新保存，包内另外 2,800 个文件逐字节未变。原生播放器兼容性尚待验证。
 
+- [场景操作、MCP 配置与 CLI 示例](docs/tools.md)
+- [阶段 2 逐包验证结果](docs/phase2-validation.json)
 - [命令行用法、目录结构与格式限制](docs/pkg-cli.md)
 - [阶段 1 逐包验证结果](docs/phase1-validation.json)
 - [开发计划和首版验收标准](goal.md)
@@ -14,27 +16,37 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器项目。当前�
 
 ## 构建与测试
 
-以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core，默认启用的单元测试还需要 Qt Test。
+以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core 和 Qt Gui，默认启用的单元测试还需要 Qt Test。CMake 检测到 Python 3.9+ 时还会加入两种接口的一致性测试。
 
 ```powershell
 $env:Path = "C:\msys64\ucrt64\bin;$env:Path"
 cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/msys64/ucrt64 -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe
 cmake --build build/release --parallel 4
 ctest --test-dir build/release --output-on-failure
-cmake --install build/release --prefix dist/wpe-pkg
-.\dist\wpe-pkg\wpe-pkg.exe --help
+cmake --install build/release --prefix dist/wpe-tools
+.\dist\wpe-tools\wpe-tools.exe --help
 cpack --config build/release/CPackConfig.cmake -B build/packages
 ```
 
-Windows 构建会在可执行文件旁复制 DLL。测试目录含 `Qt6Test.dll`，安装和 ZIP 仅打包命令行工具及其运行依赖。移动工具时请保留整个安装目录。
+Windows 构建会在可执行文件旁复制 DLL。安装目录及 ZIP 中包含 `wpe-tools.exe`、原有的 `wpe-pkg.exe`、依赖库、说明和许可。测试所需的 `Qt6Test.dll` 留在构建目录。移动工具时请保留整个安装目录。
+
+## 验证场景文档
+
+用同一批 31 个场景和相邻的 `project.json` 复现实测。测试依赖 Python MCP SDK，运行工具本身无需 Python。脚本使用临时工作目录，分别调用 CLI 和 MCP，独立读取输出包，逐字节核对场景编辑和其余资源，最后按样本编号输出 JSON 汇总。
+
+```powershell
+uv run --with mcp==1.18.0 python -B tools/verify_scenes.py 'D:\samples'
+```
+
+基准集合使用 [阶段 0 记录](docs/sample-summary.json)的样本顺序和对象 ID。没有这些样本时，可直接运行上面的 CTest，合成测试不依赖工坊资源。
 
 ## 验证读写
 
 以下命令分别运行 Windows 目录联接测试和实际样本的往返检查。前者需要 PowerShell 7，后者使用 Python 3.9+ 标准库，按样本逐个在 `build/verification` 下生成并清理临时副本。样本根目录下应包含一个或多个 `scene.pkg`。
 
 ```powershell
-.\tests\check-junction.ps1 -Executable .\dist\wpe-pkg\wpe-pkg.exe
-python -B .\tools\verify_samples.py 'D:\samples'
+.\tests\check-junction.ps1 -Executable .\dist\wpe-tools\wpe-pkg.exe
+python -B .\tools\verify_samples.py 'D:\samples' --exe .\dist\wpe-tools\wpe-pkg.exe
 ```
 
 若使用与研究阶段相同的 31 个样本，可追加 `--baseline docs/sample-summary.json` 比对版本、数量、对象 ID 和受影响的索引数量。检查结果以样本编号输出，不含工坊 ID。该脚本会修改测试副本中一个有明确坐标的图片图层，需要样本中存在此类图层。
