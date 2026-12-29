@@ -1,0 +1,308 @@
+{
+  "samples": 31,
+  "previewMaxEdge": 512,
+  "pixelTolerance": 0.01,
+  "totals": {
+    "extraOpacityEdits": 3,
+    "propertySync": 31,
+    "drags": 451,
+    "parentDrags": 265,
+    "transformedParentDrags": 120,
+    "rotatedParentDrags": 14,
+    "nestedDrags": 136,
+    "savedParentedLayers": 17,
+    "textScenes": 23,
+    "unchangedAssetEntries": 2800,
+    "bindings": 2940,
+    "undoRedoEdits": 150,
+    "pickVerified": 31,
+    "undoBytesIdentical": 31,
+    "savedReopened": 31,
+    "pixelsChanged": 31,
+    "pixelsReopened": 31,
+    "cliMcpEqual": 31,
+    "textEdits": 317,
+    "boundTexts": 294
+  },
+  "packages": [
+    {
+      "sample": "S01",
+      "drags": 11,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S02",
+      "drags": 1,
+      "parentDrags": 0,
+      "textEdits": 1,
+      "boundTexts": 1,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S03",
+      "drags": 28,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S04",
+      "drags": 1,
+      "parentDrags": 0,
+      "textEdits": 1,
+      "boundTexts": 1,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S05",
+      "drags": 1,
+      "parentDrags": 0,
+      "textEdits": 1,
+      "boundTexts": 1,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S06",
+      "drags": 2,
+      "parentDrags": 0,
+      "textEdits": 3,
+      "boundTexts": 1,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S07",
+      "drags": 4,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S08",
+      "drags": 10,
+      "parentDrags": 0,
+      "textEdits": 5,
+      "boundTexts": 5,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S09",
+      "drags": 2,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S10",
+      "drags": 7,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S11",
+      "drags": 26,
+      "parentDrags": 16,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S12",
+      "drags": 1,
+      "parentDrags": 0,
+      "textEdits": 3,
+      "boundTexts": 3,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S13",
+      "drags": 22,
+      "parentDrags": 13,
+      "textEdits": 3,
+      "boundTexts": 3,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S14",
+      "drags": 24,
+      "parentDrags": 3,
+      "textEdits": 17,
+      "boundTexts": 17,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S15",
+      "drags": 21,
+      "parentDrags": 14,
+      "textEdits": 20,
+      "boundTexts": 18,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S16",
+      "drags": 1,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S17",
+      "drags": 20,
+      "parentDrags": 15,
+      "textEdits": 19,
+      "boundTexts": 19,
+      "undoRedoEdits": 6,
+      "extraOpacityEdits": 1
+    },
+    {
+      "sample": "S18",
+      "drags": 30,
+      "parentDrags": 26,
+      "textEdits": 20,
+      "boundTexts": 19,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S19",
+      "drags": 30,
+      "parentDrags": 22,
+      "textEdits": 26,
+      "boundTexts": 16,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S20",
+      "drags": 12,
+      "parentDrags": 8,
+      "textEdits": 4,
+      "boundTexts": 4,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S21",
+      "drags": 1,
+      "parentDrags": 0,
+      "textEdits": 0,
+      "boundTexts": 0,
+      "undoRedoEdits": 4,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S22",
+      "drags": 4,
+      "parentDrags": 0,
+      "textEdits": 3,
+      "boundTexts": 3,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S23",
+      "drags": 34,
+      "parentDrags": 30,
+      "textEdits": 20,
+      "boundTexts": 20,
+      "undoRedoEdits": 6,
+      "extraOpacityEdits": 1
+    },
+    {
+      "sample": "S24",
+      "drags": 16,
+      "parentDrags": 12,
+      "textEdits": 22,
+      "boundTexts": 21,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S25",
+      "drags": 4,
+      "parentDrags": 1,
+      "textEdits": 19,
+      "boundTexts": 17,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S26",
+      "drags": 26,
+      "parentDrags": 17,
+      "textEdits": 17,
+      "boundTexts": 17,
+      "undoRedoEdits": 6,
+      "extraOpacityEdits": 1
+    },
+    {
+      "sample": "S27",
+      "drags": 34,
+      "parentDrags": 28,
+      "textEdits": 17,
+      "boundTexts": 17,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S28",
+      "drags": 11,
+      "parentDrags": 9,
+      "textEdits": 1,
+      "boundTexts": 1,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S29",
+      "drags": 7,
+      "parentDrags": 5,
+      "textEdits": 16,
+      "boundTexts": 16,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S30",
+      "drags": 16,
+      "parentDrags": 9,
+      "textEdits": 8,
+      "boundTexts": 6,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    },
+    {
+      "sample": "S31",
+      "drags": 44,
+      "parentDrags": 37,
+      "textEdits": 71,
+      "boundTexts": 68,
+      "undoRedoEdits": 5,
+      "extraOpacityEdits": 0
+    }
+  ]
+}
