@@ -423,6 +423,22 @@ void Document::appendEffect(qint64 id, const QJsonObject &effect, const QMap<QSt
            "Add effect to layer " + QString::number(id), &files);
 }
 
+void Document::editComponent(qint64 id, const QString &key, const QJsonValue &value,
+                             const QMap<QString, QByteArray> &files)
+{
+    if (locked(id)) throw Error("Layer is locked");
+    if (key != "effects" && key != "instanceoverride" && key != "origin")
+        throw Error("Unsupported component field");
+    const int i = order(id);
+    const auto existing = layer(i).value(key);
+    if (existing == value) return;
+    const QStringList base{"objects", QString::number(i)};
+    const auto path = base + QStringList{key};
+    auto patch = existing.isUndefined() ? json::insertMembers(m_raw, base, {{key, value}})
+                                         : json::replacement(m_raw, path, value);
+    commit(path, value, {patch}, "Edit " + key, files.isEmpty() ? nullptr : &files);
+}
+
 void Document::set(ObjectId id, const QString &pointer, const QJsonValue &value)
 {
     auto path = resolve(id, pointer, true);
@@ -570,6 +586,7 @@ QJsonObject Document::exportProject(const QString &newDirectory, const QString &
     auto general = metadata.value("general").toObject();
     if (!general.contains("properties")) general.insert("properties", QJsonObject{});
     if (!general.value("properties").isObject()) throw Error("Expected a project properties object");
+    if (m_raw.contains("Simple_Audio_Bars")) general.insert("supportsaudioprocessing", true);
     metadata.insert("general", general);
     const bool preview = !previewPng.isEmpty(), packed = format == "packed";
     if (preview) metadata.insert("preview", "preview.png");

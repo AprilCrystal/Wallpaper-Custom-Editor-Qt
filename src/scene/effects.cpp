@@ -19,7 +19,7 @@ const QMap<QString, QString> titles{
     {"scroll", "滚动"}, {"tint", "着色"}, {"pulse", "脉冲"}, {"opacity", "不透明度"},
     {"transform", "变换"}, {"spin", "旋转"}, {"twirl", "扭曲"}, {"skew", "倾斜"},
     {"filmgrain", "胶片颗粒"}, {"fisheye", "鱼眼"}, {"colorkey", "色键"},
-    {"edgedetection", "边缘检测"}, {"perspective", "透视"}, {"vhs", "录像带"}
+    {"edgedetection", "边缘检测"}, {"perspective", "透视"}, {"vhs", "录像带"}, {"shake", "摇动"}
 };
 
 const QMap<QString, QString> labels{

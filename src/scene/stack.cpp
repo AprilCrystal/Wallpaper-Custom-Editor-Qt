@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#include "components.h"
+#include "authoring.h"
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <cmath>
+
+namespace wpe::scene {
+namespace {
+using pkg::Error;
+QJsonValue plain(QJsonValue v) { return v.isObject() ? v.toObject().value("value") : v; }
+void assign(QJsonObject &object, const QString &key, QJsonValue value)
+{
+    const auto old=object.value(key);
+    if (old.isObject()) {
+        auto wrapper=old.toObject();
+        if (!wrapper.contains("value")) throw Error("Cannot replace an unknown binding");
+        wrapper.insert("value",value);
+        object.insert(key,wrapper);
+    } else object.insert(key,value);
+}
+
+struct Pass {
+    QJsonObject values, ranges, combos, options;
+    QMap<int,QJsonObject> masks;
+
+    void inspect(const QByteArray &shader)
+    {
+        static const QRegularExpression uniform(
+            R"(^uniform\s+(float|vec[234]|sampler2D)\s+(\w+)\s*;\s*//\s*(\{.*\})$)");
+        static const QRegularExpression combo(R"(^//\s*\[COMBO\]\s*(\{.*\})$)");
+        for (const auto &raw : shader.split('\n')) {
+            const auto line=QString::fromUtf8(raw).trimmed();
+            const auto flag=combo.match(line);
+            if (flag.hasMatch()) {
+                const auto meta=QJsonDocument::fromJson(flag.captured(1).toUtf8()).object();
+                const auto key=meta.value("combo").toString();
+                if (key.isEmpty() || !meta.value("default").isDouble() || meta.value("type")!="options") continue;
+                auto choices=meta.value("options").toObject();
+                if (choices.isEmpty()) choices={{"关",0},{"开",1}};
+                options.insert(key,choices);
+                combos.insert(key,meta.value("default"));
+                continue;
+            }
+            const auto match=uniform.match(line);
+            if (!match.hasMatch()) continue;
+            const auto meta=QJsonDocument::fromJson(match.captured(3).toUtf8()).object();
+            const auto type=match.captured(1);
+            if (type=="sampler2D") {
+                const auto mode=meta.value("mode").toString();
+                const auto var=match.captured(2);
+                const int slot=var.mid(9).toInt();
+                if (var.startsWith("g_Texture") && slot>0 && slot<16 && (mode=="opacitymask" || mode=="flowmask"))
+                    masks.insert(slot,{{"slot",slot},{"mode",mode},{"combo",meta.value("combo").toString()},
+                                       {"default",meta.value("default").toString()}});
+                continue;
+            }
+            const auto key=meta.value("material").toString();
+            if (key.isEmpty() || meta.value("hidden").toBool()) continue;
+            auto value=meta.value("default");
+            if (value.isString()) {
+                auto s=value.toString().replace(',',' ').simplified();
+                bool ok=false;
+                const auto n=s.toDouble(&ok);
+                value=ok && type=="float" ? QJsonValue(n) : QJsonValue(s);
+            }
+            if (value.isDouble() || value.isString()) values.insert(key,value);
+            if (meta.value("range").toArray().size()==2) ranges.insert(key,meta.value("range"));
+        }
+    }
+
+    Pass(const Document &doc, const QJsonObject &effect, int index)
+    {
+        const auto pass=effect.value("passes").toArray().at(index).toObject();
+        // Metadata only. Resolve within the project, never the OS or the current template library.
+        auto read=[&](const QString &name){return doc.assets().readEntry(name,1024*1024);};
+        try {
+            auto definition=QJsonDocument::fromJson(read(effect.value("file").toString())).object();
+            auto file=definition.value("passes").toArray().at(index).toObject().value("material").toString();
+            auto material=QJsonDocument::fromJson(read(file)).object().value("passes").toArray().at(0).toObject();
+            const auto shader="shaders/"+material.value("shader").toString();
+            for (auto suffix : {".frag",".vert"}) {
+                try { inspect(read(shader+suffix)); } catch (const Error &) {}
+            }
+        } catch (const Error &) { /* Existing overrides remain editable without shader metadata. */ }
+        const auto constants=pass.value("constantshadervalues").toObject();
+        for (auto it=constants.begin(); it!=constants.end(); ++it) {
+            const auto v=plain(it.value());
+            if (v.isDouble() || v.isString()) values.insert(it.key(),v);
+            else values.remove(it.key());
+        }
+        const auto flags=pass.value("combos").toObject();
+        for (auto it=flags.begin(); it!=flags.end(); ++it)
+            if (options.contains(it.key())) combos.insert(it.key(),plain(it.value()));
+        const auto textures=pass.value("textures").toArray();
+        for (int slot=1; slot<textures.size() && slot<16; ++slot)
+            if (!masks.contains(slot) && textures.at(slot).toString().startsWith("masks/"))
+                masks.insert(slot,{{"slot",slot},{"mode","mask"}});
+        for (auto it=masks.begin(); it!=masks.end(); ++it) {
+            const auto tex=textures.at(it.key()).toString();
+            it.value().insert("texture",tex);
+            it.value().insert("active",!tex.isEmpty() && tex!=it.value().value("default").toString());
+        }
+    }
+
+    QJsonObject describe() const
+    {
+        QJsonArray list;
+        for (const auto &mask : masks) list.append(mask);
+        return {{"parameters",values},{"ranges",ranges},{"options",options},{"combos",combos},{"masks",list}};
+    }
+
+    void update(QJsonObject &pass, const QJsonObject &args) const
+    {
+        const auto changes=args.value("parameters").toObject();
+        auto constants=pass.value("constantshadervalues").toObject();
+        for (auto it=changes.begin(); it!=changes.end(); ++it) {
+            const auto key=it.key();
+            const auto old=values.value(key);
+            if (!values.contains(key) || old.type()!=it.value().type()) throw Error("Unknown parameter or type mismatch: "+key);
+            const auto range=ranges.value(key).toArray();
+            auto check=[&](double n){
+                if (!std::isfinite(n) || (range.size()==2 && (n<range.at(0).toDouble() || n>range.at(1).toDouble())))
+                    throw Error("Parameter out of range: "+key);
+            };
+            if (old.isDouble()) check(it.value().toDouble());
+            else {
+                const auto parts=it.value().toString().simplified().split(' ');
+                if (parts.size()!=old.toString().simplified().split(' ').size() || parts.size()>4)
+                    throw Error("Invalid vector length: "+key);
+                for (const auto &part : parts) {
+                    bool ok=false;
+                    check(part.toDouble(&ok));
+                    if (!ok) throw Error("Expected numeric vector: "+key);
+                }
+            }
+            assign(constants,key,it.value());
+        }
+        if (!changes.isEmpty()) pass.insert("constantshadervalues",constants);
+        const auto requested=args.value("combos").toObject();
+        auto flags=pass.value("combos").toObject();
+        for (auto it=requested.begin(); it!=requested.end(); ++it) {
+            bool valid=false;
+            for (const auto &choice : options.value(it.key()).toObject())
+                if (choice==it.value() && it.value().isDouble()) valid=true;
+            if (!valid) throw Error("Invalid shader option: "+it.key());
+            assign(flags,it.key(),it.value());
+        }
+        if (!requested.isEmpty()) pass.insert("combos",flags);
+    }
+};
+} // namespace
+
+QJsonObject effectStack(const Document &doc, qint64 id)
+{
+    const auto layer=doc.get(id,"").toObject();
+    QJsonArray result;
+    for (const auto &v : layer.value("effects").toArray()) {
+        const auto e=v.toObject();
+        QJsonArray passes;
+        for (int i=0; i<e.value("passes").toArray().size(); ++i) passes.append(Pass(doc,e,i).describe());
+        result.append(QJsonObject{{"file",e.value("file")},{"name",e.value("name")},{"id",e.value("id")},
+                                  {"visible",plain(e.value("visible")).toBool(true)},{"index",result.size()},{"passes",passes}});
+    }
+    return {{"id",id},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
+            {"canFollow",!layer.contains("parent") && (layer.value("origin").isString() || followsCursor(layer))}};
+}
+
+void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args)
+{
+    auto stack=doc.get(id,"").toObject().value("effects").toArray();
+    const int index=args.value("index").toInt(-1);
+    if (index<0 || index>=stack.size() || !stack.at(index).isObject()) throw Error("Invalid effect index");
+    QMap<QString,QByteArray> files;
+    if (op=="effect_remove") stack.removeAt(index);
+    else if (op=="effect_move") {
+        const int to=args.value("to").toInt(-1);
+        if (to<0 || to>=stack.size()) throw Error("Invalid effect destination");
+        const auto value=stack.takeAt(index);
+        stack.insert(to,value);
+    } else {
+        auto effect=stack.at(index).toObject();
+        if (op=="effect_update" && args.contains("visible")) assign(effect,"visible",args.value("visible"));
+        if (op=="effect_mask" || !args.value("parameters").toObject().isEmpty() || !args.value("combos").toObject().isEmpty()) {
+            const int p=args.value("pass").toInt(0);
+            auto passes=effect.value("passes").toArray();
+            if (!passes.at(p).isObject()) throw Error("Invalid effect pass");
+            auto pass=passes.at(p).toObject();
+            const Pass spec(doc,effect,p);
+            if (op=="effect_update") spec.update(pass,args);
+            else if (op=="effect_mask") {
+                const int slot=args.value("slot").toInt(-1);
+                const auto mask=spec.masks.value(slot);
+                if (mask.isEmpty()) throw Error("Choose a mask slot declared in this pass");
+                const bool clear=args.value("clear").toBool();
+                if (int(clear)+args.contains("path")+args.contains("texture")!=1)
+                    throw Error("Choose one mask source or clear");
+                QString texture=mask.value("default").toString();
+                if (!clear) {
+                    if (args.contains("path")) {
+                        auto data=maskTexture(args.value("path").toString());
+                        const auto hash=QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();
+                        texture="masks/wpe_"+QString::fromLatin1(hash.left(24));
+                        const auto key="materials/"+texture+".tex";
+                        bool reuse=false;
+                        for (const auto &entry : doc.assets().entries()) {
+                            if (entry.path!=key) continue;
+                            if (entry.size!=data.size() || doc.assets().readEntry(key,data.size())!=data)
+                                throw Error("Mask asset conflict");
+                            reuse=true;
+                        }
+                        if (!reuse) files.insert(key,std::move(data));
+                    } else {
+                        texture=args.value("texture").toString();
+                        bool found=false;
+                        for (const auto &entry : doc.assets().entries())
+                            if (entry.path=="materials/"+texture+".tex") found=true;
+                        if (!texture.startsWith("masks/") || !found) throw Error("Unknown project mask");
+                    }
+                }
+                auto textures=pass.value("textures").toArray();
+                while (textures.size()<=slot) textures.append(QJsonValue::Null);
+                if (textures.at(slot).isObject()) throw Error("Cannot replace a bound mask");
+                textures.replace(slot,texture.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(texture));
+                pass.insert("textures",textures);
+                const auto combo=mask.value("combo").toString();
+                if (!combo.isEmpty()) {
+                    auto flags=pass.value("combos").toObject();
+                    assign(flags,combo,clear?0:1);
+                    pass.insert("combos",flags);
+                }
+            } else throw Error("Unknown effect command");
+            passes.replace(p,pass);
+            effect.insert("passes",passes);
+        } else if (op!="effect_update" || !args.contains("visible")) throw Error("Provide an effect change");
+        stack.replace(index,effect);
+    }
+    doc.editComponent(id,"effects",stack,files);
+}
+} // namespace wpe::scene

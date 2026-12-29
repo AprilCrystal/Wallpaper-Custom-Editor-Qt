@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+#pragma once
+#include "document.h"
+
+namespace wpe::scene {
+QJsonArray componentList(const QString &root);
+QJsonObject addComponent(Document &doc, const QString &root, const QString &name);
+QJsonObject particleParameters(const QJsonObject &layer);
+void updateParticle(Document &doc, qint64 id, const QJsonObject &parameters);
+bool followsCursor(const QJsonObject &layer);
+void followCursor(Document &doc, qint64 id, bool enabled);
+
+QJsonObject effectStack(const Document &doc, qint64 id);
+void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args);
+} // namespace wpe::scene
