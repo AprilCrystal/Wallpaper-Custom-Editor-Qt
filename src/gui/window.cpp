@@ -1414,11 +1414,15 @@ void Window::load(const QString &path, Command command)
             step->setEnabled(true);
             limit->setEnabled(true);
             if (!path.isEmpty() && !reply.error.isEmpty()) {
-
-                status->setText(tr("打开失败    ") + reply.error);
-                status->setToolTip(reply.error);
+                auto explanation = reply.error;
+                if (explanation.startsWith("Unsupported video project"))
+                    explanation = tr("这是视频壁纸，请在 Wallpaper Engine 中播放。WPE 当前编辑场景壁纸。");
+                else if (explanation.startsWith("Unsupported web project"))
+                    explanation = tr("这是网页壁纸，请在 Wallpaper Engine 中打开。WPE 当前编辑场景壁纸。");
+                status->setText(tr("打开失败    ") + explanation);
+                status->setToolTip(explanation);
                 exportPng->setEnabled(!m_preview.pixels.isNull());
-                if (m_path.isEmpty()) canvas->display({}, "无法打开场景\n\n" + reply.error);
+                if (m_path.isEmpty()) canvas->display({}, "无法打开场景\n\n" + explanation);
                 return;
             }
             apply(reply);
@@ -1525,7 +1529,8 @@ void Window::apply(Reply reply)
     if (composite) {
         status->setText(QString("静态默认值    ·    已绘制 %1 层    ·    隐藏 %2 层")
                             .arg(meta.value("drawn").toInt()).arg(meta.value("hidden").toInt()));
-        status->setToolTip("仅使用默认属性，未执行脚本、动画、粒子或着色器");
+        status->setToolTip(tr("静态合成未运行脚本、粒子和特效。按 F5 用 Wallpaper Engine 预览。"));
+        issues->setToolTip(tr("静态合成诊断  Ctrl+D    用 Wallpaper Engine 预览动态效果  F5"));
     } else {
         const auto path = meta.value("entry").toString("纯色图层");
         const auto info = frames ? QString("图集共 %1 帧    ·    ").arg(frames)

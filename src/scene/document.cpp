@@ -13,6 +13,18 @@ namespace {
 constexpr qint64 MaxDocument = 32 * 1024 * 1024;
 const QString SceneFile = QStringLiteral("scene.json");
 
+QJsonObject readMetadata(const QString &path)
+{
+    pkg::checkInputFile(path);
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > MaxDocument)
+        throw Error("Cannot read project metadata or document too large");
+    const auto bytes = file.read(MaxDocument + 1);
+    if (bytes.size() != file.size() || bytes.size() > MaxDocument)
+        throw Error("Incomplete project metadata");
+    return json::object(bytes, "project.json");
+}
+
 qint64 integerId(QJsonValue value)
 {
     const auto id = value.toInteger(-1);
@@ -77,7 +89,12 @@ Document::Document(const QString &source, const QString &project)
             package = m_workspace->filePath("snapshot.pkg");
             pkg::pack(base.absolutePath(), package);
         } else {
-            pkg::checkInputFile(descriptorPath);
+            // Video and web projects have no scene archive. Diagnose the
+            // declared type without following any path from the descriptor.
+            m_project = readMetadata(descriptorPath);
+            const auto type = m_project->value("type").toString().trimmed().toLower();
+            if (type == "video" || type == "web")
+                throw Error("Unsupported " + type + " project: open a Scene wallpaper in WPE");
             package = base.filePath("scene.pkg");
         }
         m_inputDirectory = base.canonicalPath();
@@ -90,16 +107,8 @@ Document::Document(const QString &source, const QString &project)
     buildTree();
 
     const QString meta = project.isEmpty() ? descriptorPath : project;
-    if (!project.isEmpty() || QFileInfo::exists(meta)) {
-        pkg::checkInputFile(meta);
-        QFile file(meta);
-        if (!file.open(QIODevice::ReadOnly) || file.size() > MaxDocument)
-            throw Error("Cannot read project metadata or document too large");
-        const auto bytes = file.read(MaxDocument + 1);
-        if (bytes.size() != file.size() || bytes.size() > MaxDocument)
-            throw Error("Incomplete project metadata");
-        m_project = json::object(bytes, "project.json");
-    }
+    if (!project.isEmpty() || (!m_project && QFileInfo::exists(meta)))
+        m_project = readMetadata(meta);
 }
 
 void Document::buildTree()

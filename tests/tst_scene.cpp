@@ -20,6 +20,24 @@ static QByteArray readBytes(const QString &path)
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
+    void nonSceneDescriptor()
+    {
+        for (const auto &type : {QString("Video"), QString("WEB")}) {
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            const auto path = dir.filePath("project.json");
+            put(path, QJsonDocument(QJsonObject{{"type", type}, {"file", "../ignored"}}).toJson());
+            for (const auto &entry : {path, dir.path()}) {
+                try {
+                    Document doc(entry);
+                    QFAIL("Non-scene descriptor opened");
+                } catch (const pkg::Error &e) {
+                    QVERIFY(QString::fromUtf8(e.what()).startsWith("Unsupported " + type.toLower() + " project"));
+                }
+            }
+        }
+    }
+
     void references()
     {
         Sample sample(R"({"objects":[{"id":1,"image":"model.json"},{"id":2,"image":"models/util/solidlayer.json"}]})");
