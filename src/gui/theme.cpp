@@ -131,7 +131,7 @@ QPushButton#cache { text-align:left; color:@secondary; padding:0 4px; }
 QPushButton#cache:checked { color:@accent; }
 QPushButton#all { text-align:left; min-height:30px; padding-left:12px; border-radius:0; font-size:@bodypt; }
 QPushButton#all:checked { background:@selection; color:@accent; font-weight:500; }
-QLineEdit, QSpinBox, QComboBox { background:@control; border:1px solid @line;
+QLineEdit, QSpinBox, QDoubleSpinBox, QPlainTextEdit, QComboBox { background:@control; border:1px solid @line;
   padding:1px 5px; placeholder-text-color:@secondary; }
 QComboBox QAbstractItemView { selection-background-color:@selection; selection-color:@accent; }
 QTabBar::tab { color:@secondary; padding:6px 10px; border:1px solid @line;
@@ -147,7 +147,9 @@ QTreeWidget::item:hover { background:@hover; }
 QTreeWidget::item:selected { background:@selection; color:@accent; }
 QTreeWidget::item:selected:focus { border:1px dotted @accent; padding:1px 3px; }
 QListWidget::item { padding:4px 10px; font-size:@smallpt; }
-QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QSlider:focus { border:1px solid @action; }
+QDoubleSpinBox { min-height:26px; font-size:@smallpt; }
+QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QPlainTextEdit:focus, QSlider:focus { border:1px solid @action; }
 QScrollBar:vertical { background:@surface; width:13px; margin:1px; }
 QScrollBar::handle:vertical { background:@border; min-height:32px; margin:1px; }
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
@@ -181,7 +183,7 @@ QWidget#cacheRow { background:@raised; border-top:1px solid @line; }
 QWidget#strip { background:@raised; border:1px solid @line; border-top-left-radius:7px; border-top-right-radius:7px; }
 QTabBar::tab { background:@control; padding:7px 12px; border:0; border-bottom:2px solid @line; }
 QTabBar::tab:selected { background:@raised; border-bottom:2px solid @action; }
-QLineEdit, QComboBox, QSpinBox { background:@raised; border-radius:5px; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit { background:@raised; border-radius:5px; }
 QTreeWidget::item { min-height:32px; padding:2px 6px; border:0; }
 QTreeWidget::item:selected { background:@selection; }
 QTreeWidget::item:selected:focus { border-left:2px solid @action; padding-left:4px; }

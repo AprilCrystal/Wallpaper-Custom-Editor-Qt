@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "window.h"
 #include "canvas.h"
+#include "inspector.h"
+#include "assetdialog.h"
+#include "scene/assets.h"
+#include <QMessageBox>
+#include <QSettings>
+#include <QCloseEvent>
 #include <QActionGroup>
 #include <QDockWidget>
 #include <QHeaderView>
@@ -36,7 +42,9 @@ public:
 };
 
 struct Reply {
-    QString path, error;
+    QString path, error, editError;
+    QJsonObject history;
+    Layout layout;
     QJsonArray nodes, textures;
     QHash<qint64, QImage> thumbnails;
     QJsonObject cache;
@@ -48,7 +56,8 @@ struct Reply {
         preview = renderer.scene(0, progress, [&](qint64 id, const Preview &layer) {
             if (thumbnails.size() < 1024)
                 thumbnails.insert(id, layer.pixels.scaled(96, 58, Qt::KeepAspectRatio, Qt::FastTransformation));
-        });
+        }, &layout);
+        history = doc.status();
         cache = renderer.textures.status();
     }
 };
@@ -108,7 +117,7 @@ QString diagnostic(const QJsonObject &v)
 {
     static const QHash<QString, QString> words{
         {"effects", "仅显示基础图像，未模拟特效"}, {"effect-carrier", "跳过承载特效的纯色层"},
-        {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "未模拟粒子"},
+        {"system-font", "以系统字体近似绘制文本"}, {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "未模拟粒子"},
         {"engine-layer", "需要引擎内置图层"}, {"instanced", "仅预览单个实例"},
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
         {"extra-passes", "仅使用第一张基础贴图"}, {"camera", "未模拟相机运动"},
@@ -178,7 +187,7 @@ Window::Window(QString style, QString mode)
     auto *tools = addToolBar(tr("文件与视图"));
     tools->setObjectName("fileBar");
     tools->setMovable(false);
-    auto *hero = label(tr("场景预览"), "hero");
+    auto *hero = label(tr("画布编辑"), "hero");
     hero->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     heading = tools->addWidget(hero);
     openButton = button(tr(" 打开…"), "open", tr("打开场景包  Ctrl+O"));
@@ -222,6 +231,22 @@ Window::Window(QString style, QString mode)
     statusBar()->addWidget(status, 1);
     statusBar()->addPermanentWidget(footer());
     menus();
+    tools->addAction(saveAction);
+    tools->addAction(undoAction);
+    tools->addAction(redoAction);
+    canvas->picked = [this](scene::ObjectId id) {
+        if (id && tabs->currentIndex() != 0) tabs->setCurrentIndex(0);
+        auto *target = id ? layerItems.value(*id) : nullptr;
+        if (target && target->isHidden()) search->clear();
+        select(target);
+        if (target) layers->scrollToItem(target);
+    };
+    editor->assets = [this] { assetReport(selected); };
+    canvas->live = [this](const Layer &layer) { editor->display(layer, true); };
+    canvas->edited = editor->edited = [this](qint64 id, QJsonObject fields) {
+        change([id, fields](scene::Document &doc) { editLayer(doc, id, fields); });
+    };
+    updateActions();
     setLook();
     timer = new QTimer(this);
     timer->setInterval(1000);
@@ -236,9 +261,11 @@ Window::Window(QString style, QString mode)
         status->setText(message);
     });
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (canvas->cancel()) return;
         if (issues->isChecked()) issues->setChecked(false);
         else if (cacheButton->isChecked()) cacheButton->setChecked(false);
         else if (!search->text().isEmpty()) search->clear();
+        else if (selected && !m_busy) select(nullptr);
     });
     setTabOrder(openButton, exportPng);
     setTabOrder(exportPng, toggle);
@@ -317,6 +344,7 @@ void Window::setLook()
 void Window::menus()
 {
     auto *file = menuBar()->addMenu(tr("文件(&F)"));
+    auto *edit = menuBar()->addMenu(tr("编辑(&E)"));
     auto *view = menuBar()->addMenu(tr("视图(&V)"));
     auto *assets = menuBar()->addMenu(tr("资源(&R)"));
     auto *themeMenu = menuBar()->addMenu(tr("外观(&A)"));
@@ -332,6 +360,33 @@ void Window::menus()
         QObject::connect(menu, &QMenu::aboutToHide, action, [action] { action->setEnabled(true); });
     };
     link(file, tr("打开场景包…"), openButton, QKeySequence::Open);
+    saveAction = file->addAction(tr("另存场景包…"), QKeySequence::Save, this, [this] {
+        auto path = QFileDialog::getSaveFileName(this, tr("另存为新场景包"), "edited.pkg",
+                                                 tr("场景包 (*.pkg)"), nullptr, QFileDialog::DontConfirmOverwrite);
+        if (!path.isEmpty()) savePackage(path.endsWith(".pkg", Qt::CaseInsensitive) ? path : path + ".pkg");
+    });
+    saveAction->setObjectName("savePackage");
+    undoAction = edit->addAction(tr("撤销"), QKeySequence::Undo, this, [this] {
+        change([](scene::Document &doc) { doc.undo(); });
+    });
+    undoAction->setObjectName("undo");
+    redoAction = edit->addAction(tr("重做"), QKeySequence("Ctrl+Y"), this, [this] {
+        change([](scene::Document &doc) { doc.redo(); });
+    });
+    redoAction->setObjectName("redo");
+    redoAction->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
+    soloAction = view->addAction(tr("单层预览"), QKeySequence("Ctrl+L"), this, [this] {
+        if (!selected) return;
+        if (m_id) {
+            select(layers->currentItem());
+        } else {
+            m_id = selected;
+            load();
+        }
+    });
+    soloAction->setObjectName("layerPreview");
+    connect(layers, &QTreeWidget::itemDoubleClicked, this, [this] { soloAction->trigger(); });
+    layers->setExpandsOnDoubleClick(false);
     link(file, tr("导出当前图像…"), exportPng, QKeySequence("Ctrl+Shift+S"));
     file->addSeparator();
     file->addAction(tr("退出"), QKeySequence("Ctrl+Q"), this, &Window::close);
@@ -342,7 +397,7 @@ void Window::menus()
     link(view, tr("缩小"), controls->findChild<QPushButton *>("minus"), QKeySequence::ZoomOut);
     view->addSeparator();
     link(view, tr("资源侧栏"), toggle, QKeySequence("Ctrl+B"));
-    inspectorAction = view->addAction(tr("预览属性"));
+    inspectorAction = view->addAction(tr("属性面板"));
     inspectorAction->setShortcut(QKeySequence("Ctrl+I"));
     inspectorAction->setCheckable(true);
     connect(inspectorAction, &QAction::toggled, inspector, &QDockWidget::setVisible);
@@ -359,6 +414,25 @@ void Window::menus()
         search->setFocus();
         search->selectAll();
     });
+    assets->addSeparator();
+    assetRoot = QSettings().value("assetRoot").toString();
+    assets->addAction(tr("添加 Wallpaper 资产目录…"), this, [this] {
+        const auto root = QFileDialog::getExistingDirectory(this, tr("手动选择 Wallpaper 的 assets 目录"), assetRoot);
+        if (root.isEmpty()) return;
+        assetRoot = root;
+        QSettings().setValue("assetRoot", root);
+        status->setText(tr("资产目录    ") + QDir::toNativeSeparators(root));
+        updateActions();
+    })->setObjectName("addAssetRoot");
+    clearRoot = assets->addAction(tr("清除 Wallpaper 目录"), this, [this] {
+        assetRoot.clear();
+        QSettings().remove("assetRoot");
+        status->setText(tr("已清除目录，仅使用包内资产"));
+        updateActions();
+    });
+    clearRoot->setObjectName("clearAssetRoot");
+    assetAction = assets->addAction(tr("查看场景资产…"), this, [this] { assetReport({}); });
+    assetAction->setObjectName("sceneAssets");
     assets->addSeparator();
     assets->addAction(tr("缓存设置"), this, [this] {
         toggle->setChecked(true);
@@ -379,7 +453,7 @@ void Window::menus()
             connect(act, &QAction::triggered, this, [this, layout, value = key] {
                 if (layout) {
                     layoutName = value;
-                    inspectorAction->setChecked(layoutName == "studio" && width() >= 1140 && !m_path.isEmpty());
+                    inspectorAction->setChecked((this->selected && !m_id) || (layoutName == "studio" && width() >= 1140 && !m_path.isEmpty()));
                 } else {
                     colorMode = value;
                 }
@@ -405,6 +479,7 @@ void Window::choose()
 void Window::progress(bool active)
 {
     m_busy = active;
+    updateActions();
 
     busyBar->setVisible(active);
     if (active) {
@@ -423,7 +498,7 @@ void Window::resizeEvent(QResizeEvent *event)
     QMainWindow::resizeEvent(event);
     if (event->oldSize().width() < 1140 && width() >= 1140 && !m_path.isEmpty() && layoutName == "studio")
         inspectorAction->setChecked(true);
-    if (event->oldSize().width() >= 1140 && width() < 1140)
+    if (event->oldSize().width() >= 1140 && width() < 1140 && !selected)
         inspectorAction->setChecked(false);
     heading->setVisible(layoutName == "studio" && width() >= 920);
     const bool narrow = width() < 810;
@@ -474,11 +549,23 @@ QWidget *Window::properties()
     propertiesList->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     propertiesList->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     column->addWidget(propertiesList, 1);
+    editor = new Inspector;
+    editor->hide();
+    column->addWidget(editor, 1);
     return body;
 }
 
 void Window::refreshInspector()
 {
+    const auto *layer = canvas->selection();
+    editor->setVisible(layer != nullptr);
+    propertyTitle->setVisible(!layer);
+    propertyImage->setVisible(!layer);
+    propertiesList->setVisible(!layer);
+    if (layer) {
+        editor->display(*layer);
+        return;
+    }
     propertiesList->clear();
     propertyImage->clear();
     auto add = [&](const QString &field, const QString &value) {
@@ -717,7 +804,8 @@ void Window::populate(const QJsonArray &nodes, const QJsonArray &textures)
     tabs->setTabText(1, QString("TEX   %1").arg(textures.size()));
     tabs->setCurrentIndex(0);
     search->clear();
-    QHash<qint64, QTreeWidgetItem *> items;
+    auto &items = layerItems;
+    items.clear();
     for (const auto &v : nodes) {
         const auto node = v.toObject();
         const auto id = node.value("id").toInteger();
@@ -777,27 +865,147 @@ void Window::filter()
 
 void Window::select(QTreeWidgetItem *item)
 {
+    if (exclusive) return;
+    const bool wasFull = !m_id && m_entry.isEmpty();
     const QSignalBlocker a(layers), b(entries), c(step);
     m_id.reset();
+    selected.reset();
     m_entry.clear();
     layers->setCurrentItem(item && item->treeWidget() == layers ? item : nullptr);
     entries->setCurrentItem(item && item->treeWidget() == entries ? item : nullptr);
-    if (item && item->treeWidget() == layers) m_id = item->data(0, Qt::UserRole).toLongLong();
+    if (item && item->treeWidget() == layers) selected = item->data(0, Qt::UserRole).toLongLong();
     if (item && item->treeWidget() == entries) m_entry = item->data(0, Qt::UserRole).toString();
     all->setChecked(!item);
     m_title = item ? item->text(0) : QString("静态合成");
+    title->setText(m_title);
+    title->setToolTip(m_title);
     step->setValue(0);
     step->hide();
     unit->hide();
-    load();
+    if (selected) inspectorAction->setChecked(true);
+    if (wasFull && m_entry.isEmpty() && !m_busy && !m_preview.pixels.isNull()) {
+        canvas->select(selected);
+        refreshInspector();
+        updateActions();
+    } else load();
+}
+
+bool Window::discardChanges()
+{
+    if (exclusive) return false;
+    return !history.value("dirty").toBool() ||
+        QMessageBox::warning(this, tr("尚未保存"), tr("要放弃未保存的场景修改吗？"),
+                             QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
+}
+
+void Window::closeEvent(QCloseEvent *event)
+{
+    if (!discardChanges()) event->ignore();
+    else QMainWindow::closeEvent(event);
+}
+
+void Window::change(Command command)
+{
+    if (m_busy || m_path.isEmpty()) return;
+    canvas->cancel();
+    if (!m_entry.isEmpty()) {
+        entries->setCurrentItem(nullptr);
+        all->setChecked(true);
+        m_title = tr("静态合成");
+    }
+    m_id.reset();
+    m_entry.clear();
+    load({}, std::move(command));
+}
+
+void Window::updateActions()
+{
+    const bool ready = !m_busy && !m_path.isEmpty();
+    undoAction->setEnabled(ready && history.value("canUndo").toBool());
+    redoAction->setEnabled(ready && history.value("canRedo").toBool());
+    assetAction->setEnabled(ready);
+    clearRoot->setEnabled(!assetRoot.isEmpty());
+    clearRoot->setToolTip(assetRoot.toHtmlEscaped());
+    soloAction->setEnabled(ready && selected.has_value());
+    soloAction->setText(m_id ? tr("返回画布") : tr("单层预览"));
+    saveAction->setEnabled(ready);
+    canvas->locked = m_busy;
+    editor->setEnabled(ready);
+    setWindowModified(history.value("dirty").toBool());
+}
+
+void Window::runJob(std::function<QJsonObject(scene::Document &)> work,
+                    std::function<void(const QJsonObject &)> finished)
+{
+    if (m_busy || m_path.isEmpty()) return;
+    exclusive = true;
+    progress(true);
+    panel->widget()->setEnabled(false);
+    openButton->setEnabled(false);
+    step->setEnabled(false);
+    QMetaObject::invokeMethod(worker, [this, work, finished] {
+        QJsonObject result;
+        QString error;
+        try { result = work(*worker->doc); }
+        catch (const pkg::Error &e) { error = QString::fromUtf8(e.what()); }
+        const auto info = worker->doc->status();
+        QMetaObject::invokeMethod(this, [this, info, result, error, finished] {
+            history = info;
+            exclusive = false;
+            progress(false);
+            panel->widget()->setEnabled(true);
+            openButton->setEnabled(true);
+            step->setEnabled(true);
+            if (error.isEmpty()) finished(result);
+            else {
+                status->setText(tr("操作失败    ") + error);
+                status->setToolTip(error.toHtmlEscaped());
+            }
+        });
+    });
+}
+
+void Window::savePackage(const QString &path)
+{
+    if (path.isEmpty()) return;
+    status->setText(tr("正在另存场景包…"));
+    runJob([path](scene::Document &doc) {
+        doc.save(path);
+        return QJsonObject{};
+    }, [this, path](const QJsonObject &) {
+        status->setText(tr("已保存    ") + path);
+        status->setToolTip(path.toHtmlEscaped());
+    });
+}
+
+void Window::assetReport(scene::ObjectId id)
+{
+    const auto root = assetRoot;
+    status->setText(tr("正在读取资产引用…"));
+    runJob([root, id](scene::Document &doc) {
+        auto report = scene::AssetCatalog(doc, root).list(id);
+        if (id) report.insert("selectedId", *id);
+        return report;
+    }, [this, id, root](const QJsonObject &report) {
+        status->setText(tr("已读取资产引用"));
+        const auto output = showAssets(this, report, root);
+        if (output.isEmpty() || !id) return;
+        status->setText(tr("正在提取图层资产…"));
+        runJob([root, id, output](scene::Document &doc) {
+            return scene::AssetCatalog(doc, root).extract(*id, output);
+        }, [this, output](const QJsonObject &result) {
+            status->setText(tr("已提取 %1 个文件    ").arg(result.value("files").toInt()) + output);
+            status->setToolTip(output.toHtmlEscaped());
+        });
+    });
 }
 
 void Window::open(const QString &path)
 {
-    if (!path.isEmpty() && openButton->isEnabled()) load(path);
+    if (!path.isEmpty() && openButton->isEnabled() && discardChanges()) load(path);
 }
 
-void Window::load(const QString &path)
+void Window::load(const QString &path, Command command)
 {
     const quint64 ticket = ++serial;
     const auto id = m_id;
@@ -805,8 +1013,9 @@ void Window::load(const QString &path)
     const int mib = limit->currentData().toInt();
     const int position = step->value();
     const bool movie = m_preview.meta.value("codec") == "MP4";
+    exclusive = bool(command);
     progress(true);
-    if (!path.isEmpty()) {
+    if (!path.isEmpty() || exclusive) {
         panel->widget()->setEnabled(false);
         openButton->setEnabled(false);
         step->setEnabled(false);
@@ -814,7 +1023,7 @@ void Window::load(const QString &path)
     }
     exportPng->setEnabled(false);
     status->setText(path.isEmpty() ? "正在解码…" : "正在打开并合成场景…");
-    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie] {
+    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command] {
         const auto report = [this, ticket](int percent) { if (ticket == serial) completed = percent; };
         if (ticket != serial) return;
         Reply reply;
@@ -832,14 +1041,22 @@ void Window::load(const QString &path)
                 const int frame = movie ? 0 : position, time = movie ? position : 0;
                 if (id) reply.preview = r.layer(*id, 0, frame, time);
                 else if (!entry.isEmpty()) reply.preview = r.texture(entry, 0, frame, time);
-                else reply.preview = r.scene(0, report);
+                else {
+                    if (command) {
+                        try { command(*worker->doc); }
+                        catch (const pkg::Error &e) { reply.editError = QString::fromUtf8(e.what()); }
+                    }
+                    reply.render(*worker->doc, r, report);
+                }
             }
         } catch (const pkg::Error &e) {
             reply.error = QString::fromUtf8(e.what());
         }
+        if (worker->doc) reply.history = worker->doc->status();
         if (worker->renderer) reply.cache = worker->renderer->textures.status();
         QMetaObject::invokeMethod(this, [this, ticket, reply, path] {
             if (ticket != serial) return;
+            exclusive = false;
             progress(false);
             panel->widget()->setEnabled(!reply.path.isEmpty() || !m_path.isEmpty());
             openButton->setEnabled(true);
@@ -863,11 +1080,12 @@ void Window::apply(Reply reply)
     if (!reply.path.isEmpty()) {
         if (m_path.isEmpty()) inspectorAction->setChecked(layoutName == "studio" && width() >= 1140);
         m_path = reply.path;
+        selected.reset();
 
         const QFileInfo file(m_path);
         const QString filename = file.fileName() == "scene.pkg" ? file.dir().dirName() + "  /  scene.pkg" : file.fileName();
         project->setText(filename);
-        setWindowTitle(filename + tr(" — WPE 壁纸编辑器"));
+        setWindowTitle(filename + tr("[*] — WPE 壁纸编辑器"));
         all->setIcon(QIcon(QPixmap::fromImage(reply.preview.pixels.scaled(156, 90, Qt::KeepAspectRatio,
                                                                       Qt::SmoothTransformation))));
         all->setIconSize({44, 26});
@@ -887,8 +1105,12 @@ void Window::apply(Reply reply)
         all->setChecked(true);
         all->setFocus();
     }
+    history = reply.history;
+    updateActions();
     const bool ok = reply.error.isEmpty();
     const bool composite = !m_id && m_entry.isEmpty();
+    const bool keepZoom = composite && reply.path.isEmpty() && m_preview.meta.contains("mode");
+    canvas->setLayers(std::move(reply.layout), composite ? selected : scene::ObjectId{});
     exportPng->setEnabled(ok);
     controls->setEnabled(ok);
     one->setEnabled(ok);
@@ -958,7 +1180,19 @@ void Window::apply(Reply reply)
     }
     canvas->setAccessibleDescription(m_title + "  " + dim);
     responsive();
-    canvas->display(m_preview.pixels);
+    if (selected && composite) {
+        status->setText(tr("角柄缩放    圆柄旋转    方向键微调    Alt 拖动画布"));
+        if (!reply.path.isEmpty() || !reply.thumbnails.isEmpty()) {
+            auto *item = layerItems.value(*selected);
+            const auto thumb = reply.thumbnails.value(*selected);
+            if (item && !thumb.isNull()) item->setIcon(0, thumbnail(thumb));
+        }
+    }
+    if (!reply.editError.isEmpty()) {
+        status->setText(tr("编辑失败    ") + reply.editError);
+        status->setToolTip(reply.editError.toHtmlEscaped());
+    }
+    canvas->display(m_preview.pixels, {}, keepZoom);
 }
 
 void Window::cache(int mib)
@@ -1027,7 +1261,7 @@ void Window::dropEvent(QDropEvent *event)
 }
 
 Preview Window::snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
-                         const QString &layout, const QString &mode, QSize size)
+                         const QString &layout, const QString &mode, QSize size, scene::ObjectId selected)
 {
     // No desktop capture or preference writes. Render only our own widget tree.
     Window window(layout, mode);
@@ -1038,6 +1272,7 @@ Preview Window::snapshot(scene::Document &doc, Renderer &renderer, const QString
     reply.render(doc, renderer);
     window.panel->widget()->setEnabled(true);
     window.apply(std::move(reply));
+    if (selected) window.select(window.layerItems.value(*selected));
     window.show();
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
     auto pixels = window.grab().toImage().convertToFormat(QImage::Format_RGBA8888);

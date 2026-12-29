@@ -21,6 +21,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 namespace wpe::gui {
 class Canvas;
+class Inspector;
 class Worker;
 struct Reply;
 class Window final : public QMainWindow {
@@ -32,15 +33,24 @@ public:
     const QImage &image() const { return m_preview.pixels; }
     std::function<void(const QString &, const QString &)> preferenceChanged;
     static Preview snapshot(scene::Document &doc, Renderer &renderer, const QString &filename,
-                            const QString &layout, const QString &mode, QSize size);
+                            const QString &layout, const QString &mode, QSize size, scene::ObjectId selected = {});
+    void savePackage(const QString &path);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
+    void closeEvent(QCloseEvent *) override;
     void resizeEvent(QResizeEvent *) override;
 
 private:
-    void load(const QString &path = {});
+    using Command = std::function<void(scene::Document &)>;
+    void load(const QString &path = {}, Command command = {});
+    bool discardChanges();
+    void change(Command command);
+    void updateActions();
+    void assetReport(scene::ObjectId id);
+    void runJob(std::function<QJsonObject(scene::Document &)> work,
+                std::function<void(const QJsonObject &)> finished);
     void apply(Reply reply);
     void populate(const QJsonArray &nodes, const QJsonArray &textures);
     void filter();
@@ -68,7 +78,13 @@ private:
     Preview m_preview;
     bool m_busy = false;
     QString m_path, m_entry, m_title;
-    scene::ObjectId m_id;
+    scene::ObjectId m_id, selected;
+    QHash<qint64, QTreeWidgetItem *> layerItems;
+    QJsonObject history;
+    Inspector *editor;
+    QAction *undoAction, *redoAction, *saveAction, *soloAction, *assetAction, *clearRoot;
+    QString assetRoot;
+    bool exclusive = false;
     Canvas *canvas;
     QTreeWidget *layers, *entries;
     QLineEdit *search;

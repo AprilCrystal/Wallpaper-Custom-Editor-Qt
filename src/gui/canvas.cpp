@@ -4,13 +4,17 @@
 #include <QPainter>
 #include <QWheelEvent>
 #include <cmath>
+#include <QtMath>
+#include <QScrollBar>
+#include <utility>
 
 namespace wpe::gui {
 Canvas::Canvas(const Theme &theme) : m_checker(24, 24), m_theme(theme)
 {
     setObjectName("canvas");
-    setAccessibleName("预览画布");
+    setAccessibleName("场景编辑画布");
     setScene(&m_scene);
+    setMouseTracking(true);
     setFrameStyle(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -34,14 +38,175 @@ void Canvas::setLook(const Theme &theme)
     viewport()->update();
 }
 
-void Canvas::display(const QImage &image, const QString &message)
+void Canvas::display(const QImage &image, const QString &message, bool keepZoom)
 {
     m_message = message;
     m_item->setPixmap(QPixmap::fromImage(image));
     m_scene.setSceneRect(m_item->boundingRect());
-    setDragMode(image.isNull() ? NoDrag : ScrollHandDrag);
-    fit();
+    if (!keepZoom || m_fit) fit();
     viewport()->update();
+}
+
+void Canvas::setLayers(Layout layout, scene::ObjectId id)
+{
+    current = std::move(layout);
+    selected = id;
+    gesture = Gesture::None;
+    pending = {};
+    m_item->show();
+    viewport()->unsetCursor();
+    viewport()->update();
+}
+
+void Canvas::select(scene::ObjectId id)
+{
+    if (id != selected) cancel();
+    selected = id;
+    viewport()->update();
+}
+
+const Layer *Canvas::selection() const
+{
+    return selected && current.index.contains(*selected) ? &current.at(*selected) : nullptr;
+}
+
+QPolygonF Canvas::handles() const
+{
+    const auto *l = selection();
+    if (!l || l->rect.isEmpty() || !l->visible || !l->world.isInvertible()) return {};
+    const auto matrix = l->imageMatrix() * viewportTransform();
+    auto points = matrix.map(QPolygonF(l->rect)).mid(0, 4);
+    const auto middle = (points.at(0) + points.at(1)) / 2;
+    auto axis = QLineF(matrix.map(l->rect.center()), middle);
+    if (axis.length() < .01) return {};
+    axis.setLength(axis.length() + 24);
+    points.append(middle);
+    points.append(axis.p2());
+    return points;
+}
+
+Canvas::Gesture Canvas::handleAt(QPointF pos) const
+{
+    const auto h = handles();
+    if (!h.isEmpty()) {
+        if (QLineF(pos, h.at(5)).length() <= 9) return Gesture::Rotate;
+        for (int i = 0; i < 4; ++i)
+            if (QLineF(pos, h.at(i)).length() <= 9) return Gesture::Scale;
+    }
+    return Gesture::None;
+}
+
+void Canvas::mousePressEvent(QMouseEvent *e)
+{
+    if (locked || m_item->pixmap().isNull() || gesture != Gesture::None) return;
+    const bool pan = e->button() == Qt::MiddleButton || e->modifiers().testFlag(Qt::AltModifier);
+    if (!pan && e->button() != Qt::LeftButton) return;
+    setFocus(Qt::MouseFocusReason);
+    start = e->position();
+    gesture = pan ? Gesture::Pan : handleAt(start);
+    if (gesture == Gesture::None) {
+        const auto hit = current.pick(viewportTransform().inverted().map(start));
+        if (picked && !current.layers.isEmpty()) picked(hit);
+        gesture = hit ? Gesture::Move : Gesture::Pan;
+    }
+    if (gesture == Gesture::Pan) {
+        viewport()->setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+    const auto *layer = selection();
+    if (!layer || !layer->parent.isInvertible()) { gesture = Gesture::None; return; }
+    initial = layer->pose;
+    anchor = viewportTransform().map(layer->anchor());
+    viewport()->setCursor(gesture == Gesture::Move ? Qt::SizeAllCursor :
+                          gesture == Gesture::Rotate ? Qt::CrossCursor : Qt::SizeFDiagCursor);
+}
+
+void Canvas::previewGesture(QPointF pos)
+{
+    if (!selected || gesture == Gesture::None || gesture == Gesture::Pan) return;
+    auto &layer = current.layers[current.index.value(*selected)];
+    const auto relative = [&](QPointF v) { return layer.localDelta(v / transform().m11()); };
+    auto pose = initial;
+    pending = {};
+    if (pos != start) {
+        if (gesture == Gesture::Move) {
+            const auto delta = (pos - start) / transform().m11();
+            pose.origin += layer.localDelta(delta);
+            pending = {{"dx", delta.x()}, {"dy", delta.y()}};
+        } else {
+            const QPointF a = relative(start - anchor), b = relative(pos - anchor);
+            if (gesture == Gesture::Scale) {
+                const double factor = qBound(.001, std::hypot(b.x(), b.y()) /
+                                            qMax(.001, std::hypot(a.x(), a.y())), 1000.);
+                pose.sx *= factor;
+                pose.sy *= factor;
+                pending = {{"scaleX", pose.sx}, {"scaleY", pose.sy}};
+            } else {
+                pose.rotation += qRadiansToDegrees(std::atan2(a.x()*b.y() - a.y()*b.x(),
+                                                               QPointF::dotProduct(a,b)));
+                pending = {{"rotation", pose.rotation}};
+            }
+        }
+    }
+    layer.pose = pose;
+    current.update();
+    m_item->setVisible(pending.isEmpty());
+    if (live) live(layer);
+    viewport()->update();
+}
+
+void Canvas::mouseMoveEvent(QMouseEvent *e)
+{
+    if (locked) return;
+    const auto pos = e->position();
+    if (gesture == Gesture::Pan) {
+        const auto offset = (start - pos).toPoint();
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() + offset.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() + offset.y());
+        start = pos;
+    } else if (gesture != Gesture::None) {
+        previewGesture(pos);
+    } else {
+        const auto handle = handleAt(pos);
+        viewport()->setCursor(handle == Gesture::Rotate ? Qt::CrossCursor :
+                              handle == Gesture::Scale ? Qt::SizeFDiagCursor :
+                              current.pick(viewportTransform().inverted().map(pos)) ? Qt::SizeAllCursor :
+                              Qt::ArrowCursor);
+    }
+}
+
+void Canvas::mouseReleaseEvent(QMouseEvent *e)
+{
+    if (gesture == Gesture::None) return;
+    if (gesture != Gesture::Pan) previewGesture(e->position());
+    gesture = Gesture::None;
+    viewport()->unsetCursor();
+    const auto changes = std::exchange(pending, QJsonObject{});
+    if (selected && !changes.isEmpty() && edited) edited(*selected, changes);
+}
+
+bool Canvas::cancel()
+{
+    if (gesture == Gesture::None) return false;
+    if (gesture != Gesture::Pan) previewGesture(start);
+    gesture = Gesture::None;
+    viewport()->unsetCursor();
+    return true;
+}
+
+void Canvas::keyPressEvent(QKeyEvent *e)
+{
+    if (e->key() == Qt::Key_Escape && cancel()) return;
+    if (!locked && selection() && gesture == Gesture::None && edited) {
+        const int step = e->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
+        const int dx = (e->key() == Qt::Key_Right) - (e->key() == Qt::Key_Left);
+        const int dy = (e->key() == Qt::Key_Down) - (e->key() == Qt::Key_Up);
+        if (dx || dy) {
+            edited(*selected, {{"dx",dx * step},{"dy",dy * step}});
+            return;
+        }
+    }
+    QGraphicsView::keyPressEvent(e);
 }
 
 void Canvas::fit()
@@ -73,6 +238,7 @@ void Canvas::resizeEvent(QResizeEvent *event)
 
 void Canvas::wheelEvent(QWheelEvent *event)
 {
+    if (gesture != Gesture::None) return;
     zoom(std::pow(1.2, event->angleDelta().y() / 120.));
     event->accept();
 }
@@ -93,8 +259,39 @@ void Canvas::drawBackground(QPainter *p, const QRectF &)
 
 void Canvas::drawForeground(QPainter *p, const QRectF &)
 {
+    if (!m_item->isVisible()) {
+        // Draw each cached layer through its current hierarchy, including children
+        // of a dragged group. The worker replaces this with the native render.
+        p->save();
+        const auto view = p->worldTransform();
+        const QRectF frame(QPointF(), current.size);
+        p->setClipRect(frame);
+        p->fillRect(frame, QColor::fromRgba(current.background));
+        p->setRenderHint(QPainter::SmoothPixmapTransform);
+        for (const auto &layer : std::as_const(current.layers)) {
+            if (!layer.visible || layer.opacity <= 0 || layer.proxy.isNull()) continue;
+            p->setWorldTransform(layer.imageMatrix() * view);
+            p->setOpacity(layer.opacity);
+            p->drawImage(layer.rect, layer.proxy);
+        }
+        p->restore();
+    }
     p->save();
     p->resetTransform();
+    const auto points = handles();
+    if (!points.isEmpty()) {
+        p->setRenderHint(QPainter::Antialiasing);
+        const auto color = QColor("#326eae");
+        for (const auto &pen : {QPen(QColor(255,255,255,215), 3), QPen(color, 1.5)}) {
+            p->setPen(pen);
+            p->drawPolygon(points.constData(), 4);
+            p->drawLine(points.at(4), points.at(5));
+        }
+        p->setBrush(Qt::white);
+        for (int i=0; i<4; ++i) p->drawRect(QRectF(points.at(i) - QPointF(4,4), QSizeF(8,8)));
+        p->drawEllipse(points.at(5), 5, 5);
+        p->drawEllipse(viewportTransform().map(selection()->anchor()), 3, 3);
+    }
     if (hasFocus()) {
         p->setPen(QPen(m_theme.accent, 2));
         p->drawRect(viewport()->rect().adjusted(1, 1, -2, -2));

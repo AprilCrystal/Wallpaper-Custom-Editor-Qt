@@ -2,6 +2,7 @@
 #pragma once
 #include <QGraphicsView>
 #include "theme.h"
+#include "preview/layout.h"
 #include <functional>
 
 namespace wpe::gui {
@@ -9,18 +10,40 @@ class Canvas final : public QGraphicsView {
 public:
     explicit Canvas(const Theme &theme);
     void setLook(const Theme &theme);
-    void display(const QImage &image, const QString &message = {});
+    void display(const QImage &image, const QString &message = {}, bool keepZoom = false);
+    void setLayers(Layout layout, scene::ObjectId selected);
+    void select(scene::ObjectId id);
+    const Layer *selection() const;
+    bool cancel();
+    bool locked = false;
+    std::function<void(scene::ObjectId)> picked;
+    std::function<void(const Layer &)> live;
+    std::function<void(qint64, const QJsonObject &)> edited;
     void fit();
     void zoom(double factor, bool absolute = false);
     std::function<void(int, bool)> zoomChanged;
 
 protected:
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void drawBackground(QPainter *, const QRectF &) override;
     void drawForeground(QPainter *, const QRectF &) override;
 
 private:
+    enum class Gesture { None, Pan, Move, Scale, Rotate };
+    QPolygonF handles() const;
+    Gesture handleAt(QPointF pos) const;
+    void previewGesture(QPointF pos);
+    Layout current;
+    scene::ObjectId selected;
+    Gesture gesture = Gesture::None;
+    QPointF start, anchor;
+    Pose initial;
+    QJsonObject pending;
     QGraphicsScene m_scene;
     QGraphicsPixmapItem *m_item;
     bool m_fit = true;

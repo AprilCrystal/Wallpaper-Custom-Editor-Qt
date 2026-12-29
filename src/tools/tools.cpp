@@ -293,7 +293,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (name == "ui_preview") {
             preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),
-                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)));
+                QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected);
         } else if (name == "scene_preview") {
             preview = m_renderer->scene(edge);
         } else if (id) {

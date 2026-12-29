@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
 #include <QAction>
+#include <QCheckBox>
+#include <QDoubleSpinBox>
+#include <QDialog>
+#include <QTimer>
+#include <QPlainTextEdit>
 #include <QStyleHints>
 #include <QComboBox>
 #include <QFontInfo>
@@ -25,7 +30,7 @@ QByteArray json(const QJsonObject &obj)
 
 // Original geometric fixture. Every layer travels through PKG -> model ->
 // material -> embedded PNG in TEX -> RGBA; no workshop data in captures.
-QString fixture(const QTemporaryDir &dir)
+QString fixture(const QTemporaryDir &dir, bool caption = false)
 {
     QList<QPair<QByteArray, QByteArray>> files;
     QJsonArray objects;
@@ -38,19 +43,25 @@ QString fixture(const QTemporaryDir &dir)
         p.setPen(Qt::NoPen);
         draw(p);
         p.end();
+        const bool sun = key == "sunset";
+        if (sun) image = image.copy(540, 59, 530, 530);
         const auto png = Preview{image, {}}.png();
         QByteArray tex("TEXV0005\0TEXI0001\0", 18);
         QDataStream s(&tex, QIODevice::Append);
         s.setByteOrder(QDataStream::LittleEndian);
-        s << 0 << 0 << 1280 << 720 << 1280 << 720 << 0;
+        s << 0 << 0 << image.width() << image.height() << image.width() << image.height() << 0;
         s.writeRawData("TEXB0003\0", 9);
-        s << 1 << 13 << 1 << 1280 << 720 << 0 << 0 << int(png.size());
+        s << 1 << 13 << 1 << image.width() << image.height() << 0 << 0 << int(png.size());
         const auto model = "models/" + key + ".json", mat = "materials/" + key + ".json";
         files.append({model, json({{"material", QString::fromLatin1(mat)}})});
         files.append({mat, json({{"passes", QJsonArray{QJsonObject{{"textures", QJsonArray{QString::fromLatin1(key)}}}}}})});
         files.append({"materials/" + key + ".tex", tex + png});
         QJsonObject obj{{"name", name}, {"id", objects.size() + 1}, {"image", QString::fromLatin1(model)},
                         {"size", "1280 720"}, {"origin", "640 360 0"}};
+        if (sun) {
+            obj.insert("size", "530 530");
+            obj.insert("origin", "805 396 0");
+        }
         if (parent != -1) obj.insert("parent", parent);
         objects.append(obj);
     };
@@ -123,6 +134,8 @@ QString fixture(const QTemporaryDir &dir)
         }
     });
     objects.append(QJsonObject{{"id", 8}, {"name", "萤火 · 粒子"}, {"particle", "particle.json"}});
+    if (caption) objects.append(QJsonObject{{"id",9},{"name","标题"},{"origin","228 568 0"},
+        {"text",QJsonObject{{"value","暮色湖湾"},{"user","caption"}}},{"size","288 96"},{"pointsize",38}});
     QJsonObject projection{{"width", 1280}, {"height", 720}};
     files.append({"scene.json", json({{"objects", objects},
         {"general", QJsonObject{{"orthogonalprojection", projection}}}})});
@@ -257,6 +270,8 @@ private slots:
         cache->click();
         layers->setCurrentItem(layers->topLevelItem(0));
         layers->setCurrentItem(layers->topLevelItem(1)->child(0));
+        QCOMPARE(w.image(), composite);
+        w.findChild<QAction *>("layerPreview")->trigger();
         QTRY_VERIFY(!w.busy());
         QVERIFY(!w.image().isNull() && w.image() != composite);
         QCOMPARE(w.image().pixelColor(0, 0).alpha(), 0);
@@ -284,6 +299,8 @@ private slots:
         w.findChild<QTabBar *>("tabs")->setCurrentIndex(0);
         layers->setCurrentItem(layers->topLevelItem(4));
         QTRY_VERIFY(!w.busy());
+        w.findChild<QAction *>("layerPreview")->trigger();
+        QTRY_VERIFY(!w.busy());
         QVERIFY(w.image().isNull());
         QVERIFY(!w.findChild<QPushButton *>("export")->isEnabled());
         capture(w, "unsupported");
@@ -305,6 +322,154 @@ private slots:
         capture(w, "compact");
     }
 
+    void edit()
+    {
+        QTemporaryDir dir;
+        const auto path = fixture(dir, true);
+        gui::Window w;
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280, 820);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY(!w.busy());
+        const auto original = w.image();
+        auto *canvas = w.findChild<QGraphicsView *>("canvas");
+        auto *view = canvas->viewport();
+        auto *layers = w.findChild<QTreeWidget *>("layers");
+        auto *x = w.findChild<QDoubleSpinBox *>("layerX");
+        auto *y = w.findChild<QDoubleSpinBox *>("layerY");
+        auto *sx = w.findChild<QDoubleSpinBox *>("layerScaleX");
+        auto *sy = w.findChild<QDoubleSpinBox *>("layerScaleY");
+        auto *rotation = w.findChild<QDoubleSpinBox *>("layerRotation");
+        auto *opacity = w.findChild<QDoubleSpinBox *>("layerOpacity");
+        auto *visible = w.findChild<QCheckBox *>("layerVisible");
+        auto *undo = w.findChild<QAction *>("undo");
+        auto *redo = w.findChild<QAction *>("redo");
+        QVERIFY(!undo->isEnabled() && !redo->isEnabled());
+        auto center = canvas->mapFromScene(805, 324);
+        QTest::mouseClick(view, Qt::LeftButton, {}, center);
+        QCOMPARE(layers->currentItem(), layers->topLevelItem(1)->child(0));
+        QCOMPARE(x->value(), 805.);
+        QCOMPARE(y->value(), 396.);
+        QVERIFY(x->isVisible());
+        QTest::mousePress(view, Qt::LeftButton, {}, center);
+        QTest::mouseMove(view, center + QPoint(14, 4));
+        QVERIFY(x->value() > 805 && y->value() < 396);
+        QTest::mouseMove(view, center + QPoint(21, 7));
+        QTest::mouseRelease(view, Qt::LeftButton, {}, center + QPoint(21, 7));
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(w.isWindowModified());
+        QVERIFY(undo->isEnabled());
+        auto edited = w.image();
+        QVERIFY(edited != original);
+        const auto finalX = x->value();
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!undo->isEnabled() && redo->isEnabled());
+        QCOMPARE(x->value(), 805.);
+        QCOMPARE(w.image(), original);
+        redo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(x->value(), finalX);
+        QCOMPARE(w.image(), edited);
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QTest::mousePress(view, Qt::LeftButton, {}, center);
+        QTest::mouseMove(view, center + QPoint(12, 8));
+        QTest::keyClick(canvas, Qt::Key_Escape);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, center + QPoint(12, 8));
+        QCOMPARE(x->value(), 805.);
+        QVERIFY(!w.isWindowModified());
+        const auto corner = canvas->mapFromScene(1070, 589);
+        QTest::mousePress(view, Qt::LeftButton, {}, corner);
+        QTest::mouseMove(view, corner - QPoint(28, 28));
+        QTest::mouseRelease(view, Qt::LeftButton, {}, corner - QPoint(28, 28));
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(sx->value() > .1 && sx->value() < .99);
+        QCOMPARE(sx->value(), sy->value());
+        const auto handle = canvas->mapFromScene(805, 324 - sx->value()*265) - QPoint(0,24);
+        QTest::mousePress(view, Qt::LeftButton, {}, handle);
+        QTest::mouseMove(view, handle + QPoint(29, 6));
+        QTest::mouseRelease(view, Qt::LeftButton, {}, handle + QPoint(29, 6));
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(rotation->value() < -1);
+        opacity->setValue(72.5);
+        QTest::keyClick(opacity, Qt::Key_Return);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(opacity->value(), 72.5);
+        const auto faded = w.image();
+        visible->click();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!visible->isChecked() && w.image() != faded);
+        visible->click();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image(), faded);
+        x->setValue(790.);
+        QTest::keyClick(x, Qt::Key_Return);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(x->value(), 790.);
+        capture(w, "edit-studio");
+        bool checked = false;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &w, [&] {
+            if (auto *dialog = w.findChild<QDialog *>("assetDialog")) {
+                if (dialog->isVisible()) {
+                    poll.stop();
+                    auto *links = dialog->findChild<QTreeView *>("assetLinks");
+                    checked = links && links->model()->rowCount() >= 3 &&
+                              dialog->findChild<QPushButton *>("assetExtract");
+                    capture(*dialog, "assets");
+                    dialog->reject();
+                }
+            }
+        });
+        poll.start(40);
+        w.findChild<QPushButton *>("layerAssets")->click();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(checked);
+        w.findChild<QAction *>("classic")->trigger();
+        w.findChild<QAction *>("light")->trigger();
+        QCoreApplication::processEvents();
+        QVERIFY(x->isVisible());
+        QCOMPARE(x->value(), 790.);
+        QTest::keyClick(canvas, Qt::Key_Right, Qt::ShiftModifier);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(x->value(), 800.);
+        capture(w, "edit-classic");
+        layers->setCurrentItem(layers->topLevelItem(5));
+        auto *text = w.findChild<QPlainTextEdit *>("layerText");
+        QCOMPARE(text->toPlainText(), QString("暮色湖湾"));
+        auto before = w.image();
+        text->setPlainText("山湖日落");
+        w.findChild<QPushButton *>("applyText")->click();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(w.image() != before);
+        capture(w, "edit-text");
+        undo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(text->toPlainText(), QString("暮色湖湾"));
+        QCOMPARE(w.image(), before);
+        redo->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(text->toPlainText(), QString("山湖日落"));
+        const auto dest = dir.filePath("edited.pkg");
+        w.savePackage(dest);
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        scene::Document doc(dest);
+        QCOMPARE(doc.get(9, "/text/value").toString(), QString("山湖日落"));
+        QCOMPARE(doc.get(9, "/text/user").toString(), QString("caption"));
+        const auto layer = Layout::from(doc).at(3);
+        QCOMPARE(layer.pose.origin.x(), 800.);
+        QCOMPARE(layer.pose.opacity, .725);
+        QVERIFY(layer.pose.sx < 1 && layer.pose.rotation < -1);
+        const auto saved = w.image();
+        w.open(dest);
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image(), saved);
+        QVERIFY(!undo->isEnabled());
+    }
+
     void localSamples()
     {
         const auto root = qEnvironmentVariable("WPE_TEST_SAMPLES");
@@ -322,6 +487,24 @@ private slots:
             QVERIFY(w.findChild<QPushButton *>("all")->isChecked());
             QVERIFY(w.findChild<QLabel *>("status")->text().startsWith("静态默认值"));
             tex += w.findChild<QTreeWidget *>("textures")->topLevelItemCount();
+            auto *tree = w.findChild<QTreeWidget *>("layers");
+            QTreeWidgetItem *image = nullptr;
+            for (QTreeWidgetItemIterator item(tree); *item; ++item) {
+                if ((*item)->toolTip(0).contains("    image")) { image = *item; break; }
+            }
+            QVERIFY(image);
+            tree->setCurrentItem(image);
+            auto *x = w.findChild<QDoubleSpinBox *>("layerX");
+            const auto oldX = x->value();
+            x->setValue(oldX + 1);
+            QTest::keyClick(x, Qt::Key_Return);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(), 120000);
+            QVERIFY(w.isWindowModified());
+            QCOMPARE(x->value(), oldX + 1);
+            w.findChild<QAction *>("undo")->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(), 120000);
+            QCOMPARE(x->value(), oldX);
+            QVERIFY(!w.isWindowModified());
             ++scenes;
         }
         QCOMPARE(scenes, 31);
