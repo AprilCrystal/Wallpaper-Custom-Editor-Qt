@@ -1,12 +1,14 @@
 # Wallpaper Custom Editor Qt
 
-WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.exe`，拖入 `scene.pkg` 即可查看真实贴图合成的静态场景。左侧可切换图层和 TEX，支持图集切帧、内嵌视频定位取帧和 PNG 导出。外观菜单提供工作室和经典两套布局，每套均支持深色、浅色或跟随系统。
+WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.exe`，拖入 `scene.pkg`，在画布上点击图层并拖动，拖角柄缩放、圆柄旋转。右侧可设置精确变换、可见性、不透明度和文本。按 `Ctrl+Z` 撤销，`Ctrl+Y` 重做，`Ctrl+S` 另存到新包。工作室和经典两套布局均支持深色、浅色或跟随系统。
 
 ## 当前进度
 
-阶段 3 已实现。CLI 和 MCP 共用 26 个工具。在 31 个场景包中，636 个静态 TEX、25 个图集首帧和 25 个视频首帧的原尺寸 RGBA 与参考解码逐字节一致。还核对了所有图集末帧、451 条基础图层资源路径及 31 次静态合成。图形窗口用于查看与导出。修改属性、绑定、撤销、重做及另存可用现有 CLI/MCP。画布直接编辑属于阶段 4，特效、脚本与原生播放器最终画面尚未对照。
+0.4 版提供 35 个共用 CLI 和 MCP 工具。31 个测试包中，451 个本地图片层逐层拖动并撤销，317 个文本层逐层修改并撤销。编辑后另存和重开，31 个包的合成像素与保存前一致。初次使用只解析包内资产。如需外部库，在「资源 → 添加 Wallpaper 资产目录…」手动选择 `wallpaper_engine` 或 `assets`。图层资产面板可查看依赖并提取。预览采用静态默认值，使用系统字体，未模拟脚本、着色器或动态粒子。
 
-- [图形窗口、快捷键、预览示例和限制](docs/preview.md)
+- [画布编辑和快捷键](docs/canvas.md) · [阶段 4 验证结果](docs/phase4-validation.json)
+- [资产目录、依赖和提取](docs/assets.md) · [逐包统计](docs/asset-validation.json)
+- [图形窗口、贴图预览和限制](docs/preview.md)
 - [阶段 3 逐包验证结果](docs/phase3-validation.json)
 - [场景操作、MCP 配置与 CLI 示例](docs/tools.md)
 - [阶段 2 逐包验证结果](docs/phase2-validation.json)
@@ -20,12 +22,13 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 以下 PowerShell 命令在项目根目录执行。实测使用 MSYS2 UCRT64、GCC 16.2、Qt 6.12.1、CMake 4.5 和 Ninja。需要 Qt Core、Gui、Widgets、JPEG 插件和 LZ4，默认启用的单元测试还需要 Qt Test。CMake 检测到 Python 3.9+ 时还会加入两种接口的一致性测试。
 
+推荐使用构建脚本。它只为本次构建设置 UCRT64 路径，检查编译器所需的 DLL，编译并运行一个小程序后再开始并行构建与测试。若 `cc1plus.exe` 报缺少 `libgmp-10.dll`，先执行下方的 `--probe` 检查同一套 MSYS2 UCRT64 环境。自定义安装可加 `--prefix D:/msys64/ucrt64`。
+
 ```powershell
-$env:Path = "C:\msys64\ucrt64\bin;$env:Path"
+python -B tools/build_windows.py --probe
 $ffmpeg = python -B -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/msys64/ucrt64 -DCMAKE_CXX_COMPILER=C:/msys64/ucrt64/bin/g++.exe "-DWPE_FFMPEG:FILEPATH=$ffmpeg"
-cmake --build build/release --parallel 4
-ctest --test-dir build/release --output-on-failure
+python -B tools/build_windows.py --ffmpeg $ffmpeg
+$env:Path = "C:\msys64\ucrt64\bin;$env:Path"
 cmake --install build/release --prefix dist/wpe-tools
 .\dist\wpe-tools\wpe-tools.exe --help
 cpack --config build/release/CPackConfig.cmake -B build/packages

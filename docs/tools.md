@@ -1,27 +1,34 @@
-# WPE Tools 0.3 · CLI 和 MCP
+# WPE Tools 0.4 · CLI 和 MCP
 
-`wpe-tools.exe` 提供 26 个操作，直接运行 CLI 或由 MCP 客户端启动均可。它使用 Qt 的场景文档模型，每个进程持有一份当前文档、一条撤销历史和一份贴图缓存。使用便携包时，请解压整个目录并保留随附的 DLL 和插件。[查看图形窗口与贴图示例](preview.md)。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **35 个工具**。每个进程独立维护当前文档、画布选择、撤销历史和贴图缓存。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 DLL 和插件。
+
+[画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
 ## 第一次编辑
 
 在 EXE 所在目录打开 PowerShell，先查看场景中的图层 ID 和名称。将示例文件路径换成自己的输入。
 
 ```powershell
-$pkg = 'D:\samples\scene.pkg'
+$pkg = (Resolve-Path '.\input\scene.pkg').Path
 $tree = .\wpe-tools.exe --open $pkg scene_tree | ConvertFrom-Json
 $tree.nodes | Format-Table id, parent, kind, name
 ```
 
-以下示例把第一个图层重命名，撤销、重做并保存到用户目录下的新包。保存前原包一直只读。输出文件应当不存在。
+从上面的列表中选一个图片图层，把下方的 `16` 改为它的 ID。示例将图层向右移动 24 像素、向上移动 8 像素，再缩放并旋转。撤销和重做只影响最后一次变换。结尾会输出编辑后的界面截图和新包，原包保持只读。两个输出文件应当都不存在。
 
 ```powershell
-$layer = $tree.nodes[0].id
+$layer = 16
 $output = Join-Path $HOME 'WPE-edited.pkg'
+$shot = Join-Path $HOME 'WPE-selection.png'
 $calls = @(
     @{ name = 'scene_open'; arguments = @{ input = $pkg } }
-    @{ name = 'scene_set'; arguments = @{ id = $layer; path = '/name'; value = '示例图层' } }
+    @{ name = 'canvas_select'; arguments = @{ id = $layer } }
+    @{ name = 'canvas_drag'; arguments = @{ dx = 24; dy = -8 } }
+    @{ name = 'canvas_transform'; arguments = @{ scaleX = 1.2; scaleY = 1.2; rotation = 15 } }
     @{ name = 'scene_undo' }
     @{ name = 'scene_redo' }
+    @{ name = 'canvas_state' }
+    @{ name = 'ui_preview'; arguments = @{ layout = 'classic'; theme = 'light'; output = $shot } }
     @{ name = 'scene_save'; arguments = @{ output = $output } }
 )
 $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
@@ -45,8 +52,8 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 {
   "mcpServers": {
     "wpe": {
-      "command": "D:/DESK/WPE/dist/wpe-tools/wpe-tools.exe",
-      "args": ["mcp", "--root", "D:/DESK/WPE/workspace", "--read-root", "D:/samples"]
+      "command": "D:/Apps/WPE/wpe-tools.exe",
+      "args": ["mcp", "--root", "D:/WPE/work", "--read-root", "D:/WPE/input"]
     }
   }
 }
@@ -56,50 +63,103 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 - 服务不监听网络端口。客户端初始化后调用 `tools/list` 和 `tools/call`。所有工具返回 JSON 对象，兼容版本还返回 `structuredContent`。工具调用失败时检查 `isError`。[MCP 会话规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) [stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) [工具接口](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 - 同一进程中先调用 `scene_open`，后续查询和编辑使用当前文档。建议先读取 `scene_tree`、`scene_bindings` 及相关属性，保存前核对 `scene_status`。
 
+例如，客户端完成初始化并打开场景后，可以发送下面的请求。将 `16` 替换为真实图层 ID。CLI 的 `session` 接口直接接收其中的 `params` 对象。
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"canvas_opacity","arguments":{"id":16,"opacity":0.6}}}
+```
+
+MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或 2025-11-25 协议时还可直接读取 `result.structuredContent`。工具执行失败会返回 `result.isError: true` 和文本错误信息。协议错误在顶层 `error` 字段中返回，例如会话尚未初始化时的 `-32002`。
+
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 使用整数，`path` 为 JSON Pointer。指定 ID 时从该对象起算，省略时从场景根起算。斜杠和波浪线在键名中分别编码为 `~1` 和 `~0`。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、打开和关闭文档外，均需先打开场景。
+
+### 包与场景文档（17 个）
+
+`path` 为 JSON Pointer。指定 ID 时从该对象起算，省略时从场景根起算。斜杠和波浪线在键名中分别编码为 `~1` 和 `~0`。工具返回的文档状态包含 `packageVersion`、`sceneVersion`、`objects`、`roots`、`hasProject`、`controls`、`dirty`、`canUndo`、`canRedo`、`undoCount`、`redoCount`。
 
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
-| `pkg_list` | input | 包版本、数据区起点、有序索引 |
+| `pkg_list` | input | 包版本 `version`、数据区起点 `dataStart`、有序索引 `entries`，每项含 `path`、`offset` 和 `size` |
 | `pkg_extract` | input, entry, output | 只导出指定包内路径，返回目标路径 |
 | `pkg_unpack` | input, output | 创建新工作区，返回目录路径 |
 | `pkg_pack` | input, output | 按工作区清单生成新包，返回目标路径 |
 | `scene_open` | input, project?, discard? | 打开包或阶段 1 工作区并返回状态。优先使用显式指定的项目元数据，也可自动读取同目录的 `project.json` |
 | `scene_status` | 无 | 版本、对象和根节点数量、控件数量、是否已修改、撤销重做步数 |
-| `scene_tree` | 无 | 根 ID 数组及按原始顺序排列的节点，节点含子 ID 数组。根节点无 parent 字段 |
+| `scene_tree` | 无 | 根 ID 数组 `roots` 及按原始顺序排列的 `nodes`，节点含子 ID 数组 `children`。根节点无 `parent` 字段 |
 | `scene_get` | id?, path? | 返回 `value`。省略路径可读取整个对象或场景，保留原始绑定结构 |
-| `scene_resources` | id? | 资源引用边、状态计数和解析诊断，按需限制到某一层 |
-| `scene_controls` | 无 | 外部工程中 `general.properties` 的控件定义，只读 |
-| `scene_bindings` | id? | 列出默认值、用户控件引用、关联状态、脚本和动画标记 |
+| `scene_resources` | id? | 资源引用边 `edges`、状态计数 `counts` 和解析诊断 `issues`，按需限制到某一层 |
+| `scene_controls` | 无 | `controls` 为外部工程中 `general.properties` 的控件定义，只读 |
+| `scene_bindings` | id? | `bindings` 列出默认值、用户控件引用、关联状态、脚本和动画标记 |
 | `scene_set` | id?, path, value | 设置已有标量属性或绑定默认值，返回状态 |
 | `scene_bind` | id?, path, user | 关联用户控件，或用 null 取消关联。保留其他绑定信息，返回状态 |
 | `scene_undo` | 无 | 撤销一步，返回状态 |
 | `scene_redo` | 无 | 重做一步，返回状态 |
 | `scene_save` | output | 另存为新的 PKG 并标记当前状态已保存，保留撤销历史 |
-| `scene_close` | discard? | 关闭当前文档，释放工作区快照和历史 |
+| `scene_close` | discard? | 关闭当前文档，释放工作区快照和历史，返回 `{"closed":true}` |
+
+### 画布（7 个）
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `canvas_select` | id 或 x, y 或无 | 传 ID 选层，传一对画布坐标选最上方的非透明像素。省略全部参数或未命中时取消选择 |
+| `canvas_state` | id? | 查询指定层或当前选择，不更改当前选择 |
+| `canvas_drag` | id?, dx, dy | 按原分辨率画布像素相对移动，向右、向下为正。自动换算父层变换 |
+| `canvas_transform` | id?, x?, y?, scaleX?, scaleY?, rotation? | 设置至少一个绝对值。位置为本地坐标，缩放为倍率，旋转为逆时针角度。一次调用中的变换合并为一步撤销 |
+| `canvas_visible` | id?, visible | 设置本层显隐，传布尔值 |
+| `canvas_opacity` | id?, opacity | 设置本层不透明度，传 0 到 1 之间的数值，0 表示完全透明 |
+| `canvas_text` | id?, text | 修改已有文本层的默认字符串，允许空字符串和换行，保留脚本和绑定 |
+
+七个工具均返回图层状态。无选择时，查询当前选择或取消选择会返回 `{"selected":false}`。五个编辑工具省略 `id` 时操作当前选择，显式指定 `id` 并编辑成功后会选中该层。打开新文档会清空选择。查询和选层不增加撤销步数。
+
+| 状态字段 | 含义 |
+| --- | --- |
+| `selected`、`id` | 返回有效图层时 `selected` 为真，`id` 为被查询或操作的图层 |
+| `x`、`y`、`scaleX`、`scaleY`、`rotation` | 相对父层的本地位置、缩放及旋转角，Y 轴向上。仅编辑二维分量，角度以度数传入，文件中的 Z 轴旋转以弧度存储 |
+| `canvasX`、`canvasY`、`corners` | 原分辨率画布中的锚点和四个角坐标，左上角为原点，Y 轴向下。使用 `scene_preview` 缩略图点选前需按宽高比例分别换算 |
+| `visible`、`opacity`、`effectiveVisible` | 本层显隐和不透明度，以及计入祖先后是否可见且有效不透明度大于零。实际像素还受遮挡、位置及图像透明区域影响 |
+| `text` | 仅文本层返回 |
+
+选择时不能同时传入 ID 和坐标，也不能只传一个坐标。未选层且省略编辑目标、ID 不存在、父层零缩放导致无法反算拖动、变换参数为空、不透明度越界或向非文本层写入文本时，调用会报错。撤销或重做后再调 `canvas_state` 可读取当前选择的最新状态。
+
+### 图层资产（2 个）
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `asset_list` | id?, root? | 省略 ID 时检查整个场景。返回 `layers`、`links`、`counts`、`issues`、`libraryEnabled`。每层列出特征 `kinds` 、脚本位置 `scriptPointers` 和读取光标的脚本位置 `cursorPointers` |
+| `asset_extract` | id, output, root? | 导出一层的 `asset.json` 和 `files/`，返回 `id`、实际文件数 `files`、资源字节数 `bytes`、来源计数 `counts` 和诊断 `issues` |
+
+外部资产目录默认关闭。每次需要查找外部文件时，把 `root` 指向包含 `materials`、`models` 等子目录的本地 `assets` 文件夹，也可指定其上级 `wallpaper_engine` 目录。若该目录在 MCP 工作区之外，请通过 `--read-root` 授予读取权限。工具参数 `root` 只在当前调用内生效，MCP 的 `--root` 仍决定可写目录。
+
+同路径优先使用包内文件。导出只复制 `package` 和 `engine` 两类可读文件，`missing` 和 `runtime` 仍保留在清单中。遇到 `blocked` 引用、路径冲突、输出目录已存在或导出资源超过 4 GiB 时会拒绝导出。外部库仅用于查找和导出，预览不执行脚本。详见[资产说明](assets.md)。
+
+### 贴图、预览和缓存（9 个）
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
 | `tex_list` | 无 | 返回 `entries`，每项含包内路径 `entry` 和字节数 `bytes`，不解码 |
 | `tex_info` | entry | 只查头部、实际尺寸、存储尺寸、格式、标记、页面和图集帧数 |
 | `tex_preview` | entry, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 解码单张 TEX，返回图像和帧信息 |
-| `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 沿模型和材质定位图层原图，返回模型、材质、贴图路径或纯色填充和诊断 |
-| `scene_preview` | maxEdge?, output?, metadataOnly? | 按当前文档默认值静态合成，返回绘制、隐藏、失败计数和诊断 |
-| `ui_preview` | layout?, theme?, width?, height?, output?, metadataOnly? | 在隐藏的 Qt 窗口绘制当前场景及完整界面，返回界面 PNG、布局、主题和像素比 |
-| `cache_status` | 无 | 获取贴图缓存预算、用量、图片数、头部数及命中、未命中、淘汰、绕过计数 |
+| `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 返回变换前的基础图像、纯色填充或系统字体渲染的文本，附资源信息和诊断 |
+| `scene_preview` | maxEdge?, output?, metadataOnly? | 按当前文档默认值静态合成，返回 `drawn`、`textures`、`texts`、`hidden`、`failed` 等计数和诊断 `issues` |
+| `ui_preview` | layout?, theme?, width?, height?, output?, metadataOnly? | 在隐藏的 Qt 窗口绘制当前场景、选择和完整界面，返回界面 PNG、布局、主题和像素比 |
+| `cache_status` | 无 | 按字节返回预算 `limitBytes` 和用量 `usedBytes`，另含 `images`、`headers`、`hits`、`misses`、`evictions`、`bypassed` 计数 |
 | `cache_set` | limitMiB | 设定 0 至 2048 MiB 的预算，立即淘汰超额图片，返回新状态 |
 | `cache_clear` | 无 | 清除当前会话的图片和头部缓存并返回状态，保留累计计数 |
 
 ### 预览参数和错误
 
-- `ui_preview` 的 `layout` 可选 `studio` 或 `classic`，`theme` 可选 `dark`、`light`、`system`。默认工作室深色，1280 × 820 逻辑像素。宽 700 至 2560，高 480 至 1600。返回 `resolvedTheme` 及 `devicePixelRatio`。此工具只绘制当前工具进程自己的控件，不截取桌面，不改动桌面应用的设置。
+- `ui_preview` 的 `layout` 可选 `studio` 或 `classic`，`theme` 可选 `dark`、`light`、`system`。默认工作室深色，1280 × 820 逻辑像素。宽 700 至 2560，高 480 至 1600。返回 `resolvedTheme` 及 `devicePixelRatio`。先用 `canvas_select` 选层即可在截图查看选择。此工具只绘制当前工具进程自己的控件，不截取桌面，不改动桌面应用的设置。需要无选框的场景画面请用 `scene_preview`。
 
-- `entry` 使用 `tex_list` 返回的精确包内路径。图集的 `frame` 从 0 起算，视频的 `timeMs` 为非负毫秒。两者默认均为 0，表示首帧。越界的帧或不适用于对应格式的非零参数会报错。
+- `entry` 使用 `tex_list` 返回的精确包内路径。图集的 `frame` 从 0 起算，最大为 65535，且应小于 `tex_info` 给出的帧数 `frames`。视频的 `timeMs` 为 0 至 2147483647 的整数毫秒。两者默认均为 0，表示首帧。越界的帧或不适用于对应格式的非零参数会报错。
 - `maxEdge` 默认 1600，取值 0 至 32768。0 表示原尺寸，正数只缩小不放大。`width`、`height` 为原始预览尺寸，`renderWidth`、`renderHeight` 为结果尺寸。`rgbaSha256` 按实际结果从上到下、从左到右的非预乘 RGBA8 字节计算。
 - 默认 CLI 返回 `pngBase64`，MCP 通过独立的 `image/png` 内容块返回同一张 PNG，元数据另以文本和兼容版本的结构化字段返回。使用 `output` 可写入新的 PNG 文件，使用 `metadataOnly: true` 可只取尺寸、摘要及诊断。两者互斥。仅需读取头部时使用 `tex_info`。
 - 单图解码、读取或输出失败不会更改场景及撤销历史。合成中遇到问题时继续绘制可用图层，查看 `issues` 中的 `id`、`code`、可选 `detail`，以及 `failed` 计数。引擎内置图层和特效限制单独列出。预览可能改变缓存计数。
 
 ## 编辑与资源边界
 
+- `scene_set` 只编辑已有字段，`value` 需匹配原有字符串、数值或布尔类型。省略 `id` 时仅能编辑 `/general` 或 `/camera` 下的属性。画布工具可为图层补入缺少的位置、缩放、角度、显隐和不透明度字段。
 - 编辑位置时传入类似 `{"id":16,"path":"/origin","value":"1921 1080 0"}` 的参数。坐标是空格分隔的字符串。编辑绑定显隐时传入 `{"id":16,"path":"/visible","value":false}`。工具定位并替换默认值，不能直接改写 `/visible/script` 等绑定元数据。
 - 新建或改绑用户控件时，先通过 `scene_controls` 检查控件名和类型。可以传入 `{"id":16,"path":"/visible","user":"enabled"}`，也可把 user 指定为 `{"name":"mode","condition":"value == 1"}`。控件必须存在。程序不求值条件、不执行脚本或动画，也不自动推断控件与字段在运行时是否兼容。
 - 未加载工程描述时，控件引用标为 `noProject`。已加载但缺少对应控件时标为 `missing`。引用存在时标为 `resolved`。资源图中 `local` 表示精确匹配包内路径，`external` 根据常见引擎路径前缀推断，`unresolved` 表示未匹配。图中的路径不会用来打开包外文件。
