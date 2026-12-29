@@ -39,7 +39,7 @@ int run(QStringList args)
 {
     if (args.isEmpty() || args.first() == "--help" || args.first() == "-h") {
         std::cout << "wpe-tools tools\n"
-                     "wpe-tools [--open <pkg-or-workspace>] <tool> [<json-arguments>|@file] ...\n"
+                     "wpe-tools [--open <pkg-or-project-or-workspace>] <tool> [<json-arguments>|@file] ...\n"
                      "wpe-tools run <batch.json|->\n"
                      "wpe-tools session     (one JSON {name,arguments} per line)\n"
                      "wpe-tools mcp [--root <workspace>] [--read-root <directory>] ...\n";

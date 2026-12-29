@@ -1,8 +1,8 @@
-# WPE Tools 0.4 · CLI 和 MCP
+# WPE Tools 0.5 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **35 个工具**。每个进程独立维护当前文档、画布选择、撤销历史和贴图缓存。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **36 个工具**。每个进程独立维护当前文档、画布选择、撤销历史和贴图缓存。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 DLL 和插件。
 
-[画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
+[项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
 ## 第一次编辑
 
@@ -14,11 +14,12 @@ $tree = .\wpe-tools.exe --open $pkg scene_tree | ConvertFrom-Json
 $tree.nodes | Format-Table id, parent, kind, name
 ```
 
-从上面的列表中选一个图片图层，把下方的 `16` 改为它的 ID。示例将图层向右移动 24 像素、向上移动 8 像素，再缩放并旋转。撤销和重做只影响最后一次变换。结尾会输出编辑后的界面截图和新包，原包保持只读。两个输出文件应当都不存在。
+从上面的列表中选一个图片图层，把下方的 `16` 改为它的 ID。示例将图层向右移动 24 像素、向上移动 8 像素，再缩放并旋转。撤销和重做只影响最后一次变换。结尾依次导出界面截图、展开项目和单独的场景包。原包保持只读，三个输出路径都应当尚未创建。
 
 ```powershell
 $layer = 16
 $output = Join-Path $HOME 'WPE-edited.pkg'
+$project = Join-Path $HOME 'WPE-editable'
 $shot = Join-Path $HOME 'WPE-selection.png'
 $calls = @(
     @{ name = 'scene_open'; arguments = @{ input = $pkg } }
@@ -29,17 +30,22 @@ $calls = @(
     @{ name = 'scene_redo' }
     @{ name = 'canvas_state' }
     @{ name = 'ui_preview'; arguments = @{ layout = 'classic'; theme = 'light'; output = $shot } }
+    @{ name = 'project_export'; arguments = @{ output = $project; format = 'loose'; title = '画布练习' } }
     @{ name = 'scene_save'; arguments = @{ output = $output } }
 )
 $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 ```
 
-使用 PowerShell 7 的 UTF-8 管道传递中文。也可把数组保存到 UTF-8 文件后使用 `wpe-tools.exe run edits.json`。每次启动 EXE 都是新会话，单独执行修改命令而不保存，进程退出时修改会丢失。
+使用 PowerShell 7 的 UTF-8 管道传递中文。也可把数组保存到 UTF-8 文件后使用 `wpe-tools.exe run edits.json`。每次启动 EXE 都是新会话。要保留编辑结果，请在同一会话内调用 `project_export` 或 `scene_save`。只需要项目目录时，可删掉最后一条 `scene_save`。重开上面的项目可运行以下命令。
+
+```powershell
+.\wpe-tools.exe --open (Join-Path $project 'project.json') scene_status
+```
 
 | 入口 | 行为 |
 | --- | --- |
 | `tools` | 列出工具、参数约束和说明，与 MCP 的工具清单相同 |
-| `[--open 文件或工作区] 工具名 [JSON 参数或 @参数文件] ...` | 同一进程中顺序执行，逐行输出结果 |
+| `[--open 输入路径] 工具名 [JSON 参数或 @参数文件] ...` | 输入可选 PKG、解包工作区、项目目录或 `project.json`。同一进程中顺序执行，逐行输出结果 |
 | `run 文件` 或 `run -` | 从文件或标准输入读取调用数组，遇到错误中止。此前已经保存的文件不会回滚 |
 | `session` | 每行接收一个 `{"name":"scene_status","arguments":{}}` 形式的请求，返回带 `result` 或 `error` 的 JSON。出错仍可继续 |
 | `mcp` | 启动 stdio 服务，标准输出仅发送 JSON-RPC，断开即结束会话 |
@@ -75,7 +81,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、打开和关闭文档外，均需先打开场景。
 
-### 包与场景文档（17 个）
+### 包、场景文档与项目（18 个）
 
 `path` 为 JSON Pointer。指定 ID 时从该对象起算，省略时从场景根起算。斜杠和波浪线在键名中分别编码为 `~1` 和 `~0`。工具返回的文档状态包含 `packageVersion`、`sceneVersion`、`objects`、`roots`、`hasProject`、`controls`、`dirty`、`canUndo`、`canRedo`、`undoCount`、`redoCount`。
 
@@ -84,8 +90,8 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `pkg_list` | input | 包版本 `version`、数据区起点 `dataStart`、有序索引 `entries`，每项含 `path`、`offset` 和 `size` |
 | `pkg_extract` | input, entry, output | 只导出指定包内路径，返回目标路径 |
 | `pkg_unpack` | input, output | 创建新工作区，返回目录路径 |
-| `pkg_pack` | input, output | 按工作区清单生成新包，返回目标路径 |
-| `scene_open` | input, project?, discard? | 打开包或阶段 1 工作区并返回状态。优先使用显式指定的项目元数据，也可自动读取同目录的 `project.json` |
+| `pkg_pack` | input, output | 从含 `wpe-package.json` 的解包工作区或展开项目目录生成新包，返回目标路径 |
+| `scene_open` | input, project?, discard? | 打开 PKG、解包工作区、导出的项目目录或 `project.json`，返回状态。`project` 可显式指定元数据文件，省略时查找同目录的 `project.json` |
 | `scene_status` | 无 | 版本、对象和根节点数量、控件数量、是否已修改、撤销重做步数 |
 | `scene_tree` | 无 | 根 ID 数组 `roots` 及按原始顺序排列的 `nodes`，节点含子 ID 数组 `children`。根节点无 `parent` 字段 |
 | `scene_get` | id?, path? | 返回 `value`。省略路径可读取整个对象或场景，保留原始绑定结构 |
@@ -96,8 +102,15 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `scene_bind` | id?, path, user | 关联用户控件，或用 null 取消关联。保留其他绑定信息，返回状态 |
 | `scene_undo` | 无 | 撤销一步，返回状态 |
 | `scene_redo` | 无 | 重做一步，返回状态 |
-| `scene_save` | output | 另存为新的 PKG 并标记当前状态已保存，保留撤销历史 |
+| `scene_save` | output | 另存到新的 PKG 文件，标记当前状态已保存，保留撤销历史，返回文档状态 |
+| `project_export` | output, format?, title?, preview? | 把当前文档导出到新目录。默认 `packed`，也支持 `loose`。默认生成静态封面，保留当前保存标记和撤销历史 |
 | `scene_close` | discard? | 关闭当前文档，释放工作区快照和历史，返回 `{"closed":true}` |
+
+只需要场景包时，调用 `scene_save`，在 `output` 中写明文件名。CLI 和 MCP 不会自动追加 `.pkg`。需要项目目录时，调用 `project_export`，将 `output` 指向新目录，同时生成新的 `project.json`。两种操作都要求上级目录已存在，目标路径尚未创建。
+
+`project_export` 省略 `title` 时使用新目录名。`preview: false` 可跳过封面。返回的 `output` 是请求中的目录，`project` 为 `project.json`，`entry` 为 `scene.pkg` 或 `scene.json`，另有 `format`、`title`、`preview` 和包内条目数 `files`。参见[两种项目结构、元数据与错误处理](export.md)。
+
+项目导出后仍在编辑源文档。若导出前已有未保存修改，`scene_status` 的 `dirty` 仍为真。同一会话内要打开另一个文档或关闭当前文档，先用 `scene_save` 另存新包，或在确认可以放弃当前会话的修改后，向 `scene_open` 或 `scene_close` 传入 `discard: true`。
 
 ### 画布（7 个）
 
@@ -132,7 +145,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 外部资产目录默认关闭。每次需要查找外部文件时，把 `root` 指向包含 `materials`、`models` 等子目录的本地 `assets` 文件夹，也可指定其上级 `wallpaper_engine` 目录。若该目录在 MCP 工作区之外，请通过 `--read-root` 授予读取权限。工具参数 `root` 只在当前调用内生效，MCP 的 `--root` 仍决定可写目录。
 
-同路径优先使用包内文件。导出只复制 `package` 和 `engine` 两类可读文件，`missing` 和 `runtime` 仍保留在清单中。遇到 `blocked` 引用、路径冲突、输出目录已存在或导出资源超过 4 GiB 时会拒绝导出。外部库仅用于查找和导出，预览不执行脚本。详见[资产说明](assets.md)。
+同路径优先使用包内文件。`asset_extract` 只复制 `package` 和 `engine` 两类可读文件，`missing` 和 `runtime` 仍保留在清单中。遇到 `blocked` 引用、路径冲突、输出目录已存在或提取资源超过 4 GiB 时会拒绝提取。外部库仅用于资产查找和单层提取。`project_export` 不会将库文件补入项目。详见[资产说明](assets.md)。
 
 ### 贴图、预览和缓存（9 个）
 
@@ -163,5 +176,5 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 - 编辑位置时传入类似 `{"id":16,"path":"/origin","value":"1921 1080 0"}` 的参数。坐标是空格分隔的字符串。编辑绑定显隐时传入 `{"id":16,"path":"/visible","value":false}`。工具定位并替换默认值，不能直接改写 `/visible/script` 等绑定元数据。
 - 新建或改绑用户控件时，先通过 `scene_controls` 检查控件名和类型。可以传入 `{"id":16,"path":"/visible","user":"enabled"}`，也可把 user 指定为 `{"name":"mode","condition":"value == 1"}`。控件必须存在。程序不求值条件、不执行脚本或动画，也不自动推断控件与字段在运行时是否兼容。
 - 未加载工程描述时，控件引用标为 `noProject`。已加载但缺少对应控件时标为 `missing`。引用存在时标为 `resolved`。资源图中 `local` 表示精确匹配包内路径，`external` 根据常见引擎路径前缀推断，`unresolved` 表示未匹配。图中的路径不会用来打开包外文件。
-- 另存只产生 PKG，不复制外层工程、封面或发布身份。重新打开副本时，可通过 `project` 显式传入保留的工程描述。打开解包工作区会先在临时目录创建快照，修改通过另存写入新包。
-- 路径不存在、类型不符、改动 ID 或父级、空撤销栈、已有输出文件都会报错。未保存时，重新打开或关闭文档需要先保存或明确传入 `discard: true`。CLI 直接调用或批处理失败时退出码为 1。文档处理上限为 32 MiB，单份依赖 JSON 的解析上限为 16 MiB。
+- 打开解包工作区或展开项目时，程序根据清单创建临时快照。会话中对场景的修改只写入另存或导出的副本。外部程序修改了源目录中的文件后，需重开目录才能看到变化。
+- 路径不存在、类型不符、改动 ID 或父级、空撤销栈、已有输出文件都会报错。CLI 直接调用或批处理失败时退出码为 1。文档处理上限为 32 MiB，单份依赖 JSON 的解析上限为 16 MiB。
