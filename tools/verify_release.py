@@ -1,0 +1,112 @@
+"""Check an unpacked WPE Windows release without a development PATH."""
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+import argparse
+import filecmp
+import ctypes
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase5",
+                        help="matching Release build, including tst_viewer.exe")
+    parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
+    args = parser.parse_args()
+    if os.name != "nt":
+        parser.error("Requires Windows")
+    release = args.release.resolve(strict=True)
+    build = args.build.resolve(strict=True)
+    pkg = args.input.resolve(strict=True)
+    ctypes.windll.kernel32.SetErrorMode(0x8003)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("QT_", "WPE_TEST_"))}
+    system = Path(os.environ["SystemRoot"])
+    env["PATH"] = os.pathsep.join(map(str, (system / "System32", system)))
+    env["PYTHONUTF8"] = "1"
+    for path in ("WPE.exe", "wpe-tools.exe", "wpe-pkg.exe", "Qt6Core.dll", "Qt6Gui.dll",
+                 "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
+                 "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
+                 "LICENSE", "export.md", "tools.md", "licenses/ffmpeg/GPL-3.0-only.txt"):
+        check((release / path).is_file(), f"Release missing {path}")
+    check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
+    check(not any(release.rglob("*.pkg")), "Unexpected input package in release")
+    with tempfile.TemporaryDirectory(dir=build) as directory:
+        temp = Path(directory)
+        cli = release / "wpe-tools.exe"
+
+        def run(*cmd, **kw):
+            return subprocess.run(cmd, cwd=temp, env=env, check=True, timeout=240,
+                                  creationflags=subprocess.CREATE_NO_WINDOW, **kw)
+
+        specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
+        check("project_export" in {t["name"] for t in specs}, "Missing project_export")
+        run(sys.executable, "-B", REPO / "tests/check_tools.py", cli)
+        print(f"Verified {len(specs)} shared tools", flush=True)
+        # Exercise the shipped binaries against an original input, creating only local copies.
+        tree = json.loads(run(cli, "--open", pkg, "scene_tree", capture_output=True).stdout)
+        target = next(o["id"] for o in tree["nodes"] if o["kind"] == "image")
+        calls = [
+            ("scene_open", dict(input=str(pkg))),
+            ("canvas_drag", dict(id=target, dx=24, dy=0)),
+            ("project_export", dict(output="packed")),
+            ("project_export", dict(output="loose", format="loose")),
+            ("scene_save", dict(output="edited.pkg")),
+            ("scene_open", dict(input="packed/project.json")),
+            ("canvas_state", dict(id=target)),
+            ("scene_open", dict(input="loose")),
+            ("canvas_state", dict(id=target))
+        ]
+        payload = b"".join(json.dumps(dict(name=name, arguments=kw)).encode() + b"\n" for name, kw in calls)
+        responses = run(cli, "session", input=payload, capture_output=True).stdout.splitlines()
+        results = [json.loads(line)["result"] for line in responses]
+        check(results[1] == results[6] == results[8], "Saved layer changed on reopen")
+        run(release / "wpe-pkg.exe", "pack", "loose", "rebuilt.pkg", capture_output=True)
+        for file in ("packed/scene.pkg", "rebuilt.pkg"):
+            check(filecmp.cmp(temp / "edited.pkg", temp / file, shallow=False), "Different package bytes")
+        print("Clean PATH edit, exports and reopens OK", flush=True)
+
+        for layout, theme, src in [("studio", "dark", "packed/project.json"),
+                                   ("classic", "light", "loose/project.json"),
+                                   ("studio", "system", "edited.pkg")]:
+            cmd = [release / "WPE.exe", "-platform", "offscreen", "--layout", layout, "--theme", theme, src]
+            with subprocess.Popen(cmd, cwd=temp, env=env, creationflags=subprocess.CREATE_NO_WINDOW) as proc:
+                try:
+                    time.sleep(3)
+                    check(proc.poll() is None, f"{layout}/{theme} exited on startup: {proc.returncode}")
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    proc.wait(timeout=15)
+            print("WPE.exe startup OK", layout, theme, flush=True)
+
+        # The UI harness links the same widget code as WPE. Supply only the
+        # test executable and Qt Test in addition to a private release copy.
+        tools = temp / "ui-test"
+        shutil.copytree(release, tools)
+        for filename in ("tst_viewer.exe", "Qt6Test.dll"):
+            shutil.copyfile(build / filename, tools / filename)
+        log = temp / "viewer.txt"
+        try:
+            run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport",
+                "-o", str(log) + ",txt")
+        finally:
+            if log.exists():
+                print(log.read_text(encoding="utf-8", errors="replace"))
+
+
+if __name__ == "__main__":
+    main()
