@@ -877,6 +877,14 @@ private slots:
         QCOMPARE(view->zoom(),1.);
         QVERIFY(mouse.wheel(-120));
         QTRY_VERIFY_WITH_TIMEOUT(view->direct() && view->viewport().content==initial,3000);
+        const QPoint dragPan(30,-20);
+        QVERIFY(mouse.pan(dragPan));
+        QCOMPARE(view->viewport().content,initial.translated(dragPan));
+        QCOMPARE(view->state().value("drags").toInt(),0);
+        QVERIFY(!w.isWindowModified());
+        qInfo() << "right pan" << dragPan << view->state();
+        view->resetZoom();
+        QTRY_VERIFY_WITH_TIMEOUT(view->direct(),3000);
         view->zoomTo(1.2,initial.topLeft()+lamp());
         QTest::qWait(350);
         qInfo() << "wheel" << view->state();
@@ -1008,6 +1016,10 @@ private slots:
         QApplication::sendEvent(view,&move);
         QTest::mouseRelease(view,Qt::RightButton,{},from+shift);
         QCOMPARE(canvas->mapFromScene(805,324)-ref,shift);
+        QCOMPARE(canvas->sceneLayout().at(3).anchor(),sun);
+        QCOMPARE(canvas->sceneLayout().at(6).anchor(),boat);
+        QCOMPARE(canvas->group,QList<qint64>{3});
+        QVERIFY(!undo->isEnabled());
         QVERIFY(!w.isWindowModified());
     }
 
@@ -1232,12 +1244,27 @@ private slots:
             QCOMPARE(surface->zoom(),.8);
             QTest::qWait(200);
             capture(w,"edit-"+layout);
+            const auto beforePan=surface->viewport().content;
+            const auto tokenBeforePan=surface->target().token;
+            const QPoint by(20,-12);
+            QTest::mousePress(surface,Qt::RightButton,{},at);
+            QMouseEvent move(QEvent::MouseMove,at+by,surface->mapToGlobal(at+by),Qt::NoButton,Qt::RightButton,{});
+            QApplication::sendEvent(surface,&move);
+            QTest::mouseRelease(surface,Qt::RightButton,{},at+by);
+            QTRY_VERIFY_WITH_TIMEOUT(ready(),5000);
+            QCOMPARE(surface->viewport().content,beforePan.translated(by*surface->devicePixelRatioF()));
+            QCOMPARE(surface->target().token,tokenBeforePan);
+            QCOMPARE(surface->zoom(),.8);
             const auto liveImage = w.image();
             w.findChild<QAction *>("guideThirds")->trigger();
             w.findChild<QAction *>("guideGrid")->trigger();
             QCOMPARE(w.image(),liveImage);
             QVERIFY(surface->guides.options.grid && surface->guides.options.thirds);
             capture(w,"live-guides-"+layout);
+            QTest::keyClick(surface,Qt::Key_Right);
+            QTRY_VERIFY_WITH_TIMEOUT(ready() && undo->isEnabled(),12000);
+            undo->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(w.isWindowModified() && ready() && redo->isEnabled(),12000);
             undo->trigger();
             QTRY_VERIFY_WITH_TIMEOUT(!w.isWindowModified() && ready() && redo->isEnabled(),12000);
             redo->trigger();

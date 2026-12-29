@@ -288,7 +288,7 @@ struct LiveSurface::Bridge {
         }
         if (right) {
             POINT p{};
-            if (!(GetAsyncKeyState(VK_RBUTTON)<0) || !foreground() || editing || !GetCursorPos(&p)) right.reset();
+            if (GetAsyncKeyState(VK_RBUTTON)>=0 || (!foreground() && !transferring()) || editing || !GetCursorPos(&p)) right.reset();
             else {
                 const QPoint pos(p.x,p.y);
                 if (!area.contains(pos) || (hit(pos)!=root && hit(pos)!=player)) right.reset();
@@ -379,6 +379,7 @@ void LiveSurface::detach()
     selection.clear();
     extra.clear();
     rightDrag.reset();
+    unsetCursor();
     setProperty("nativeAligned", false);
     setProperty("nativeDirect", false);
     update();
@@ -447,7 +448,7 @@ void LiveSurface::restore(const Viewport &saved)
 }
 
 NativeTarget LiveSurface::target() const { return bridge ? bridge->target : NativeTarget{}; }
-bool LiveSurface::direct() const { return bridge && bridge->open; }
+bool LiveSurface::direct() const { return bridge && bridge->open && bridge->aligned; }
 
 QJsonObject LiveSurface::state() const
 {
@@ -545,6 +546,8 @@ bool LiveSurface::nativeEventFilter(const QByteArray &, void *message, qintptr *
         if (GetAsyncKeyState(VK_MENU)<0) mods |= Qt::AltModifier;
         geometry.wheel(static_cast<SHORT>(data.data.mouse.usButtonData),mods,
                        point-client(b.view).topLeft(),devicePixelRatioF());
+        // Do not report the new view as directly interactive until the HWND catches up.
+        b.aligned = false;
         // Finish raw input dispatch before changing native regions.
         QTimer::singleShot(0,this,[this]{ sync(); notify(); });
     }
@@ -572,19 +575,19 @@ void LiveSurface::paintEvent(QPaintEvent *)
     guides.paint(p,geometry.content,ratio,moving ? &guideMove : nullptr);
     if (selection.isEmpty()) return;
     auto draw = [&](const QPolygonF &shape) {
-    QPolygonF polygon;
-    for (auto point : shape) {
-        point += delta;
-        polygon << QPointF(point.x() * geometry.content.width()/geometry.scene.width(),
-                           point.y() * geometry.content.height()/geometry.scene.height()) + geometry.content.topLeft();
-    }
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor(0, 24, 44, 160), ratio*3));
-    p.drawPolygon(polygon);
-    p.setPen(QPen(QColor("#9ad1ff"), ratio*1.5));
-    p.drawPolygon(polygon);
-    p.setBrush(Qt::white);
-    for (const auto &point : polygon) p.drawEllipse(point, ratio*3, ratio*3);
+        QPolygonF polygon;
+        for (auto point : shape) {
+            point += delta;
+            polygon << QPointF(point.x() * geometry.content.width()/geometry.scene.width(),
+                               point.y() * geometry.content.height()/geometry.scene.height()) + geometry.content.topLeft();
+        }
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0, 24, 44, 160), ratio*3));
+        p.drawPolygon(polygon);
+        p.setPen(QPen(QColor("#9ad1ff"), ratio*1.5));
+        p.drawPolygon(polygon);
+        p.setBrush(Qt::white);
+        for (const auto &point : polygon) p.drawEllipse(point, ratio*3, ratio*3);
     };
     for (const auto &shape : extra) { p.setBrush(Qt::NoBrush); draw(shape); }
     p.setBrush(Qt::NoBrush);
@@ -593,7 +596,7 @@ void LiveSurface::paintEvent(QPaintEvent *)
 
 void LiveSurface::mousePressEvent(QMouseEvent *event)
 {
-    if (!bridge || moving) return;
+    if (!bridge || moving || rightDrag) return;
     if (event->button()==Qt::RightButton) {
         rightDrag=(event->position()*devicePixelRatioF()).toPoint();
         setCursor(Qt::ClosedHandCursor);
@@ -650,7 +653,7 @@ void LiveSurface::wheelEvent(QWheelEvent *event)
 
 void LiveSurface::keyPressEvent(QKeyEvent *e)
 {
-    if (editMode && !moving && !selection.isEmpty() && moveBy && bridge && bridge->aligned) {
+    if (editMode && !moving && !rightDrag && !selection.isEmpty() && moveBy && bridge && bridge->aligned) {
         const int dx=(e->key()==Qt::Key_Right)-(e->key()==Qt::Key_Left);
         const int dy=(e->key()==Qt::Key_Down)-(e->key()==Qt::Key_Up);
         if (dx || dy) {

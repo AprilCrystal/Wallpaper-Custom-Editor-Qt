@@ -9,7 +9,7 @@ class TestPointer {
     wpe::gui::LiveSurface &view;
     HWND host;
     QPoint saved, last;
-    bool held = false, moved = false;
+    bool held = false, moved = false, right = false;
 
     static QPoint pointer()
     {
@@ -33,8 +33,8 @@ class TestPointer {
             return false;
         };
         if (qEnvironmentVariable("WPE_TEST_POINTER") != "1" || pointer() != last ||
-            (GetAsyncKeyState(VK_LBUTTON)<0) != held) return fail("pointer interrupted");
-        for (int key : {VK_SHIFT,VK_CONTROL,VK_MENU,VK_LWIN,VK_RWIN,VK_MBUTTON,VK_RBUTTON})
+            (GetAsyncKeyState(VK_LBUTTON)<0) != held || (GetAsyncKeyState(VK_RBUTTON)<0) != right) return fail("pointer interrupted");
+        for (int key : {VK_SHIFT,VK_CONTROL,VK_MENU,VK_LWIN,VK_RWIN,VK_MBUTTON})
             if (GetAsyncKeyState(key)<0) return fail("key interruption");
         const auto owned = view.target();
         if (!owned.valid()) return fail("lost player");
@@ -69,6 +69,7 @@ public:
 
     bool restore()
     {
+        if (right) { send(MOUSEEVENTF_RIGHTUP); right=false; }
         if (held) { send(MOUSEEVENTF_LEFTUP); held = false; }
         if (!moved) return true;
         if (pointer() != last || !SetCursorPos(saved.x(),saved.y())) return false;
@@ -109,6 +110,21 @@ public:
         held = down;
         QTest::qWait(75);
         return pointer()==last;
+    }
+    bool pan(QPoint offset)
+    {
+        if (!safe(last,false) || !send(MOUSEEVENTF_RIGHTDOWN)) return false;
+        right=true;
+        QTest::qWait(100);
+        const auto next=last+offset;
+        if (!safe(next,false) || !SetCursorPos(next.x(),next.y())) return false;
+        last=next;
+        QTest::qWait(200);
+        // The Qt guard takes over while the player is repositioned.
+        if (!safe(last,!view.direct()) || !send(MOUSEEVENTF_RIGHTUP)) return false;
+        right=false;
+        QTest::qWait(160);
+        return safe(last,false);
     }
     bool click() { return button(true) && button(false); }
     bool wheel(int delta) { return safe(last,false) && send(MOUSEEVENTF_WHEEL,delta); }

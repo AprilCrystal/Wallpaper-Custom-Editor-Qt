@@ -723,7 +723,7 @@ void Window::pickLayers(scene::ObjectId hit, bool toggle)
 
 bool Window::eventFilter(QObject *watched,QEvent *event)
 {
-    if (watched==layers->viewport() && event->type()==QEvent::MouseButtonPress) {
+    if (event->type()==QEvent::MouseButtonPress && watched==layers->viewport()) {
         auto *mouse=static_cast<QMouseEvent *>(event);
         if (mouse->button()==Qt::LeftButton && mouse->modifiers().testFlag(Qt::ControlModifier)) {
             if (auto *item=layers->itemAt(mouse->position().toPoint())) {
@@ -1094,6 +1094,16 @@ QWidget *Window::sidebar()
     layers->setObjectName("layers");
     layers->setSelectionMode(QAbstractItemView::ExtendedSelection);
     layers->viewport()->installEventFilter(this);
+    connect(layers,&QTreeWidget::itemClicked,this,[this](QTreeWidgetItem *item) {
+        if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) return;
+        if (canvas->group.size()>1) {
+            canvas->group.clear();
+            if (nativeMode) nativeSelect(item->data(0,Qt::UserRole).toLongLong());
+            else select(item);
+        }
+        if (nativeMode && liveSurface->editing()) liveSurface->setFocus();
+        else if (!nativeMode) canvas->setFocus();
+    });
     entries->setObjectName("textures");
     for (auto *list : {layers, entries}) {
         list->setAccessibleName(list == layers ? "图层" : "TEX 贴图");
@@ -1806,7 +1816,7 @@ void Window::apply(Reply reply)
     canvas->setAccessibleDescription(m_title + "  " + dim);
     responsive();
     if (selected && composite) {
-        status->setText(tr("角柄缩放    圆柄旋转    方向键微调    Alt 拖动画布"));
+        status->setText(tr("Ctrl+点击多选    方向键微调    右键平移    Ctrl+滚轮缩放"));
         if (!reply.path.isEmpty() || !reply.thumbnails.isEmpty()) {
             auto *item = layerItems.value(*selected);
             const auto thumb = reply.thumbnails.value(*selected);
