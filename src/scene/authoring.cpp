@@ -17,18 +17,18 @@ QString triple(double x, double y, double z)
     return QString("%1 %2 %3").arg(x, 0, 'f', 7).arg(y, 0, 'f', 7).arg(z, 0, 'f', 7);
 }
 
-QByteArray encodeTexture(const QImage &image)
+QByteArray encodeTexture(const QImage &image, bool tiled=false, bool rg=false)
 {
-    // TEXB0003, one tight RGBA8 mip, clamp to edge. No power-of-two
+    // TEXB0003, one tight RGBA8 or RG8 mip. No power-of-two
     // padding, premultiplication, or vertical flip for this layout.
-    const auto w = image.width(), h = image.height(), size = w * h * 4;
+    const auto w = image.width(), h = image.height(), size = w * h * (rg ? 2 : 4);
     QByteArray bytes("TEXV0005\0TEXI0001\0", 18);
     auto number = [&](quint32 value) {
         const quint32 le = qToLittleEndian(value);
         bytes.append(reinterpret_cast<const char *>(&le), 4);
     };
-    number(0);
-    number(2);
+    number(rg ? 8 : 0);
+    number(tiled ? 0 : 2);
     number(w); number(h);
     number(w); number(h);
     number(image.scaled(1, 1, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).pixel(0, 0) | 0xff000000u);
@@ -38,6 +38,15 @@ QByteArray encodeTexture(const QImage &image)
     number(1);
     number(w); number(h);
     const auto *pixels = reinterpret_cast<const char *>(image.constBits());
+    QByteArray normal;
+    if (rg) {
+        normal.resizeForOverwrite(size);
+        for (int i=0;i<w*h;++i) {
+            normal[2*i]=pixels[4*i];
+            normal[2*i+1]=pixels[4*i+1];
+        }
+        pixels=normal.constData();
+    }
     QByteArray encoded(size, Qt::Uninitialized);
     const int stored = LZ4_compress_default(pixels, encoded.data(), size, size - 1);
     number(stored > 0);
@@ -100,6 +109,14 @@ QByteArray maskTexture(const QImage &pixels)
         pixels.width()>8192 || pixels.height()>8192 || pixels.sizeInBytes()>128*1024*1024)
         throw pkg::Error("Invalid RGBA mask");
     return encodeTexture(pixels);
+}
+
+QByteArray effectTexture(const QImage &pixels, bool normalMap)
+{
+    if (pixels.isNull() || pixels.format()!=QImage::Format_RGBA8888 ||
+        pixels.width()>4096 || pixels.height()>4096 || pixels.bytesPerLine()!=pixels.width()*4)
+        throw pkg::Error("Invalid template texture");
+    return encodeTexture(pixels,true,normalMap);
 }
 
 qint64 nextObjectId(const Document &doc)

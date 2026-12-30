@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "assets.h"
+#include "effects.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -196,7 +197,8 @@ public:
             QJsonObject resource;
             try {
                 const auto raw = readJson(from);
-                resource = json::object(raw, from);
+                resource = from.startsWith("effects/") && from.endsWith("/effect.json")
+                    ? effectDefinition(raw,from) : json::object(raw, from);
             } catch (const Error &e) {
                 issues.append(QJsonObject{{"path", from}, {"message", QString::fromUtf8(e.what())}});
                 continue;

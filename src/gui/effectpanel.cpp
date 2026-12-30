@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "effectpanel.h"
+#include "routeview.h"
+#include "scene/effectlibrary.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -202,7 +204,10 @@ void EffectPanel::display(const QJsonObject &stack)
         auto title=e.value("name").toString();
         const auto definition=e.value("definitionName").toString();
         if (title.isEmpty() && !definition.startsWith("ui_")) title=definition;
-        if (title.isEmpty()) title=label(file.section('/',-2,-2));
+        if (title.isEmpty()) {
+            const auto key=file.section('/',-2,-2);
+            title=scene::additionalEffects().value(key,label(key));
+        }
         auto *line=new QListWidgetItem(QString("%1    %2%3").arg(effects->count()+1,2,10,QChar('0'))
                                      .arg(title,e.value("visible").toBool() ? "" : "  (关)"),effects);
         line->setToolTip(file.toHtmlEscaped());
@@ -238,7 +243,13 @@ void EffectPanel::selectEffect()
     visible->setChecked(e.value("visible").toBool());
     passes->clear();
     const int count=e.value("passes").toArray().size();
-    for (int i=0;i<count;++i) passes->addItem(QString("通道 %1").arg(i+1));
+    for (int i=0;i<count;++i) {
+        const auto route=e.value("routes").toArray().at(i).toObject();
+        const auto title=count>1 ? passTitle(route) : QString();
+        passes->addItem(QString("通道 %1").arg(i+1)+(title.isEmpty() ? QString() : "   "+title));
+        if (!route.isEmpty()) passes->setItemData(i,(route["material"].toString()+"\n"+
+            passLinks(route,e.value("fbos").toArray())).toHtmlEscaped(),Qt::ToolTipRole);
+    }
     passes->setVisible(count>0);
     showPass();
 }
@@ -294,6 +305,16 @@ void EffectPanel::showPass()
     box->setContentsMargins(0,2,2,2);
     box->setSpacing(6);
     const auto pass=current().value("passes").toArray().at(passes->currentIndex()).toObject();
+    const auto routes=current().value("routes").toArray();
+    if (routes.size()>1) {
+        const auto route=routes.at(passes->currentIndex()).toObject();
+        auto *summary=new QLabel(passLinks(route,current().value("fbos").toArray()));
+        summary->setTextFormat(Qt::PlainText);
+        summary->setObjectName("muted");
+        summary->setToolTip(route["material"].toString().toHtmlEscaped());
+        summary->setWordWrap(true);
+        box->addWidget(summary);
+    }
     const auto particle=data.value("particle").toObject();
     if (!particle.isEmpty()) {
         box->addWidget(new QLabel("粒子实例"));

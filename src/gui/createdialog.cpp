@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "createdialog.h"
+#include "routeview.h"
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -146,7 +147,9 @@ std::optional<EffectChoice> showEffectDialog(QWidget *parent, const QString &lay
     for (const auto &entry : effects) {
         const auto effect = entry.toObject();
         const auto name = effect.value("name").toString();
-        auto *item = new QListWidgetItem(effect.value("title").toString(name), list);
+        const auto count=effect.value("passCount").toInt(1);
+        auto *item = new QListWidgetItem(effect.value("title").toString(name)+
+            (count>1 ? QString("    ×%1").arg(count) : QString()), list);
         item->setData(Qt::UserRole, name);
         item->setToolTip(name);
     }
@@ -236,6 +239,27 @@ std::optional<EffectChoice> showEffectDialog(QWidget *parent, const QString &lay
             field->setObjectName("effect_" + key);
             field->setMinimumWidth(135);
             fields->addRow(caption(p.value("label").toString(key), field), field);
+        }
+        const auto routes=effect.value("routes").toArray();
+        if (!routes.isEmpty()) {
+            note->setText("按原生模板添加。在效果面板选择通道，再调整参数或绘制遮罩。");
+            for (qsizetype i=0;i<routes.size();++i) {
+                const auto row=routes.at(i).toObject();
+                auto *column=new QVBoxLayout;
+                column->setSpacing(2);
+                const auto material=row["material"].toString();
+                auto *stage=caption(passTitle(row),nullptr);
+                stage->setObjectName("effectPass_"+QString::number(i));
+                stage->setToolTip(material.toHtmlEscaped());
+                stage->setWordWrap(true);
+                column->addWidget(stage);
+                auto *path=caption(passLinks(row,effect.value("fbos").toArray()),nullptr);
+                path->setObjectName("muted");
+                path->setWordWrap(true);
+                path->setToolTip(row["target"].toString().toHtmlEscaped());
+                column->addWidget(path);
+                fields->addRow(QString("%1   ").arg(i+1,2,10,QChar('0')),column);
+            }
         }
         if (!fields->rowCount()) fields->addRow(new QLabel("使用模板默认值"));
     });

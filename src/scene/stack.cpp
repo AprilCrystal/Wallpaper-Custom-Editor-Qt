@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "components.h"
+#include "effects.h"
 #include "authoring.h"
 #include "assets.h"
 #include <QCryptographicHash>
@@ -24,7 +25,8 @@ void assign(QJsonObject &object, const QString &key, QJsonValue value)
 
 struct Pass {
     QJsonObject values, ranges, combos, options, bindings;
-    QString definitionName, shaderName;
+    QString definitionName, shaderName, materialName;
+    QJsonObject definition;
     QSet<int> audioBands;
     QMap<int,QJsonObject> masks;
 
@@ -93,14 +95,23 @@ struct Pass {
             return doc.assets().readEntry(name,1024*1024);
         };
         try {
-            auto definition=QJsonDocument::fromJson(read(effect.value("file").toString())).object();
+            const auto name=effect.value("file").toString();
+            definition=effectDefinition(read(name),name);
             definitionName=definition.value("name").toString();
-            auto file=definition.value("passes").toArray().at(index).toObject().value("material").toString();
-            auto material=QJsonDocument::fromJson(read(file)).object().value("passes").toArray().at(0).toObject();
-            shaderName=material.value("shader").toString();
-            const auto shader="shaders/"+shaderName;
-            for (auto suffix : {".frag",".vert"}) {
-                try { inspect(read(shader+suffix)); } catch (const Error &) {}
+            materialName=definition.value("passes").toArray().at(index).toObject().value("material").toString();
+            if (!materialName.isEmpty()) {
+                const auto material=QJsonDocument::fromJson(read(materialName)).object().value("passes").toArray().at(0).toObject();
+                shaderName=material.value("shader").toString();
+                const auto shader="shaders/"+shaderName;
+                for (auto suffix : {".frag",".vert"}) {
+                    try { inspect(read(shader+suffix)); } catch (const Error &) {}
+                }
+                const auto base=material.value("constantshadervalues").toObject();
+                for (auto it=base.begin();it!=base.end();++it)
+                    if (it->isString() || it->isDouble()) values.insert(it.key(),it.value());
+                const auto defaults=material.value("combos").toObject();
+                for (auto it=defaults.begin();it!=defaults.end();++it)
+                    if (options.contains(it.key())) combos.insert(it.key(),it.value());
             }
         } catch (const Error &) { /* Existing overrides remain editable without shader metadata. */ }
         const auto constants=pass.value("constantshadervalues").toObject();
@@ -135,8 +146,9 @@ struct Pass {
             QJsonArray choices;
             for (int b : {16,32,64}) if (audioBands.contains(b)) choices.append(b);
             info.insert("audioBands",choices);
-            info.insert("shader",shaderName);
         }
+        if (!materialName.isEmpty()) info.insert("material",materialName);
+        if (!shaderName.isEmpty()) info.insert("shader",shaderName);
         return info;
     }
 
@@ -203,14 +215,28 @@ QJsonObject effectStack(const Document &doc, qint64 id,const AssetCatalog *libra
     for (const auto &v : layer.value("effects").toArray()) {
         const auto e=v.toObject();
         QJsonArray passes;
-        QString definitionName;
-        for (int i=0; i<e.value("passes").toArray().size(); ++i) {
+        QJsonObject item{{"file",e.value("file")},{"name",e.value("name")},{"id",e.value("id")},
+                         {"visible",plain(e.value("visible")).toBool(true)},{"index",result.size()}};
+        const auto overrides=e.value("passes").toArray();
+        for (int i=0;i<overrides.size();++i) {
             const Pass pass(doc,e,i,library);
-            if (!i) definitionName=pass.definitionName;
+            if (!i) {
+                item.insert("definitionName",pass.definitionName);
+                if (!pass.definition.isEmpty()) {
+                    item.insert("fbos",pass.definition.value("fbos").toArray());
+                    try {
+                        const auto routes=effectRoutes(pass.definition,true);
+                        item.insert("routes",routes);
+                        if (routes.size()!=overrides.size()) item.insert("routeIssue","Pass count mismatch");
+                    } catch (const Error &err) {
+                        item.insert("routeIssue",QString::fromUtf8(err.what()));
+                    }
+                }
+            }
             passes.append(pass.describe());
         }
-        result.append(QJsonObject{{"definitionName",definitionName},{"file",e.value("file")},{"name",e.value("name")},{"id",e.value("id")},
-                                  {"visible",plain(e.value("visible")).toBool(true)},{"index",result.size()},{"passes",passes}});
+        item.insert("passes",passes);
+        result.append(item);
     }
     QJsonArray textures;
     for (const auto &entry : doc.assets().entries())

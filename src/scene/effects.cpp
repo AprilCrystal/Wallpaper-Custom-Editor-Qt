@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "effects.h"
+#include "effectlibrary.h"
 #include "assets.h"
 #include "authoring.h"
 
@@ -205,6 +206,17 @@ QJsonArray effectTemplates(const QString &root)
             // A broken, linked or incompatible template must not hide valid siblings.
         }
     }
+    const auto &more=additionalEffects();
+    for (auto it=more.cbegin(); it!=more.cend(); ++it) {
+        if (!QFileInfo::exists(QDir(directory).filePath(it.key()))) continue;
+        try {
+            const auto bundle=loadAdditionalEffect(directory,it.key());
+            result.append(QJsonObject{{"name",it.key()},{"title",it.value()},{"parameters",QJsonArray{}},
+                                      {"passCount",bundle.passes.size()},{"routes",bundle.routes},{"fbos",bundle.buffers}});
+        } catch (const Error &) {
+            // A linked or corrupt sibling cannot suppress the rest of the list.
+        }
+    }
     return result;
 }
 
@@ -220,7 +232,14 @@ QJsonObject addEffect(Document &doc, qint64 id, const QString &root, const QStri
     if (layer.contains("effects") && !layer.value("effects").isArray())
         throw Error("Expected an effects array on the layer");
 
-    auto effect = load(effectDirectory(root), name);
+    const auto folder=effectDirectory(root);
+    Template effect;
+    QJsonArray states;
+    if (additionalEffects().contains(name)) {
+        auto bundle=loadAdditionalEffect(folder,name);
+        states=bundle.passes;
+        effect.files=std::move(bundle.files);
+    } else effect=load(folder,name);
     QJsonObject constants;
     for (const auto &p : effect.parameters) {
         const auto key = p.description.value("name").toString();
@@ -237,16 +256,24 @@ QJsonObject addEffect(Document &doc, qint64 id, const QString &root, const QStri
         auto it = effect.files.find(key);
         if (it == effect.files.end()) continue;
         if (entry.path != key || entry.size != it.value().size() ||
-            doc.assets().readEntry(entry.path, MaxFile) != it.value())
+            doc.assets().readEntry(entry.path, it.value().size()) != it.value())
             throw Error("Effect dependency conflicts with a project file: " + entry.path);
         effect.files.erase(it);
     }
     const auto index = layer.value("effects").toArray().size();
     const auto instanceId = nextObjectId(doc);
-    QJsonObject pass{{"id", instanceId + 1}, {"constantshadervalues", constants}};
-    if (!effect.combos.isEmpty()) pass.insert("combos", effect.combos);
+    if (states.isEmpty()) {
+        QJsonObject pass{{"constantshadervalues",constants}};
+        if (!effect.combos.isEmpty()) pass.insert("combos",effect.combos);
+        states.append(pass);
+    }
+    for (int i=0;i<states.size();++i) {
+        auto state=states.at(i).toObject();
+        state.insert("id",instanceId+1+i);
+        states.replace(i,state);
+    }
     const QJsonObject instance{{"id", instanceId}, {"file", "effects/" + name + "/effect.json"},
-                               {"name", ""}, {"visible", true}, {"passes", QJsonArray{pass}}};
+                               {"name", ""}, {"visible", true}, {"passes", states}};
     doc.appendEffect(id, instance, effect.files);
     return {{"id", id}, {"index", index}, {"name", name}, {"effectId", instanceId},
             {"passId", instanceId + 1}, {"parameters", constants}, {"addedFiles", effect.files.size()}};
