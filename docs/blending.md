@@ -41,3 +41,9 @@ python -B tools/verify_blend_layers.py --exe $cli --assets $assets --source $sam
 python -B tools/verify_blending.py --exe $cli --assets $assets --player $player --report build/blend-palette.json
 python -B tools/verify_blend_surfaces.py --exe $cli --assets $assets --player $player --report build/blend-surfaces.json
 ```
+
+## 0.20.1 本地发行验收
+
+- 保留 `dist/wpe-tools-0.20.1-Windows-AMD64`。ZIP 共 69,751,964 字节，SHA-256 为 `5B7CE96F7D689176DFD3DB9F1ED45AD7246C571357FC79A9E8F068FECAA01D0E`。没有创建公开 Release。
+- 13 组 CTest、干净 PATH 下 59 项 Qt 测试、168 个 CLI/MCP 工具。解压版 143 个文件，包含 5 个 EXE 和 33 个 DLL。未在第二台独立 Windows 主机上验证。
+- 解压版逐一复测 8 张图像和 12 张纯色、文字测试图，报告与构建版相同。重新验证 31 个场景的 137 次混合模式修改和锁定限制，2,800 份未编辑资源保留。另测 31 包备份恢复、686 个 TEX、25 个末帧、15 个视频直编与转场景，以及一个网页工程的离线引用。
