@@ -568,7 +568,46 @@ def authoring_requests(work):
     }
 
 
+def rig_requests(work):
+    # Independent, unskinned triangle with no third-party assets.
+    files=work/"mesh/files"
+    (files/"models").mkdir(parents=True)
+    (files/"materials").mkdir()
+    mdl=bytearray(b"MDLV0023\0"+struct.pack("<3I",9,1,1)+b"materials/m.json\0")
+    mdl.extend(struct.pack("<I6fII",0,0,0,0,0,0,0,15,3*48))
+    for x,y in [(-5,-5),(5,-5),(5,5)]:
+        mdl.extend(struct.pack("<12f",x,y,0,0,0,1,1,0,0,1,.5+x/10,.5-y/10))
+    mdl.extend(struct.pack("<I3HBBIB",6,0,1,2,0,0,0,0))
+    (files/"models/m.mdl").write_bytes(mdl)
+    (files/"models/m.json").write_text('{"material":"materials/m.json","puppet":"models/m.mdl"}')
+    (files/"materials/m.json").write_text('{"passes":[]}')
+    (files/"scene.json").write_text('{"objects":[{"id":27,"image":"models/m.json","size":"10 10"}]}')
+    (files.parent/"wpe-package.json").write_text(json.dumps(dict(format="wpe-pkg-1",version="PKGV0024",
+        entries=["scene.json","models/m.json","models/m.mdl","materials/m.json"])))
+    change=[dict(op="vertex",index=2,x=2)]
+    return {
+        "mesh_open": request("scene_open",input="mesh",discard=True),
+        "mesh_layers": request("rig_list"),
+        "mesh_info": request("rig_get",id=27),
+        "mesh_pose": request("rig_pose",id=27),
+        "mesh_draft": request("rig_mesh",id=27,steps=change),
+        "reject_mesh_index": request("rig_mesh",id=27,start=4),
+        "reject_mesh_stale": request("rig_edit",id=27,steps=change,expected="stale"),
+        "reject_mesh_bone": request("rig_edit",id=27,steps=change+[dict(op="bind",bone=0,y=10)]),
+        "mesh_before": request("rig_mesh",id=27),
+        "mesh_change": request("rig_edit",id=27,steps=change),
+        "mesh_after": request("rig_mesh",id=27),
+        "mesh_undo": request("scene_undo"),
+        "mesh_reverted": request("rig_get",id=27),
+    }
+
+
 def check_authoring(results, png_hash):
+    assert results["mesh_info"]==results["mesh_reverted"]
+    assert results["mesh_pose"]["bones"]==[] and results["mesh_layers"]["layers"][0]["vertices"]==3
+    assert results["mesh_before"]["vertices"][2]["position"]==[5,5,0]
+    assert results["mesh_change"]["changed"] and results["mesh_after"]==results["mesh_draft"]
+    assert results["mesh_after"]["vertices"][2]["position"]==[2,5,0]
     assert results["custom_program"]["editable"]==[] and len(results["custom_program"]["textures"])==1
     assert not results["custom_check"]["changed"] and results["custom_write"]["changed"]
     assert results["custom_check"]["file"]==results["custom_write"]["file"]
@@ -731,7 +770,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 125
+    assert len(advertised) == len(tools) == 130
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]
@@ -834,6 +873,7 @@ def exercise(exe, root, mcp):
     ]
     editor = editor_requests(work, files, raw, mcp)
     editor.update(authoring_requests(work))
+    editor.update(rig_requests(work))
     calls.extend(editor.values())
     advertised = run(exe, "tools")[0]["tools"]
     check_catalog(advertised, calls)
@@ -847,7 +887,8 @@ def exercise(exe, root, mcp):
                           rpc(None, "notifications/initialized"), rpc(2, "tools/list"),
                           rpc(3, "ping"), rpc(4, "unknown")]
             # The preceding CLI run produced valid inputs outside this MCP root.
-            limited = [request("image_import", path="../命令/scene.png"),
+            limited = [request("rig_list", root=".."),
+                       request("image_import", path="../命令/scene.png"),
                        request("effect_list", root="../命令/authoring/assets"),
                        request("effect_add", id=7, name="scroll", root="../命令/authoring/assets"),
                        request("pkg_list", input="../outside.pkg"),

@@ -16,6 +16,7 @@
 #include "scene/components.h"
 #include "scene/particles.h"
 #include "scene/audio.h"
+#include "scene/rig.h"
 
 #include <QCryptographicHash>
 #include <QPainter>
@@ -100,6 +101,44 @@ QJsonArray definitions(bool mcp)
                       "Supply parameter overrides as a JSON object using the template's keys.",
         {{"id", id}, {"root", file}, {"name", file}, {"parameters", parameters}}, {"id", "root", "name"});
     const QJsonObject index{{"type","integer"},{"minimum",0},{"maximum",2147483647}};
+    add("rig_list","List scene image layers with puppet models. Reports unsupported files separately.",
+        {{"root",file}});
+    const auto unit=between(0,1), coord=between(-1000000,1000000);
+    const QJsonObject influence{{"type","object"},{"required",QJsonArray{"bone","weight"}},
+        {"properties",QJsonObject{{"bone",index},{"weight",unit}}},{"additionalProperties",false}};
+    const QJsonObject strokePoint{{"type","object"},{"required",QJsonArray{"x","y"}},
+        {"properties",QJsonObject{{"x",coord},{"y",coord}}},{"additionalProperties",false}};
+    const QJsonObject rigStep{{"type","object"},{"required",QJsonArray{"op"}},{"additionalProperties",false},
+        {"properties",QJsonObject{
+            {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"vertex","weights","paint","bind","frame",
+                "tween","clip","play","attach","detach"}}}},
+            {"index",index},{"bone",index},{"clip",index},{"instance",index},{"frame",index},{"end",index},
+            {"name",file},{"x",coord},{"y",coord},{"scaleX",between(-256,256)},{"scaleY",between(-256,256)},
+            {"angle",between(-360000,360000)},{"follow",boolean},{"fps",between(1,240)},
+            {"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"loop","single","mirror"}}}},
+            {"easing",QJsonObject{{"type","string"},{"enum",QJsonArray{"linear","smooth"}}}},
+            {"influences",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",4},{"items",influence}}},
+            {"points",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",4096},{"items",strokePoint}}},
+            {"radius",between(.001,1000000)},{"strength",between(-1,1)},{"rate",between(-32,32)},
+            {"blend",unit},{"visible",boolean},{"additive",boolean},{"blendin",boolean},{"blendout",boolean},
+            {"blendtime",between(0,3600)}}}};
+    const QJsonObject rigSteps{{"type","array"},{"items",rigStep},{"minItems",1},{"maxItems",4096}};
+    QJsonObject rigArgs{{"id",id},{"root",file},{"steps",rigSteps}};
+    add("rig_get","Inspect puppet hierarchy, mesh counts, motions and playback instances with original bindings. "
+        "Optional steps preview uncommitted changes. Bind matrices are column-major.",rigArgs,{"id"});
+    add("rig_edit","Apply a batch to one layer. Use model-space vertex index, up to 4 influences for weights, "
+        "bone and stroke points for paint, or local bind/frame XY, angle (degrees) and scale. Tween frame to end. "
+        "Use clip and instance IDs from rig_get, not array positions. Optional expected checks its signature.",
+        {{"id",id},{"root",file},{"steps",rigSteps},{"expected",file},{"validateOnly",boolean}},{"id","steps"});
+    rigArgs.insert("clip",index);
+    rigArgs.insert("frame",index);
+    add("rig_pose","Read a motion frame including local transforms and hierarchy joint positions. "
+        "Omit clip for bind pose. Excludes runtime mixing, constraints and scripts.",rigArgs,{"id"});
+    rigArgs.insert("start",index);
+    rigArgs.insert("triangleStart",index);
+    rigArgs.insert("limit",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",2048}});
+    add("rig_mesh","Page vertices and triangles independently with their next offsets (default limit 256). "
+        "Includes original UV and four influence slots and a static pose reference.",rigArgs,{"id"});
     add("effect_program","Read a WPE custom effect and its revision, or omit index for a new program, presets and available project textures.",
         {{"id",id},{"index",index}},{"id"});
     const QJsonObject programStage{{"type","object"},{"additionalProperties",false},
@@ -836,6 +875,21 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name=="rig_list" || name=="rig_get" || name=="rig_pose" || name=="rig_mesh" ||
+        (name=="rig_edit" && args.value("validateOnly").toBool())) {
+        const auto root=args.contains("root") ? path(args.value("root").toString()) : m_renderer->assetRoot;
+        if (name=="rig_list") return scene::rig::list(*m_doc,root);
+        const auto steps=args.value("steps").toArray();
+        if (name=="rig_edit")
+            return scene::rig::edit(*m_doc,*id,root,steps,args.value("expected").toString(),true);
+        auto draft=scene::rig::Draft::open(*m_doc,*id,root);
+        if (!steps.isEmpty()) draft.apply(steps);
+        const int clip=args.value("clip").toInt(-1), frame=args.value("frame").toInt();
+        if (name=="rig_pose") return draft.pose(clip,frame);
+        if (name=="rig_mesh") return draft.mesh(args.value("start").toInt(),args.value("limit").toInt(256),
+                                                args.value("triangleStart").toInt(),clip,frame);
+        return draft.info();
+    }
     if (name=="particle_get" || name=="particle_fields") {
         const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
         auto state=scene::particles::inspect(*m_doc,*id,root);
@@ -903,7 +957,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                       name=="compose_create" || name=="surface_style";
     const bool component=design || name=="asset_restore" || name=="media_replace" ||
                          name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" ||
-                         name=="particle_edit" || name.startsWith("component_");
+                         name=="particle_edit" || name=="rig_edit" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
@@ -916,6 +970,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             if (m_surface && !args.value("trusted").toBool()) throw Error("Only preview trusted shader code");
             result=scene::program::build(*m_doc,*id,args.value("program").toObject(),
                                          args.value("index").toInt(-1),args.value("expected").toString());
+            select(id);
+        } else if (name=="rig_edit") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            const auto root=args.contains("root") ? path(args.value("root").toString()) : m_renderer->assetRoot;
+            result=scene::rig::edit(*m_doc,*id,root,args.value("steps").toArray(),args.value("expected").toString());
             select(id);
         } else if (name=="particle_edit") {
             if (m_mask) throw Error("Finish the mask draft first");

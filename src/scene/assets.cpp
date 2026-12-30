@@ -327,6 +327,7 @@ QByteArray AssetCatalog::supplement(const QString &path, qint64 limit) const
 {
     if (!validPath(path) || !(path.endsWith(".json",Qt::CaseInsensitive) ||
                               path.endsWith(".tex",Qt::CaseInsensitive) ||
+                              (path.startsWith("models/") && path.endsWith(".mdl",Qt::CaseInsensitive)) ||
                               (path.startsWith("shaders/") && (path.endsWith(".frag",Qt::CaseInsensitive) ||
                                                                path.endsWith(".vert",Qt::CaseInsensitive)))))
         throw Error("Invalid preview resource path: " + path);

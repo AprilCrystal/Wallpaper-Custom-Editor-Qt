@@ -104,7 +104,7 @@ target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
 include(cmake/SceneSyntax.cmake)
 add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp
-    src/scene/curves.cpp src/scene/timeline.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp src/scene/rigformat.cpp
+    src/scene/curves.cpp src/scene/timeline.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp src/scene/rigformat.cpp src/scene/rig.cpp src/scene/rigedit.cpp
     src/scene/syntax.cpp src/scene/scripts.cpp src/scene/scriptsymbols.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
     src/scene/authoring.cpp src/scene/typography.cpp src/scene/design.cpp src/scene/effects.cpp src/scene/effectroutes.cpp src/scene/effectlibrary.cpp src/scene/effectprogram.cpp src/scene/components.cpp src/scene/stack.cpp)
 target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared wpe_syntax)
