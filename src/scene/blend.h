@@ -40,7 +40,8 @@ inline const QJsonArray &catalog()
         static_assert(sizeof(labels)/sizeof(*labels)==last+1);
         QJsonArray result;
         for (int i=0; i<=last; ++i)
-            result.append(QJsonObject{{"mode",i},{"name",QString::fromUtf8(labels[i])},{"ignoresOpacity",ignoresOpacity(i)}});
+            result.append(QJsonObject{{"mode",i},{"name",QString::fromUtf8(labels[i])},{"ignoresOpacity",ignoresOpacity(i)},
+                                      {"textIgnoresOpacity",false}});
         return result;
     }();
     return items;

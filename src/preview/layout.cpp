@@ -78,8 +78,13 @@ QJsonObject Pose::updated(const QJsonObject &obj, const QJsonObject &args) const
     return fields;
 }
 
+bool Layer::isText() const
+{
+    return plain(object.value("image")).toString().isEmpty() && plain(object.value("text")).isString();
+}
+
 int Layer::blendMode() const { return scene::blend::mode(object); }
-bool Layer::ignoresOpacity() const { return scene::blend::ignoresOpacity(blendMode()); }
+bool Layer::ignoresOpacity() const { return scene::blend::ignoresOpacity(blendMode()) && !isText(); }
 
 QPainter::CompositionMode Layer::composition() const
 {

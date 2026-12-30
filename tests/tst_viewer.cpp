@@ -3704,6 +3704,58 @@ export function update(value) {
         QCOMPARE(surface.pixel(19,19),0u);
     }
 
+    void textBlendAndBindings()
+    {
+        Layer text;
+        text.object={{"text","H"},{"colorBlendMode",5}};
+        text.rect=QRectF(0,0,2,1);
+        text.world=QTransform::fromScale(1,-1);
+        text.proxy=QImage(2,1,QImage::Format_RGBA8888);
+        text.proxy.fill(Qt::transparent);
+        text.proxy.setPixelColor(0,0,QColor(191,98,64));
+        text.opacity=.47;
+        QVERIFY(text.hit({.5,.5}) && !text.hit({1.5,.5}) && !text.ignoresOpacity());
+        QImage pixels(2,1,QImage::Format_ARGB32_Premultiplied);
+        const auto blue=qRgb(69,130,216);
+        const QMap<int,QRgb> reference{{5,qRgb(69,115,144)},{10,qRgb(126,130,216)},
+                                       {2,qRgb(61,114,195)},{31,qRgb(159,176,246)},{32,qRgb(76,143,243)}};
+        for (auto it=reference.cbegin();it!=reference.cend();++it) {
+            pixels.fill(blue);
+            text.object["colorBlendMode"]=it.key();
+            QVERIFY(composite::draw(pixels,text,{},text.rect,text.proxy));
+            QCOMPARE(pixels.pixel(1,0),blue);
+            const auto ink=pixels.pixel(0,0);
+            QVERIFY(qAbs(qRed(ink)-qRed(it.value()))<=2);
+            QVERIFY(qAbs(qGreen(ink)-qGreen(it.value()))<=2);
+            QVERIFY(qAbs(qBlue(ink)-qBlue(it.value()))<=2);
+        }
+        text.opacity=0;
+        text.object["colorBlendMode"]=5;
+        QVERIFY(!text.drawn() && !text.hit({.5,.5}));
+        scene::Document doc("Binding",32,32,"#102030");
+        QJsonObject wrapped{{"value",7},{"user","composite"},{"future",QJsonArray{6,1}},
+                            {"script","export function update(value){return value;}"}};
+        doc.appendLayer({{"id",1},{"text","H"},{"colorBlendMode",wrapped}}, {});
+        const auto before=doc.get(1,"");
+        const auto state=editLayer(doc,1,{{"blendMode",5}});
+        QVERIFY(state.value("blendBound").toBool() && !state.value("ignoresOpacity").toBool());
+        wrapped["value"]=5;
+        QCOMPARE(doc.get(1,"/colorBlendMode").toObject(),wrapped);
+        doc.undo();
+        QCOMPARE(doc.get(1,""),before);
+        doc.redo();
+        QCOMPARE(doc.get(1,"/colorBlendMode").toObject(),wrapped);
+        doc.appendLayer({{"id",2},{"text","Y"},{"colorBlendMode",77}},{});
+        doc.appendLayer({{"id",3},{"name","Group"}},{});
+        doc.appendLayer({{"id",4},{"image","models/test.json"}},{});
+        const auto stamp=doc.editStamp();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,editLayer(doc,2,{{"blendMode",2}}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,editLayer(doc,3,{{"blendMode",3}}));
+        editLayer(doc,4,{{"blendMode",0}});
+        QCOMPARE(doc.editStamp(),stamp);
+        QVERIFY(!doc.get(4,"").toObject().contains("colorBlendMode"));
+    }
+
     void staticBlendAndLibrary()
     {
         const QMap<int,QPainter::CompositionMode> modes {

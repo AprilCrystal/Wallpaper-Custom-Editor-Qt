@@ -27,6 +27,7 @@ struct Layer {
     QSize nativeSize;
     QByteArray mask;
     QPointF anchor() const { return world.map(QPointF()); }
+    bool isText() const;
     int blendMode() const;
     bool ignoresOpacity() const;
     bool drawn() const { return visible && (opacity>0 || ignoresOpacity()); }
