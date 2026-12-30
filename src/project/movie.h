@@ -26,6 +26,10 @@ struct Movie {
     QJsonObject info() const;
     QImage frame(int timeMs, int *seekMs=nullptr) const;
     Ptr cut(Range range,const Progress &progress={}) const;
+    void validateOutput(const Movie &output,Range range) const;
+    // Pins are retained by the owner, never dereference a QTemporaryFile
+    // from the backup writer thread.
+    std::function<void(QIODevice &)> writer() const;
     void write(QIODevice &out) const;
 };
 } // namespace wpe::project

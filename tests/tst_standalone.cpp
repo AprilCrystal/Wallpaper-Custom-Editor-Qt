@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "project/movie.h"
 #include "project/web.h"
+#include "scene/recovery.h"
 #include "project/wallpaper.h"
 #include "moviefixture.h"
 #include <QtTest>
@@ -319,6 +320,138 @@ private slots:
         QVERIFY(!web::analyze("json","1,2",false)["diagnostics"].toArray().isEmpty());
         QVERIFY_THROWS_EXCEPTION(pkg::Error,web::analyze("python","print()",false));
         QVERIFY_THROWS_EXCEPTION(pkg::Error,web::analyze("css",QString(web::MaxSyntax+1,'x'),false));
+    }
+
+    void movieRecovery()
+    {
+        using Store=scene::Recovery;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Store video({},Store::Kind::Video),web({},Store::Kind::Web),scene,other({},Store::Kind::Video);
+        for (auto *store : {&video,&web,&scene,&other}) store->configure(dir.path(),0);
+        const auto path=dir.filePath("晨光.mp4");
+        QVERIFY(moviefixture::write(path,2));
+        const auto raw=read(path);
+        auto original=std::make_unique<Wallpaper>(path);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,original->attach(scene));
+        original->attach(video,path);
+        QCOMPARE(video.recent().size(),1);
+        QCOMPARE(web.recent().size(),0);
+        const auto first=video.save();
+        const auto firstKey=first["key"].toString();
+        QVERIFY(first["assetBytes"].toInteger()>raw.size());
+        QVERIFY(!first["reused"].toBool());
+        QCOMPARE(video.list().size(),1);
+        QVERIFY(scene.list().isEmpty() && web.list().isEmpty());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,Wallpaper::restore(web,firstKey));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,Wallpaper::restore(other,firstKey));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,other.remove(firstKey));
+        original->trim({1000,3000,Range::Silent});
+        const auto trimmed=video.save();
+        QVERIFY(!trimmed["reused"].toBool());
+        original->update({{"title","丢失来源后的工程"}});
+        const auto checkpoint=video.save();
+        const auto key=checkpoint["key"].toString();
+        QCOMPARE(checkpoint["assetSha256"],trimmed["assetSha256"]);
+        QVERIFY(checkpoint["reused"].toBool());
+        video.remove(trimmed["key"].toString());
+        const auto state=original->status();
+        QCOMPARE(state["undoCount"],2);
+        QVERIFY(!video.status()["pending"].toBool());
+        original.reset();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,video.save());
+        video.finish();
+        QVERIFY(QFile::rename(path,dir.filePath("moved.mp4")));
+        QVERIFY(!other.recent().first().toObject()["available"].toBool());
+        QCOMPARE(Wallpaper::verify(other,key)["verified"],true);
+        auto copy=Wallpaper::restore(other,key);
+        QVERIFY(copy->dirty());
+        QCOMPARE(copy->status()["undoCount"],0);
+        for (const auto *name : {"file","title","range","source","video","properties"})
+            QCOMPARE(copy->status().value(name),state.value(name));
+        QVERIFY(qAbs(xPosition(copy->frame(0))-98)<1);
+        QVERIFY(qAbs(xPosition(copy->frame(0,true))-48)<1);
+        copy->trim({2000,4000,1});
+        QCOMPARE(copy->status()["video"].toObject()["audioTracks"],1);
+        copy->undo();
+        QCOMPARE(copy->status()["video"],state["video"]);
+        copy->redo();
+        QCOMPARE(copy->status()["video"].toObject()["audioTracks"],1);
+        copy->trim({0,4000,Range::All});
+        copy->saveAs(dir.filePath("recovered"));
+        QCOMPARE(read(dir.filePath("recovered/晨光.mp4")),raw);
+        auto untrimmed=Wallpaper::restore(other,firstKey);
+        QCOMPARE(untrimmed->status()["video"],state["source"]);
+        other.remove(firstKey);
+        other.remove(key);
+        QVERIFY(other.list().isEmpty());
+    }
+
+    void webRecovery()
+    {
+        using Store=scene::Recovery;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Store web({},Store::Kind::Web);
+        web.configure(dir.path(),0);
+        const auto input=dir.filePath("网页");
+        QDir root(input);
+        QVERIFY(root.mkpath("assets"));
+        const auto descriptor=QByteArray::fromHex("efbbbf")+
+            QByteArray("{\"title\":\"初始\", \"type\":\"web\", \"file\":\"index.html\","
+                       "\"preview\":\"missing.png\",\"extra\": [ 1.000e02 ] }");
+        pkg::writeNewFile(root.filePath("project.json"),descriptor);
+        pkg::writeNewFile(root.filePath("index.html"),"<script src=\"assets/app.js\"></script>");
+        pkg::writeNewFile(root.filePath("assets/app.js"),"let x = 0;\r\n");
+        pkg::writeNewFile(root.filePath("skip.xyz"),"unrelated");
+        Wallpaper w(input,"web");
+        w.attach(web,input);
+        const auto index=w.webPage("assets/app.js");
+        w.editWeb("assets/app.js",index["sha256"].toString(),8,1,"5");
+        w.addWeb("data.bin",QByteArray::fromHex("00efbbbf00fe"));
+        const auto first=web.save();
+        w.update({{"title","随后修改"}});
+        QVERIFY(web.status()["pending"].toBool());
+        const auto second=web.save();
+        QVERIFY(second["reused"].toBool());
+        QCOMPARE(first["assetSha256"],second["assetSha256"]);
+        w.addWeb("blank.html","<p>🌕</p>");
+        w.setEntry("blank.html");
+        const auto third=web.save();
+        QVERIFY(!third["reused"].toBool());
+        web.finish();
+        QVERIFY(QDir(dir.path()).rename("网页","原工程移动"));
+        const auto id=first["key"].toString();
+        auto back=Wallpaper::restore(web,id);
+        QCOMPARE(back->status()["file"],"index.html");
+        QCOMPARE(back->webFiles()["omitted"],1);
+        QVERIFY(back->status().contains("previewError"));
+        QCOMPARE(back->webPage("assets/app.js")["text"],"let x = 5;\n");
+        QCOMPARE(back->webCheck()["counts"].toObject()["local"],1);
+        back->removeCover();
+        back->saveAs(dir.filePath("saved"));
+        QCOMPARE(read(dir.filePath("saved/assets/app.js")),"let x = 5;\r\n");
+        QCOMPARE(read(dir.filePath("saved/data.bin")),QByteArray::fromHex("00efbbbf00fe"));
+        QVERIFY(read(dir.filePath("saved/project.json")).contains("[ 1.000e02 ]"));
+        QVERIFY(!QFileInfo::exists(dir.filePath("saved/skip.xyz")));
+        const auto tail=third["key"].toString();
+        auto last=Wallpaper::restore(web,tail);
+        QCOMPARE(last->status()["file"],"blank.html");
+        QCOMPARE(last->status()["title"],"随后修改");
+        const QDir store(dir.filePath(Store::folder(web.kind())+"/"+tail.left(32)));
+        auto payloads=store.entryList({"*.assets"},QDir::Files);
+        QCOMPARE(payloads.size(),2);
+        for (const auto &file : payloads) {
+            QFile f(store.filePath(file));
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.seek(f.size()-1));
+            const auto lastByte=f.read(1);
+            QVERIFY(f.seek(f.size()-1));
+            QCOMPARE(f.write(QByteArray(1,char(lastByte[0]^0x11))),1);
+        }
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,Wallpaper::restore(web,tail));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,Wallpaper::verify(web,id));
+        QCOMPARE(last->status()["file"],"blank.html");
     }
 
     void webPages()

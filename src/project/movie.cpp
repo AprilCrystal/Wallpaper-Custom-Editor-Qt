@@ -101,11 +101,10 @@ private:
     }
 };
 
-QByteArray transfer(const VideoInput &input,QIODevice *out)
+QByteArray transfer(const QString &path,qint64 length,QIODevice *out)
 {
-    QFile f(input.payload.file->fileName());
+    QFile f(path);
     pkg::openAssetInput(f);
-    const auto length=input.payload.length;
     if (f.size()!=length) throw Error("Private MP4 size changed");
     QCryptographicHash hash(QCryptographicHash::Sha256);
     for (qint64 pos=0;pos<length;) {
@@ -126,7 +125,7 @@ Movie::Ptr Movie::read(const QString &path)
     auto result=std::make_shared<Movie>();
     result->input=VideoInput::read(path);
     Index(*result->input.payload.file).inspect(*result);
-    result->digest=transfer(result->input,nullptr);
+    result->digest=transfer(result->input.payload.file->fileName(),result->input.payload.length,nullptr);
     return result;
 }
 
@@ -178,16 +177,26 @@ Movie::Ptr Movie::cut(Range r,const Progress &progress) const
     const auto path=tmp.filePath("trimmed.mp4");
     texture::exportMovie(input.payload.file->fileName(),path,r.inMs,r.outMs,r.audioTrack,encode,progress);
     auto result=read(path);
-    const int expected=r.audioTrack==Range::All ? audioTracks : r.audioTrack==Range::Silent ? 0 : 1;
-    const auto tolerance=samples>0 ? qMax<qint64>(2,(durationMs+samples-1)/samples+2) : 100;
-    if (result->videoTracks!=1 || result->audioTracks!=expected || result->input.size!=input.size ||
-        result->durationMs<=0 || qAbs(result->durationMs-(r.outMs-r.inMs))>tolerance)
-        throw Error("MP4 output does not match the requested tracks, dimensions or duration");
+    validateOutput(*result,r);
     return result;
 }
 
-void Movie::write(QIODevice &out) const
+void Movie::validateOutput(const Movie &result,Range r) const
 {
-    if (transfer(input,&out)!=digest) throw Error("Private MP4 changed before export");
+    validate(r);
+    const int expected=r.audioTrack==Range::All ? audioTracks : r.audioTrack==Range::Silent ? 0 : 1;
+    const auto tolerance=samples>0 ? qMax<qint64>(2,(durationMs+samples-1)/samples+2) : 100;
+    if (result.videoTracks!=1 || result.audioTracks!=expected || result.input.size!=input.size ||
+        result.durationMs<=0 || qAbs(result.durationMs-(r.outMs-r.inMs))>tolerance)
+        throw Error("MP4 output does not match the requested tracks, dimensions or duration");
 }
+
+std::function<void(QIODevice &)> Movie::writer() const
+{
+    return [path=input.payload.file->fileName(),length=input.payload.length,hash=digest](QIODevice &out) {
+        if (transfer(path,length,&out)!=hash) throw Error("Private MP4 changed before export");
+    };
+}
+
+void Movie::write(QIODevice &out) const { writer()(out); }
 } // namespace wpe::project

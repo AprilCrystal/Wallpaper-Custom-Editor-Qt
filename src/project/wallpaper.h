@@ -3,6 +3,7 @@
 #include "movie.h"
 #include <QUndoStack>
 
+namespace wpe::scene { class Recovery; }
 namespace wpe::project {
 
 // A loose wallpaper owns a complete working copy. It can stay open alongside
@@ -39,6 +40,9 @@ public:
     void redo();
     QJsonObject saveAs(const QString &directory);
     void previewProject(const QString &directory) const;
+    void attach(scene::Recovery &store,const QString &path={});
+    static std::unique_ptr<Wallpaper> restore(scene::Recovery &store,const QString &key);
+    static QJsonObject verify(scene::Recovery &store,const QString &key);
 
 private:
     struct State {
@@ -58,7 +62,7 @@ private:
     QString originalDirectory;
     int omitted=0;
     State current;
-    quint64 revision=0;
+    quint64 revision=0,mediaRevision=0;
     QUndoStack history;
 };
 } // namespace wpe::project

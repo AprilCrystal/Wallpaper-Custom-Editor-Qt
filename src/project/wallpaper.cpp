@@ -118,6 +118,8 @@ public:
 private:
     void swap()
     {
+        if (owner.current.assets!=alternate.assets || owner.current.source!=alternate.source ||
+                owner.current.video!=alternate.video) ++owner.mediaRevision;
         std::swap(owner.current,alternate);
         ++owner.revision;
     }
