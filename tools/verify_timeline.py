@@ -173,13 +173,16 @@ def offline(args):
     return dict(totals)
 
 
-def author(api, mode, name=""):
+def author(api, mode, name="", preroll=0):
     api("scene_new", title="WPE native timeline", width=640, height=360, background="#000000", discard=True)
     marker = api("solid_create", width=24, height=24, color="#ff0000")["id"]
     api("canvas_transform", id=marker, x=80, y=180)
     ref = dict(id=marker, path="/origin")
-    api("timeline_edit", steps=[dict(**ref, op="create", name=name, mode=mode, length=60, fps=40),
-                                dict(**ref, op="key", channel=0, frame=60, value=560)])
+    steps = [dict(**ref, op="create", name=name, mode=mode, length=60+preroll, fps=40)]
+    if preroll:
+        steps.append(dict(**ref, op="key", channel=0, frame=preroll, value=80))
+    steps.append(dict(**ref, op="key", channel=0, frame=60+preroll, value=560))
+    api("timeline_edit", steps=steps)
     return ref
 
 
@@ -265,7 +268,10 @@ def seek_frames(api):
 
 
 def play_export(api, mode):
-    author(api, mode, "Travel")
+    # The native animation starts before WGC has delivered a frame. A one-shot
+    # clip cannot wrap back to the missed start. Hold the origin for one second
+    # without changing the 60-frame motion, the actual seek cases or thresholds.
+    author(api, mode, "Travel", preroll=40 if mode == "single" else 0)
     api("project_export", output=mode, preview=False)
     api("scene_open", input=mode+"/project.json", discard=True)
     track = api("timeline_list")["tracks"]

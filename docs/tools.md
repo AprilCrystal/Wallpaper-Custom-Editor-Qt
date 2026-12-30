@@ -1,4 +1,4 @@
-# WPE Tools 0.15.0 · CLI 和 MCP
+# WPE Tools 0.15.1 · CLI 和 MCP
 
 `wpe-tools.exe` 的 CLI 和 MCP 共用 **116 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
@@ -76,6 +76,8 @@ CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` �
 {"name":"effect_mask","arguments":{"id":1,"index":1,"slot":1,"path":"mask.png"}}
 {"name":"project_export","arguments":{"output":"spectrum","format":"packed"}}
 ```
+
+使用 `asset_check` 的 `particleCheck` 查看粒子依赖。`ready=false` 时先核对返回的图层 id、path 和 reason，再修复或补齐清单。用与所选播放器相同的 assets 目录检查。参见[预览保护](native-preview.md#0151-启动前的粒子检查)。
 
 ## 编辑已有项目
 
