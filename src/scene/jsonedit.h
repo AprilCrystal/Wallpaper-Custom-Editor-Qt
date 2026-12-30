@@ -6,6 +6,7 @@
 
 namespace wpe::scene::json {
 QJsonObject object(const QByteArray &raw, const QString &label);
+QJsonObject uniqueObject(const QByteArray &raw,const QString &label);
 QStringList splitPointer(const QString &pointer);
 QString escape(QString token);
 QJsonValue at(QJsonValue root, const QStringList &path);

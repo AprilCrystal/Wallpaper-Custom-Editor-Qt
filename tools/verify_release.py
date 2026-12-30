@@ -39,7 +39,7 @@ def main():
     env["PYTHONUTF8"] = "1"
     for path in ("WPE.exe", "wpe-tools.exe", "wpe-pkg.exe", "Qt6Core.dll", "Qt6Gui.dll",
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
-                 "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
+                 "imageformats/qjpeg.dll", "imageformats/qgif.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
                  "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md", "phase14.md",
                  "recovery.md", "verify_portable.ps1", "puppet.md", "particles.md", "effects.md", "audio.md",
                  "scenescript.md", "timeline.md", "licenses/tree-sitter/LICENSE", "licenses/tree-sitter/unicode/LICENSE",

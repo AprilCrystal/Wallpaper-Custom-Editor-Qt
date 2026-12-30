@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "project/movie.h"
+#include "project/wallpaper.h"
 #include "moviefixture.h"
 #include <QtTest>
 
@@ -33,6 +34,147 @@ QByteArray read(const QString &name)
 class StandaloneTest : public QObject {
     Q_OBJECT
 private slots:
+    void directProject()
+    {
+        QTemporaryDir tmp;
+        QDir root(tmp.filePath("工程"));
+        QVERIFY(root.mkpath("clips"));
+        QVERIFY(root.mkpath("images"));
+        const auto input=root.filePath("clips/海 边.mp4");
+        QVERIFY(moviefixture::write(input,1));
+        QVERIFY(moviefixture::draw(0).save(root.filePath("images/icon.jpg")));
+        const auto file=root.filePath("project.json");
+        const auto metadata=QByteArray::fromHex("efbbbf")+QByteArray(R"({
+            "title": "Some", "file": "clips/海 边.mp4", "type": "video",
+            "general":{"properties":{"schemecolor":{"type":"color","value":"0 0.5 1","extra":1}}},
+            "preview":"images/icon.jpg", "workshopid":"test", "workshopurl":"local",
+            "untouched" : [1.20000E+05,{"text":"script \\n"}]
+        })").replace("\n","\r\n");
+        pkg::writeNewFile(file,metadata);
+        pkg::writeNewFile(root.filePath("private.txt"),"not part of the project");
+        const auto bytes=read(input);
+        Wallpaper w(file);
+        QVERIFY(!w.dirty());
+        QCOMPARE(w.status()["file"],"clips/海 边.mp4");
+        QCOMPARE(w.status()["type"],"video");
+        QCOMPARE(w.cover().size(),QSize(320,180));
+        const auto settings=w.status();
+        const auto edit=QJsonObject{{"values",QJsonObject{{"schemecolor","1 0 0"}}},
+                               {"tags",QJsonArray{"Study","Sky"}},{"title","转场"},{"description","Line\n2"}};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.update({{"title","New"},{"values",QJsonObject{{"missing",1}}}}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.update({{"file","../other.mp4"}}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.update({{"tags",QJsonArray{"Wind","wind"}}}));
+        QCOMPARE(w.status(),settings);
+        w.update(edit);
+        QCOMPARE(w.status()["undoCount"],1);
+        QCOMPARE(w.controls()["schemecolor"].toObject()["value"],"1 0 0");
+        QVERIFY(w.dirty());
+        w.undo();
+        QVERIFY(!w.dirty());
+        w.redo();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.saveAs(root.filePath("unsafe")));
+        QVERIFY(!QFileInfo::exists(root.filePath("unsafe")));
+        w.previewProject(tmp.filePath("preview"));
+        QVERIFY(w.dirty());
+        const auto report=w.saveAs(tmp.filePath("saved"));
+        QCOMPARE(report["files"],3);
+        QCOMPARE(report["detached"].toArray().size(),2);
+        QVERIFY(!w.dirty());
+        const auto saved=read(tmp.filePath("saved/project.json"));
+        QVERIFY(saved.startsWith(QByteArray::fromHex("efbbbf")));
+        QVERIFY(saved.contains(R"("untouched" : [1.20000E+05,{"text":"script \\n"}])"));
+        QVERIFY(!saved.contains("workshopid") && !saved.contains("workshopurl"));
+        QVERIFY(!QFileInfo::exists(tmp.filePath("saved/private.txt")));
+        QCOMPARE(read(tmp.filePath("saved/clips/海 边.mp4")),bytes);
+        QCOMPARE(read(tmp.filePath("saved/images/icon.jpg")),read(root.filePath("images/icon.jpg")));
+        QCOMPARE(read(file),metadata);
+        QCOMPARE(read(input),bytes);
+        Wallpaper reopened(tmp.filePath("saved"));
+        QCOMPARE(reopened.metadata()["description"],"Line\n2");
+        QCOMPARE(reopened.metadata()["title"],"转场");
+        QCOMPARE(reopened.controls(),w.controls());
+        w.trim({1000,3000,Range::Silent});
+        QCOMPARE(w.status()["video"].toObject()["durationMs"],2000);
+        QCOMPARE(w.status()["video"].toObject()["audioTracks"],0);
+        QVERIFY(qAbs(xPosition(w.frame(0))-98)<1);
+        QVERIFY(qAbs(xPosition(w.frame(0,true))-48)<1);
+        w.undo();
+        QVERIFY(!w.dirty());
+        w.redo();
+        QVERIFY(w.dirty());
+        const auto old=w.status();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.trim({0,4001}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.saveAs(tmp.filePath("saved")));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.replaceVideo(root.filePath("private.txt")));
+        QCOMPARE(w.status(),old);
+        w.trim({2000,4000});
+        QVERIFY(qAbs(xPosition(w.frame(0))-148)<1);
+        QCOMPARE(w.status()["video"].toObject()["audioTracks"],1);
+        w.trim({0,4000});
+        QCOMPARE(w.status()["video"],settings["video"]);
+        const auto cover=tmp.filePath("new.png");
+        QVERIFY(moviefixture::draw(1).save(cover));
+        w.replaceCover(cover);
+        QCOMPARE(w.status()["preview"],"preview.png");
+        w.removeCover();
+        QVERIFY(w.status()["preview"].toString().isEmpty());
+        w.undo();
+        QCOMPARE(w.cover(),moviefixture::draw(1).convertToFormat(w.cover().format()));
+        const auto other=tmp.filePath("replacement.mp4");
+        QVERIFY(moviefixture::write(other));
+        w.replaceVideo(other);
+        QCOMPARE(w.status()["video"].toObject()["audioTracks"],0);
+        w.undo();
+        QCOMPARE(w.status()["video"],settings["video"]);
+        w.redo();
+        w.saveAs(tmp.filePath("changed"));
+        QCOMPARE(read(tmp.filePath("changed/clips/海 边.mp4")),read(other));
+        QCOMPARE(read(tmp.filePath("changed/preview.png")),read(cover));
+        QVERIFY(!QFileInfo::exists(tmp.filePath("changed/images/icon.jpg")));
+        QCOMPARE(read(input),bytes);
+    }
+
+    void directMovieAndFailures()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(moviefixture::write(tmp.filePath("movie.mp4")));
+        Wallpaper w(tmp.filePath("movie.mp4"));
+        QVERIFY(w.dirty() && !w.status()["canUndo"].toBool());
+        QCOMPARE(w.status()["title"],"movie");
+        w.saveAs(tmp.filePath("output"));
+        Wallpaper again(tmp.filePath("output"));
+        QCOMPARE(w.controls(),again.controls());
+        auto store=[&](const QByteArray &raw) {
+            QFile f(tmp.filePath("project.json"));
+            QVERIFY(f.open(QIODevice::WriteOnly|QIODevice::Truncate));
+            QCOMPARE(f.write(raw),raw.size());
+        };
+        auto open=[&]{Wallpaper probe(tmp.path());};
+        store(R"({"type":"video","file":"movie.mp4","f\u0069le":"movie.mp4"})");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,open());
+        store(R"({"type":"video","file":"movie.mp4","general":{"test":true,"test":false}})");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,open());
+        for (auto bad : {"../out.mp4","C:/outside.mp4","//server/media.mp4","AUX.mp4","wrong.txt","video.mp4:alt"}) {
+            store("{\"type\":\"video\",\"file\":\""+QByteArray(bad)+"\"}");
+            QVERIFY_THROWS_EXCEPTION(pkg::Error,open());
+        }
+        QTemporaryDir outputs;
+        store(R"({"type":"video","file":"movie.mp4","preview":"broken.jpg"})");
+        pkg::writeNewFile(tmp.filePath("broken.jpg"),"invalid");
+        Wallpaper invalid(tmp.path());
+        QVERIFY(invalid.status().contains("previewError"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,invalid.saveAs(outputs.filePath("bad-cover")));
+        store(R"({"type":"video","file":"movie.mp4","preview":"sub/missing.jpg"})");
+        Wallpaper fix(tmp.path());
+        QVERIFY(fix.status().contains("previewError"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,fix.saveAs(outputs.filePath("bad")));
+        QVERIFY(!QFileInfo::exists(outputs.filePath("bad")));
+        fix.removeCover();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,fix.saveAs(tmp.filePath("nested")));
+        fix.saveAs(outputs.filePath("fixed"));
+        QVERIFY(Wallpaper(outputs.filePath("fixed")).metadata()["general"].toObject()["properties"].isObject());
+    }
+
     void clip()
     {
         QTemporaryDir tmp;

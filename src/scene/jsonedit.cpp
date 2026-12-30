@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSet>
 
 namespace wpe::scene::json {
 using pkg::Error;
@@ -99,6 +100,39 @@ public:
             space();
         }
         throw Error("Cannot locate JSON token: " + key);
+    }
+
+    // Keys are decoded before comparison, including JSON escapes. This
+    // stricter reader is used for loose descriptors that select local files.
+    void checkKeys(int depth,int &remaining)
+    {
+        if (depth>96 || --remaining<0) throw Error("JSON nesting or item count exceeds limits");
+        const auto ch=current();
+        if (ch!='{' && ch!='[') { skipValue(); return; }
+        const bool dict=ch=='{';
+        ++pos;
+        space();
+        QSet<QString> seen;
+        while (current()!=(dict ? '}' : ']')) {
+            if (dict) {
+                const auto start=pos;
+                skipString();
+                const auto key=QJsonDocument::fromJson('['+bytes.mid(start,pos-start)+']').array().at(0).toString();
+                if (seen.contains(key)) throw Error("Ambiguous duplicate JSON key: "+key.left(128));
+                seen.insert(key);
+                space();
+                if (current()!=':') throw Error("Invalid JSON member");
+                ++pos;
+                space();
+            }
+            checkKeys(depth+1,remaining);
+            space();
+            if (current()!=',') break;
+            ++pos;
+            space();
+        }
+        if (current()!=(dict ? '}' : ']')) throw Error("Invalid JSON structure");
+        ++pos;
     }
 
     void skipValue()
@@ -199,6 +233,14 @@ private:
     const QByteArray &bytes;
 };
 } // namespace
+
+QJsonObject uniqueObject(const QByteArray &raw,const QString &label)
+{
+    const auto result=object(raw,label);
+    int remaining=200000;
+    Cursor(raw).checkKeys(0,remaining);
+    return result;
+}
 
 QList<Patch> objectFlags(const QByteArray &raw,const QJsonArray &before,const QJsonArray &after,const QString &name)
 {
