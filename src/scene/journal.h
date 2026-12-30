@@ -38,7 +38,8 @@ Entry write(const QString &root,Entry entry,const std::function<void(QIODevice &
 Entry read(const QString &root,const QString &key);
 QJsonArray list(const QString &root,const QString &own,const Recovery::Resolve &resolve);
 void erase(const QString &root,const QString &key);
-void tidy(const QString &root,const QString &session);
+void tidy(const QString &root,const QString &session,Lock &lock);
+void checkCapacity(bool readOnly,qint64 available,qint64 required);
 
 QString localPath(const QString &file);
 QString sourceStamp(const QString &file);

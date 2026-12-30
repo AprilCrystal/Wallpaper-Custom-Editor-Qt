@@ -163,9 +163,8 @@ void Recovery::finish(bool discardAutomatic)
 {
     d->collect();
     try {
-        if (discardAutomatic) d->clearAutomatic();
-        d->lock.reset();
-        if (!d->session.isEmpty()) journal::tidy(d->root,d->session);
+        if (discardAutomatic || (d->doc && !d->doc->dirty())) d->clearAutomatic();
+        if (!d->session.isEmpty()) journal::tidy(d->root,d->session,d->lock);
     } catch (const Error &e) { d->failure=QString::fromUtf8(e.what()); }
     d->lock.reset();
     d->session.clear();
@@ -266,8 +265,7 @@ void Recovery::remove(const QString &key)
     auto other=d->access(key);
     journal::erase(d->root,key);
     if (other) {
-        other.reset();
-        journal::tidy(d->root,journal::sessionOf(key));
+        journal::tidy(d->root,journal::sessionOf(key),other);
     } else {
         d->automatic.removeAll(key);
         if (key==d->latest) {

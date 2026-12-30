@@ -69,9 +69,7 @@ void space(const QString &dir,qint64 bytes)
 {
     QStorageInfo storage(dir);
     if (!storage.isValid() || !storage.isReady()) return; // commit still checks actual I/O
-    ensure(!storage.isReadOnly(),"Recovery directory is read-only");
-    ensure(storage.bytesAvailable()<0 || storage.bytesAvailable()>=bytes+1024*1024,
-           "Not enough free space to create a recovery copy");
+    checkCapacity(storage.isReadOnly(),storage.bytesAvailable(),bytes);
 }
 
 Lock lockAt(const QString &name)
@@ -219,6 +217,14 @@ QString recentKey(QString path)
     return digest(path.toUtf8()).left(32);
 }
 } // namespace
+
+void checkCapacity(bool readOnly,qint64 available,qint64 required)
+{
+    constexpr qint64 reserve=1024*1024;
+    ensure(!readOnly,"Recovery directory is read-only");
+    ensure(required>=0 && (available<0 || (available>=reserve && available-reserve>=required)),
+           "Not enough free space to create a recovery copy");
+}
 
 QString token() { return QUuid::createUuid().toString(QUuid::Id128); }
 
@@ -396,8 +402,11 @@ void erase(const QString &root,const QString &key)
         const auto other=session+"-"+id;
         if (other==key) continue;
         try {
-            if (load(root,other,false).assets.id==target.assets.id) keep=true;
+            // A plausible but damaged header is not evidence that this
+            // payload has no other users. Verify records before reclaiming it.
+            if (read(root,other).assets.id==target.assets.id) keep=true;
         } catch (const pkg::Error &) { keep=true; } // An unreadable copy may still depend on it.
+        if (keep) break;
     }
     ensure(QFile::remove(record(root,key)),"Cannot remove recovery record");
     if (!keep && QFileInfo::exists(data)) {
@@ -406,11 +415,16 @@ void erase(const QString &root,const QString &key)
     }
 }
 
-void tidy(const QString &root,const QString &session)
+void tidy(const QString &root,const QString &session,Lock &lock)
 {
+    if (!lock || !lock->isLocked()) return;
     const auto dir=folder(root,session);
-    if (QDir(dir).entryList(QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot)==QStringList{"session"}) {
-        if (QFile::remove(dir+"/session")) QDir(root).rmdir(session);
+    const auto files=QDir(dir).entryList(QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot,QDir::Name);
+    // Retire the session while exclusive. Never remove a directory containing
+    // an unknown file, including a partial write left by an interrupted process.
+    if (files==QStringList{"active.lock","session"} && QFile::remove(dir+"/session")) {
+        lock.reset();
+        QDir(root).rmdir(session);
     }
 }
 

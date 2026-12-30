@@ -2,6 +2,7 @@
 #include "scene/recovery.h"
 #include "scene/journal.h"
 #include <QtTest>
+#include <limits>
 
 using namespace wpe;
 using namespace wpe::scene;
@@ -185,6 +186,98 @@ private slots:
         other.remove(one);
         QCOMPARE(read(dir+"/untouched.tmp"),"handle with care");
         QVERIFY(QFileInfo::exists(asset));
+    }
+
+    void storageFailures()
+    {
+        constexpr qint64 MiB=1024*1024;
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,journal::checkCapacity(true,4*MiB,MiB));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,journal::checkCapacity(false,2*MiB-1,MiB));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,journal::checkCapacity(false,4*MiB,std::numeric_limits<qint64>::max()));
+        journal::checkCapacity(false,2*MiB,MiB);
+        QTemporaryDir tmp;
+        Document doc("Storage",640,360,"#000000");
+        doc.appendLayer({{"id",1},{"name","Broken reference"},{"image","models/missing.json"}},{});
+        Recovery r;
+        r.configure(tmp.path(),0);
+        r.attach(doc,"Private");
+        const auto key=r.save()["key"].toString();
+        auto before=r.verify(key);
+        QVERIFY(before["verified"].toBool());
+        QCOMPARE(before["missingAssets"].toArray().size(),1);
+        QCOMPARE(before["missingAssets"].toArray().first().toObject()["resolution"],"library-unchecked");
+        auto checked=r.verify(key,tmp.path());
+        QCOMPARE(checked["missingAssets"].toArray().first().toObject()["resolution"],"unresolved");
+        QCOMPARE(checked["missingAssets"].toArray().first().toObject()["path"],"models/missing.json");
+
+        const auto root=journal::makeRoot(tmp.path()),session=journal::sessionOf(key);
+        auto entry=journal::read(root,key);
+        entry.header["key"]=session+"-"+journal::token();
+        entry.assets={journal::token(),{},1,2*MiB,0};
+        const QDir dir(root+"/"+session);
+        const auto files=dir.entryList(QDir::Files|QDir::Hidden|QDir::System);
+        auto partial=[](QIODevice &sink){sink.write(QByteArray(MiB,'x'));};
+        auto fail=[&](QIODevice &sink){partial(sink); throw pkg::Error("simulated interrupted I/O");};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,journal::write(root,entry,fail));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,journal::write(root,entry,partial));
+        entry.assets.bytes=MiB;
+        entry.header["title"]=QString(65536,'x'); // fail after the new payload was committed
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,journal::write(root,entry,partial));
+        QCOMPARE(dir.entryList(QDir::Files|QDir::Hidden|QDir::System),files);
+        QCOMPARE(r.verify(key),before);
+
+        const auto one=tmp.filePath("before.pkg"),two=tmp.filePath("after.pkg");
+        doc.save(one);
+        r.remember(one);
+        const auto first=r.recent();
+#ifdef Q_OS_WIN
+        // Only the temporary index owned by this test is made read-only.
+        const auto index=root+"/recent.json";
+        const auto perms=QFile::permissions(index);
+        QVERIFY(QFile::setPermissions(index,QFileDevice::ReadOwner));
+        const auto restore=qScopeGuard([&]{QFile::setPermissions(index,perms);});
+        doc.set(1,"/name","Second");
+        doc.save(two);
+        r.noteSaved(two);
+        QVERIFY(!r.status()["recentError"].toString().isEmpty());
+        QCOMPARE(r.recent(),first);
+        QCOMPARE(Document(two).get(1,"/name"),"Second");
+        QCOMPARE(r.restore(key)->get(1,"/name"),"Broken reference");
+#endif
+    }
+
+    void sharedPayload()
+    {
+        QTemporaryDir tmp;
+        Recovery r;
+        r.configure(tmp.path(),0);
+        Document doc("Shared",640,360,"#000000");
+        doc.appendLayer(layer(),{});
+        r.attach(doc,"Shared");
+        const auto first=r.save()["key"].toString();
+        doc.set(1,"/text","Another");
+        const auto second=r.save()["key"].toString();
+        r.finish();
+        const auto root=journal::makeRoot(tmp.path()),session=journal::sessionOf(second);
+        const auto entry=journal::read(root,second);
+        const auto data=journal::payload(root,session,entry.assets.id);
+        const auto record=root+"/"+session+"/"+second.right(32)+".wpe";
+        auto original=read(record);
+        QFile changed(record);
+        QVERIFY(changed.open(QIODevice::ReadWrite));
+        const auto pos=original.indexOf(entry.assets.id.toLatin1());
+        QVERIFY(pos>=0 && changed.seek(pos));
+        QCOMPARE(changed.write(journal::token().toLatin1()),32);
+        changed.close();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,r.restore(second));
+        r.remove(first);
+        QVERIFY(QFileInfo::exists(data));
+        QVERIFY(changed.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        QCOMPARE(changed.write(original),original.size());
+        changed.close();
+        QCOMPARE(r.restore(second)->get(1,"/text"),"Another");
+        r.remove(second);
+        QVERIFY(!QDir(root+"/"+session).exists());
     }
 
     void asynchronous()
