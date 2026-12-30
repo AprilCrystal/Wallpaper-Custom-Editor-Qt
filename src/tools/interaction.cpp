@@ -123,9 +123,11 @@ QJsonObject Tools::refresh()
             // Defer reloading until Qt has released the mouse.
             m_surface->moveBy = [this](QPointF delta) { m_motion = delta; };
             m_surface->transformLayer=[this](QJsonObject fields){ m_transform=fields; };
-            m_surface->show();
-            m_surface->raise();
-            m_surface->activateWindow();
+            if (!gui::showIsolatedHost(*m_surface)) {
+                m_surface->show();
+                m_surface->raise();
+                m_surface->activateWindow();
+            }
         }
         m_surface->attach(m_native.target(),size,edit);
         m_surface->restore(previous);

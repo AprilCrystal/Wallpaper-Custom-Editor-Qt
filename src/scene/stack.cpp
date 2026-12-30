@@ -181,12 +181,11 @@ QJsonObject effectStack(const Document &doc, qint64 id)
             {"canFollow",!layer.contains("parent") && (layer.value("origin").isString() || followsCursor(layer))}};
 }
 
-void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args, const QImage &painted)
+static void updateStack(Document &doc,QJsonArray &stack,QMap<QString,QByteArray> &files,
+                        const QString &op,const QJsonObject &args,const QImage &painted)
 {
-    auto stack=doc.get(id,"").toObject().value("effects").toArray();
     const int index=args.value("index").toInt(-1);
     if (index<0 || index>=stack.size() || !stack.at(index).isObject()) throw Error("Invalid effect index");
-    QMap<QString,QByteArray> files;
     if (op=="effect_remove") stack.removeAt(index);
     else if (op=="effect_move") {
         const int to=args.value("to").toInt(-1);
@@ -259,6 +258,25 @@ void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &
         } else if (op!="effect_update" || !args.contains("visible")) throw Error("Provide an effect change");
         stack.replace(index,effect);
     }
+}
+
+void editEffect(Document &doc,qint64 id,const QString &op,const QJsonObject &args,const QImage &painted)
+{
+    auto stack=doc.get(id,"").toObject().value("effects").toArray();
+    QMap<QString,QByteArray> files;
+    updateStack(doc,stack,files,op,args,painted);
     doc.editComponent(id,"effects",stack,files);
+}
+
+void editEffects(Document &doc,qint64 id,const QJsonArray &steps)
+{
+    if (steps.isEmpty() || steps.size()>256) throw Error("Expected 1 to 256 pass changes");
+    if (doc.locked(id)) throw Error("Layer is locked");
+    // Validate the whole series on a detached stack. Even a later failure
+    // leaves the scene, undo/redo cursor, assets and player untouched.
+    auto stack=doc.get(id,"").toObject().value("effects").toArray();
+    QMap<QString,QByteArray> files;
+    for (const auto &step : steps) updateStack(doc,stack,files,"effect_update",step.toObject(),{});
+    doc.editComponent(id,"effects",stack);
 }
 } // namespace wpe::scene

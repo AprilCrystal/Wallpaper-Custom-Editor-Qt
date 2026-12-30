@@ -15,6 +15,33 @@
 #endif
 
 namespace wpe::gui {
+bool showIsolatedHost(QWidget &host)
+{
+#ifdef Q_OS_WIN
+    if (qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")!=1) return false;
+    host.setAttribute(Qt::WA_ShowWithoutActivating);
+    host.setWindowFlags(host.windowFlags()|Qt::Tool|Qt::WindowDoesNotAcceptFocus);
+    const int boundary=GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int x=boundary+128;
+    host.move(qCeil(x/host.devicePixelRatioF()),60);
+    auto hwnd=reinterpret_cast<HWND>(host.winId());
+    const auto place=[&] {
+        return SetWindowPos(hwnd,HWND_BOTTOM,x,60,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+    };
+    if (!place()) throw pkg::Error("Could not position isolated viewport");
+    host.show();
+    RECT box{};
+    if (!place() || !GetWindowRect(hwnd,&box) || box.left<boundary) {
+        host.hide();
+        throw pkg::Error("Could not isolate the viewport outside the desktop");
+    }
+    return true;
+#else
+    Q_UNUSED(host);
+    return false;
+#endif
+}
+
 void Viewport::fit(QSize viewport)
 {
     area = viewport;
@@ -356,7 +383,8 @@ void LiveSurface::attach(NativeTarget target, QSize scene, bool edit)
     b.view = reinterpret_cast<HWND>(winId());
     b.player = reinterpret_cast<HWND>(b.target.handle);
     geometry.fit(client(b.view).size());
-    if (GetForegroundWindow() == b.player) SetForegroundWindow(b.root);
+    if (GetForegroundWindow()==b.player && qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")!=1)
+        SetForegroundWindow(b.root);
     qApp->installNativeEventFilter(this);
 #endif
     watch.start();
@@ -686,7 +714,7 @@ void LiveSurface::paintEvent(QPaintEvent *)
 
 void LiveSurface::mousePressEvent(QMouseEvent *event)
 {
-    if (!bridge || moving || rightDrag) return;
+    if (!bridge || moving || rightDrag || adjusting) return;
     if (event->button()==Qt::RightButton) {
         rightDrag=(event->position()*devicePixelRatioF()).toPoint();
         setCursor(Qt::ClosedHandCursor);
@@ -763,10 +791,21 @@ void LiveSurface::keyPressEvent(QKeyEvent *e)
         const int dx=(e->key()==Qt::Key_Right)-(e->key()==Qt::Key_Left);
         const int dy=(e->key()==Qt::Key_Down)-(e->key()==Qt::Key_Up);
         if (dx || dy) {
-            moveBy(QPointF(dx,dy)*(e->modifiers().testFlag(Qt::ShiftModifier)?10:1));
+            const auto amount=QPointF(dx,dy)*(e->modifiers().testFlag(Qt::ShiftModifier)?10:1);
+            if (nudgeBy) nudgeBy(amount);
+            else moveBy(amount);
             return;
         }
     }
     QWidget::keyPressEvent(e);
+}
+
+void LiveSurface::keyReleaseEvent(QKeyEvent *e)
+{
+    if (adjusting && nudgeEnd && !e->isAutoRepeat() && e->key()>=Qt::Key_Left && e->key()<=Qt::Key_Down) {
+        nudgeEnd();
+        return;
+    }
+    QWidget::keyReleaseEvent(e);
 }
 } // namespace wpe::gui

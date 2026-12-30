@@ -1,6 +1,6 @@
 # WPE Tools 0.13.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **93 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **94 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -69,6 +69,7 @@ CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` �
 {"name":"scene_new","arguments":{"title":"频谱","width":1280,"height":720,"background":"#192434"}}
 {"name":"component_list","arguments":{"root":"assets"}}
 {"name":"component_add","arguments":{"root":"assets","name":"audio-bars"}}
+{"name":"effect_batch","arguments":{"id":1,"steps":[{"index":0,"parameters":{"Bar Count":32}},{"index":0,"visible":true}]}}
 {"name":"effect_update","arguments":{"id":1,"index":0,"parameters":{"Bar Count":24,"Lower/Upper Bar Bounds":"0.2 1"},"combos":{"RESOLUTION":32}}}
 {"name":"effect_add","arguments":{"id":1,"root":"assets","name":"opacity"}}
 {"name":"effect_stack","arguments":{"id":1}}
@@ -163,6 +164,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `particle_update` | id, parameters | 设置单个粒子层的实例参数。size、speed、count、rate、lifetime 取 0–10，alpha 取 0–1，colorn 为三个 0–1 值组成的空格分隔字符串 |
 | `component_follow` | id, enabled | 在无位置绑定的根图层开启鼠标位置脚本，或关闭 WPE 创建的跟随绑定 |
 | `effect_stack` | id | 返回 effects、particle、follow、canFollow 和工程内遮罩 textures。sources 列出底图和效果输入，effect 为 -1 表示底图。查看 passes 下的 parameters、bindings、ranges、combos、options、masks |
+| `effect_batch` | id, steps | 一次提交 1 到 256 个有序的效果修改。每项参数与 `effect_update` 相同，省略 id。任一项不合法则整组不写入。一次撤销整组，原生编辑时只重载一次 |
 | `effect_update` | id, index, pass?, parameters?, combos?, visible? | 至少提供一项修改。保留原参数键的大小写和尾随空格。向量传空格分隔的字符串。着色器选项传 options 中对应的数值 |
 | `effect_move` | id, index, to | 将指定实例移动到目标序号 |
 | `effect_remove` | id, index | 移除该实例并保留共享资源 |

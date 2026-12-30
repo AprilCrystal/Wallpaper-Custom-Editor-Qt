@@ -12,5 +12,6 @@ bool followsCursor(const QJsonObject &layer);
 void followCursor(Document &doc, qint64 id, bool enabled);
 
 QJsonObject effectStack(const Document &doc, qint64 id);
+void editEffects(Document &doc,qint64 id,const QJsonArray &steps);
 void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args, const QImage &painted = {});
 } // namespace wpe::scene

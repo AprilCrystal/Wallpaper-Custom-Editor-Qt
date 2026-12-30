@@ -369,6 +369,14 @@ def authoring_requests(work):
         "reject_bad_combo": request("effect_update", id=1, index=0, combos={"MASK":1}),
         "reject_bad_value": request("effect_update", id=1, index=0, parameters={"speedx":10}),
         "reject_bad_move": request("effect_move", id=1, index=0, to=2),
+        "before_batch": request("scene_status"),
+        "reject_bad_batch": request("effect_batch",id=1,steps=[{"index":0,"parameters":{"speedx":0.4}},{"index":12,"visible":True}]),
+        "reject_empty_batch": request("effect_batch",id=1,steps=[]),
+        "after_bad_batch": request("scene_status"),
+        "batch": request("effect_batch",id=1,steps=[{"index":0,"parameters":{"speedx":0.4}},
+                        {"index":0,"parameters":{"speedx":0.59},"visible":False},{"index":1,"visible":False}]),
+        "batch_stack": request("effect_stack",id=1),
+        "batch_undo": request("scene_undo"),
         "stack_changed": request("effect_update", id=1, index=0, parameters={"speedx":0.6}, visible=False),
         "stack_mask": request("effect_mask", id=1, index=0, slot=1, path="scene.png"),
         "stack_moved": request("effect_move", id=1, index=0, to=1),
@@ -459,6 +467,10 @@ def authoring_requests(work):
 def check_authoring(results, png_hash):
     assert results["new_source"]["previousModel"] == results["old_source"]["value"]["image"]
     assert results["old_source"] == results["restored_source"]
+    assert results["before_batch"]==results["after_bad_batch"] and results["batch"]["changed"]
+    assert results["batch_undo"]["undoCount"]==results["before_batch"]["undoCount"]
+    assert results["batch_stack"]["effects"][0]["passes"][0]["parameters"]["speedx"]==0.59
+    assert all(not v["visible"] for v in results["batch_stack"]["effects"][:2])
     assert results["listed_controls"]["live"]==1
     assert results["edit_control"]["changed"] and results["edit_control"]["requiresProject"]
     assert results["edited_defaults"]["controls"]["switch"]["value"] is False
@@ -576,7 +588,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 93
+    assert len(advertised) == len(tools) == 94
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -593,7 +605,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 93
+        assert len(server) == len(remote) == 94
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

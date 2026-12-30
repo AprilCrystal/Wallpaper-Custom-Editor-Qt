@@ -388,7 +388,7 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         s.requested = true;
         // Isolated regression probes request a background window, without touching
         // the user's editor, wallpaper settings, pointer or desktop geometry.
-        const bool unattended=!borderless && qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
+        const bool unattended=qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
         const int x=unattended ? GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+32 : 60;
         QStringList args{"openWallpaper", "-file", QDir::toNativeSeparators(project + "/project.json"),
                        "-playInWindow", s.token, "-width", QString::number(size.width()),

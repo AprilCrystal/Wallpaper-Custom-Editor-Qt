@@ -4,6 +4,7 @@
 #include "gui/livesurface.h"
 #include "scene/authoring.h"
 #include "scene/effects.h"
+#include "scene/components.h"
 #include <QAction>
 #include <QProcess>
 #include "preview/media.h"
@@ -1423,6 +1424,130 @@ private slots:
         w.findChild<QAction *>("undo")->trigger();
         QTRY_VERIFY(!w.busy());
         QVERIFY(w.isWindowModified());
+    }
+
+    void liveAdjustments_data() { nativePreview_data(); }
+    void liveAdjustments()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto player=qEnvironmentVariable("WPE_TEST_PLAYER");
+        const auto library=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (player.isEmpty() || library.isEmpty() || qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")!=1)
+            QSKIP("Needs the selected player, assets and isolated regression option");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto oldFormat=QSettings::defaultFormat();
+        const auto restore=qScopeGuard([&]{QSettings::setDefaultFormat(oldFormat);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        QSettings().setValue("assetRoot",library);
+        scene::Document doc("Test",640,360,"#000000");
+        doc.appendLayer({{"name","Flag"},{"id",1},{"origin","320 180 0"},{"size","64 56"},
+            {"color","1 0 0"},{"alpha",QJsonObject{{"value",1},{"user","opacity"}}},
+            {"solid",true},{"image","models/util/solidlayer.json"}},{});
+        const auto bars=scene::addComponent(doc,library,"audio-bars").value("id").toInteger();
+        doc.setLayerProperties(bars,{{"visible",false}});
+        const auto source=dir.filePath("scene.pkg");
+        doc.save(source);
+        pkg::writeNewFile(dir.filePath("project.json"),R"({"type":"scene","file":"scene.json","general":{"properties":{
+          "opacity":{"type":"slider","text":"可见度","min":0,"max":1,"step":0.01,"precision":2,"value":1,"order":101}
+        }}})");
+        gui::Window w(layout,theme);
+        w.resize(1100,720);
+        QVERIFY(gui::showIsolatedHost(w));
+        w.open(source);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto action=[&](const char *key){return w.findChild<QAction *>(key);};
+        auto *list=w.findChild<QTreeWidget *>("layers");
+        auto *view=static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        QVERIFY(list && view);
+        list->setCurrentItem(list->topLevelItem(0));
+        auto red=[&](double x=.5){
+            const auto &im=w.image();
+            return im.isNull() ? -1 : qRed(im.pixel(int(im.width()*x),im.height()/2));
+        };
+        auto ready=[&]{return w.nativeActive() && view->property("nativeAligned").toBool() && !w.busy();};
+        w.startNative(player);
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && red()==255,20000);
+        w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
+        QVERIFY(view->editing() && !view->direct());
+        auto tag=view->target().token;
+        bool sent=false;
+        QTimer::singleShot(80,&w,[&] {
+            auto *d=w.findChild<QDialog *>("propertyDialog");
+            QVERIFY(d);
+            QTimer::singleShot(3000,d,&QDialog::reject);
+            d->findChild<QDoubleSpinBox *>("propertyNumber")->setValue(.25);
+            d->findChild<QPushButton *>("applyProperties")->click();
+            sent=true;
+        });
+        action("projectProperties")->trigger();
+        QVERIFY(sent);
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && qAbs(red()-64)<=1,5000);
+        QCOMPARE(view->target().token,tag);
+        action("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && red()==255,5000);
+        QCOMPARE(view->target().token,tag);
+        QVERIFY(!w.isWindowModified());
+        // A canceled burst should neither reload nor leave a document command.
+        QTest::keyClick(view,Qt::Key_Right);
+        QVERIFY(view->adjusting);
+        action("undo")->trigger();
+        QTest::qWait(260);
+        QVERIFY(!w.isWindowModified() && !view->adjusting);
+        QCOMPARE(view->target().token,tag);
+        for (int i=0;i<7;++i) QTest::keyClick(view,Qt::Key_Right,Qt::ShiftModifier);
+        for (int i=0;i<2;++i) QTest::keyClick(view,Qt::Key_Right);
+        QVERIFY(view->adjusting);
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && view->target().token!=tag && red()==0 && red(.6125)==255,20000);
+        QVERIFY(view->editing() && action("undo")->isEnabled());
+        auto *x=w.findChild<QDoubleSpinBox *>("layerX");
+        QCOMPARE(x->value(),392.);
+        tag=view->target().token;
+        action("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && view->target().token!=tag && red()==255,20000);
+        QVERIFY(!w.isWindowModified());
+        list->setCurrentItem(list->topLevelItem(1));
+        action("editEffects")->trigger();
+        auto field=[&](const QString &key){return w.findChild<QLineEdit *>("field_"+key);};
+        QTRY_VERIFY(field("Bar Count") && field("Bar Count")->isEnabled());
+        const auto initial=field("Bar Count")->text();
+        const auto bounds=field("Lower/Upper Bar Bounds")->text();
+        tag=view->target().token;
+        auto set=[&](const QString &name,const QString &value) {
+            field(name)->setText(value);
+            QTest::keyClick(field(name),Qt::Key_Return);
+        };
+        set("Bar Count","18");
+        set("Bar Count","24");
+        set("Lower/Upper Bar Bounds","0.45 0.9");
+        QVERIFY(view->adjusting);
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && view->target().token!=tag && red()==255,20000);
+        QTRY_VERIFY(field("Bar Count") && field("Bar Count")->text()=="24");
+        QCOMPARE(field("Lower/Upper Bar Bounds")->text(),QString("0.45 0.9"));
+        tag=view->target().token;
+        action("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(ready() && view->target().token!=tag && red()==255,20000);
+        QTRY_VERIFY(field("Bar Count") && field("Bar Count")->text()==initial);
+        QCOMPARE(field("Lower/Upper Bar Bounds")->text(),bounds);
+        QVERIFY(!w.isWindowModified());
+        list->setCurrentItem(list->topLevelItem(0));
+        QTest::keyClick(view,Qt::Key_Right);
+        QVERIFY(view->adjusting);
+        const auto output=dir.filePath("adjusted.pkg");
+        w.savePackage(output);
+        QVERIFY(!QFile::exists(output));
+        w.stopNative();
+        QVERIFY(w.isWindowModified());
+        QVERIFY(!w.close());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(),12000);
+        QCOMPARE(x->value(),321.);
+        w.savePackage(output);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy() && QFile::exists(output),10000);
+        scene::Document reopened(output);
+        QCOMPARE(Layout::from(reopened).at(1).pose.origin.x(),321.);
+        QCOMPARE(Layout::from(doc).at(1).pose.origin.x(),320.);
     }
 
     void componentEdit_data() { nativePreview_data(); }

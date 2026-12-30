@@ -104,6 +104,10 @@ QJsonArray definitions(bool mcp)
         {{"id",id}},{"id"});
     add("effect_update","Set effect visibility and/or parameters and shader options on one pass (default 0).",
         {{"id",id},{"index",index},{"pass",index},{"parameters",parameters},{"combos",parameters},{"visible",boolean}},{"id","index"});
+    const QJsonObject step{{"type","object"},{"required",QJsonArray{"index"}},{"additionalProperties",false},
+        {"properties",QJsonObject{{"index",index},{"pass",index},{"parameters",parameters},{"combos",parameters},{"visible",boolean}}}};
+    add("effect_batch","Apply 1 to 256 ordered pass updates on a layer as one undo step and one live refresh.",
+        {{"id",id},{"steps",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",256},{"items",step}}}},{"id","steps"});
     add("effect_move","Move the effect at index to a zero-based destination.",
         {{"id",id},{"index",index},{"to",index}},{"id","index","to"});
     add("effect_remove","Remove an effect instance. Keep all assets.",{{"id",id},{"index",index}},{"id","index"});
@@ -625,6 +629,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
         const auto revision = m_doc->revision();
+        const auto assets=m_doc->assetVersion();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
         if (name=="media_replace" || name=="asset_restore") {
@@ -670,7 +675,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                 result=scene::addComponent(*m_doc,path(args.value("root").toString()),args.value("name").toString());
                 select(result.value("id").toInteger());
             } else if (component) {
-                if (name=="particle_update") scene::updateParticle(*m_doc,*id,args.value("parameters").toObject());
+                if (name=="effect_batch") scene::editEffects(*m_doc,*id,args.value("steps").toArray());
+                else if (name=="particle_update") scene::updateParticle(*m_doc,*id,args.value("parameters").toObject());
                 else if (name=="component_follow") scene::followCursor(*m_doc,*id,args.value("enabled").toBool());
                 else {
                     auto options=args;
@@ -687,8 +693,12 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (m_doc->revision() != revision) {
             // Resource paths can be reused after undo. Drop headers and pixels
             // together, keeping the user's cache budget for the new archive.
-            m_renderer = std::make_unique<Renderer>(*m_doc);
-            m_renderer->textures.setLimit(int(budget));
+            if (assets!=m_doc->assetVersion()) {
+                auto fresh=std::make_unique<Renderer>(*m_doc);
+                fresh->assetRoot=m_renderer->assetRoot;
+                fresh->textures.setLimit(int(budget));
+                m_renderer=std::move(fresh);
+            }
             if (m_selected) {
                 const auto objects = m_doc->get({}, "/objects").toArray();
                 const auto layout=Layout::from(*m_doc);

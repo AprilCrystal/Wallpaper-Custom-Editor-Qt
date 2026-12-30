@@ -7,6 +7,10 @@
 #include <QWidget>
 
 namespace wpe::gui {
+// Isolated Windows regression only. A real host and player are aligned
+// outside the virtual desktop, without focus requests or input injection.
+bool showIsolatedHost(QWidget &host);
+
 // Geometry is always in physical pixels, relative to the Qt client viewport.
 // Never derive the native input position by scaling an already scaled Qt point.
 struct Viewport {
@@ -50,6 +54,10 @@ public:
     QList<QPolygonF> extra;
     std::function<void(QPointF,bool)> pick;
     std::function<void(QPointF)> moveBy;
+    std::function<void(QPointF)> nudgeBy;
+    std::function<void()> nudgeEnd;
+    void previewShift(QPointF offset) { delta=offset; update(); }
+    bool adjusting=false;
     std::function<void()> changed;
     QColor backdrop{32,35,38};
 
@@ -60,6 +68,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
+    void keyReleaseEvent(QKeyEvent *) override;
     void hideEvent(QHideEvent *) override;
     bool nativeEventFilter(const QByteArray &, void *, qintptr *) override;
 

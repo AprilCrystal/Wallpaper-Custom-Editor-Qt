@@ -62,7 +62,8 @@ QLabel *line()
 std::optional<QJsonObject> propertyDialog(QWidget *owner,const QJsonObject &controls,bool playing)
 {
     QDialog d(owner);
-    if (owner->testAttribute(Qt::WA_DontShowOnScreen)) d.setAttribute(Qt::WA_DontShowOnScreen);
+    if (owner->testAttribute(Qt::WA_DontShowOnScreen) || qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1)
+        d.setAttribute(Qt::WA_DontShowOnScreen);
     d.setObjectName("propertyDialog");
     d.setWindowTitle("用户属性 · 工程默认值");
     d.setProperty("authoring",true);

@@ -66,6 +66,10 @@ private:
     bool discardChanges();
     void change(Command command);
     void changeControls(Command command);
+    void scheduleAdjustment(int delayMs);
+    Command takeAdjustment();
+    void cancelAdjustment();
+    void flushAdjustment();
     void updateActions();
     void exportProject(bool savePoint = false);
     void assetReport(scene::ObjectId id);
@@ -112,6 +116,10 @@ private:
     QPushButton *nativeToggle;
     QComboBox *modeSwitch;
     Command pendingEdit;
+    QTimer adjustmentTimer;
+    QJsonArray effectChanges;
+    QPointF shift;
+    QList<qint64> adjustingLayers;
     std::optional<Viewport> resumeView;
     QString activePlayer;
     int savedScale = 100;

@@ -4,6 +4,7 @@ import argparse
 import ctypes
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -66,7 +67,7 @@ def inspect(api, scene):
     return totals
 
 
-def verify(api, pkg, assets, scene, controls):
+def verify(api, pkg, assets, scene, controls, burst=False):
     api("scene_open",input=str(pkg))
     existing=inspect(api,scene)
     fixture(api)
@@ -99,8 +100,14 @@ def verify(api, pkg, assets, scene, controls):
         aligned(api,1)
         api("native_mode",mode="edit")
         begin=time.monotonic()
-        api("effect_update",id=audio,index=0,parameters={"Bar Count":24,"Bar Color":"0.4 0.9 1"},
-            combos={"RESOLUTION":16,"SHAPE":1})
+        if burst:
+            edits=[dict(index=0,parameters={"Bar Count":n}) for n in [16,20,28,26,24]]
+            edits.extend([dict(index=0,parameters={"Bar Color":"0.4 0.9 1"}),
+                          dict(index=0,combos={"RESOLUTION":16,"SHAPE":1})])
+            api("effect_batch",id=audio,steps=edits)
+        else:
+            api("effect_update",id=audio,index=0,parameters={"Bar Count":24,"Bar Color":"0.4 0.9 1"},
+                combos={"RESOLUTION":16,"SHAPE":1})
         _,view=aligned(api,1)
         elapsed=round(1000*(time.monotonic()-begin))
         require(view["mode"]=="edit" and api("native_status")["windowName"]!=start["windowName"],"missing live refresh")
@@ -135,6 +142,8 @@ def main():
     parser.add_argument("--player", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--samples", nargs="+")
+    parser.add_argument("--batch",action="store_true",help="Seven pass changes in one undoable update")
+    parser.add_argument("--isolated",action="store_true",help="Keep the Qt host and native viewport outside the desktop")
     parser.add_argument("--assets", type=Path, required=True)
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
@@ -149,12 +158,15 @@ def main():
     packages = sorted(source.glob("*/scene.pkg"))
     require(len(packages)==len(refs)==len(baseline)==31, "unexpected sample set")
     ctypes.windll.kernel32.SetErrorMode(0x8003)
+    if args.isolated:os.environ['WPE_TEST_UNATTENDED']='1'
+    phase=13 if args.batch or args.isolated else 10
     records = {}
     signature = digest(exe).hex()
     helper = digest(exe.with_name("wpe-capture.exe")).hex()
     if report.exists():
         old = json.loads(report.read_bytes())
-        require(old.get("phase")==10 and old.get("exeSha256")==signature and old.get("captureSha256")==helper, "different build or report")
+        require(old.get("phase")==phase and old.get("burst",False)==args.batch and old.get("isolated",False)==args.isolated
+                and old.get("exeSha256")==signature and old.get("captureSha256")==helper, "different build or report")
         records.update(old["packages"])
     with ExitStack() as stack:
         tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=report.parent)))
@@ -170,13 +182,13 @@ def main():
             raw = meta.read_bytes()
             controls = json.loads(raw)["general"]["properties"]
             scene,images,texts=read_scene(path)
-            (cli,lat1),(mcp,lat2) = [verify(api,path,assets,scene,controls) for api in apis]
+            (cli,lat1),(mcp,lat2) = [verify(api,path,assets,scene,controls,args.batch) for api in apis]
             require(digest(apis[0].root/"components.pkg")==digest(apis[1].root/"components.pkg"), "different package bytes")
             unchanged,native=check_assets(path,apis[0].root/"components.pkg",assets)
             for api in apis: (api.root/"components.pkg").unlink()
             require(cli==mcp and original==digest(path) and raw==meta.read_bytes(),"interface or source mismatch")
             records[label]=dict(**cli,originalFiles=unchanged,nativeFiles=native,refreshMs=[lat1,lat2])
-            results = dict(phase=10, exeSha256=signature, captureSha256=helper, samples=len(records), interfaces=["cli","mcp"],
+            results = dict(phase=phase, burst=args.batch, isolated=args.isolated, exeSha256=signature, captureSha256=helper, samples=len(records), interfaces=["cli","mcp"],
                            verifiedFrames=sum(r["matchedFrames"] for r in records.values())*2, packages=records)
             with tempfile.NamedTemporaryFile(dir=report.parent, delete=False) as f:
                 f.write((json.dumps(results,indent=2)+"\n").encode())

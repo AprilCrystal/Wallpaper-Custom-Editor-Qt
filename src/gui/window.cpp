@@ -238,6 +238,14 @@ Window::Window(QString style, QString mode)
     effectsPanel->add=[this]{ chooseEffect(); };
     effectsPanel->submit=[this](const QString &op,const QJsonObject &args){
         if (!selected || selected!=requestedStack || !effectsPanel->isEnabled()) return;
+        if (op=="effect_update" && nativeMode && liveSurface->editing() && !stopping && !m_busy) {
+            adjustingLayers={*selected};
+            effectChanges.append(args);
+            scheduleAdjustment(200);
+            if (effectChanges.size()>=256) flushAdjustment();
+            return;
+        }
+        if (liveSurface->adjusting) { flushAdjustment(); return; }
         if (op=="paint_mask") {
             auto request=args;
             request.insert("id",*selected);
@@ -261,6 +269,16 @@ Window::Window(QString style, QString mode)
     layout->addWidget(canvas, 1);
     liveSurface = new LiveSurface;
     liveSurface->changed = [this] { nativeStatus(); };
+    adjustmentTimer.setSingleShot(true);
+    connect(&adjustmentTimer,&QTimer::timeout,this,&Window::flushAdjustment);
+    liveSurface->nudgeBy=[this](QPointF amount) {
+        if (!nativeMode || !selected || m_busy || stopping || !liveSurface->editing() || !effectChanges.isEmpty()) return;
+        adjustingLayers=canvas->group;
+        shift+=amount;
+        liveSurface->previewShift(shift);
+        scheduleAdjustment(750); // Watchdog in case focus leaves before key release.
+    };
+    liveSurface->nudgeEnd=[this] { if (effectChanges.isEmpty()) adjustmentTimer.start(155); };
     liveSurface->pick = [this](QPointF point,bool toggle) {
         auto hit=canvas->sceneLayout().pickLive(point,liveSurface->currentFrame());
         if (!toggle && !hit.matched) hit.id=canvas->sceneLayout().selectedGroup(hit.id,selected);
@@ -385,6 +403,7 @@ Window::Window(QString style, QString mode)
         status->setText(message);
     });
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (liveSurface->adjusting) { cancelAdjustment(); return; }
         if (nativeMode && liveSurface->cancelGesture()) return;
         if (nativeMode) { stopNative(); return; }
         if (canvas->cancel()) return;
@@ -566,6 +585,7 @@ void Window::menus()
     exportAction = file->addAction(tr("导出项目…"), QKeySequence("Ctrl+Shift+E"), this, [this]{ exportProject(); });
     exportAction->setObjectName("exportProject");
     undoAction = edit->addAction(tr("撤销"), QKeySequence::Undo, this, [this] {
+        if (liveSurface->adjusting) { cancelAdjustment(); return; }
         auto undo=[](scene::Document &doc){doc.undo();};
         if (history.value("undoProperties").toBool()) changeControls(undo);
         else change(undo);
@@ -915,7 +935,7 @@ void Window::showGroup()
 
 void Window::pickLayers(scene::ObjectId hit, bool toggle)
 {
-    if (m_busy || stopping || (nativeMode && !liveSurface->editing())) return;
+    if (m_busy || stopping || liveSurface->adjusting || (nativeMode && !liveSurface->editing())) return;
     auto ids=canvas->group;
     if (toggle && !hit) return;
     if (toggle && ids.contains(*hit)) {
@@ -960,7 +980,7 @@ bool Window::eventFilter(QObject *watched,QEvent *event)
 
 void Window::nativeSelect(scene::ObjectId id)
 {
-    if (!nativeMode || !liveSurface->editing() || stopping) return;
+    if (!nativeMode || !liveSurface->editing() || stopping || liveSurface->adjusting) return;
     selected = id;
     canvas->select(id);
     QSignalBlocker block(layers);
@@ -987,7 +1007,7 @@ void Window::nativeSelect(scene::ObjectId id)
 
 void Window::nativeStatus()
 {
-    if (!nativeMode || stopping || liveFrame.pixels.isNull()) return;
+    if (!nativeMode || stopping || liveFrame.pixels.isNull() || liveSurface->adjusting) return;
     const bool editing = liveSurface->editing();
     const bool aligned = liveSurface->property("nativeAligned").toBool();
     liveFrame.meta.insert("aligned", aligned);
@@ -1052,6 +1072,7 @@ void Window::nextNativeFrame(quint64 ticket)
 void Window::stopNative(const QString &reason)
 {
     if (!nativeMode || stopping) return;
+    if (liveSurface->adjusting) pendingEdit=takeAdjustment();
     stopping = true;
     liveSurface->detach();
     ++serial;
@@ -1608,8 +1629,10 @@ void Window::select(QTreeWidgetItem *item, bool revealInspector)
 
 bool Window::discardChanges()
 {
-    if (exclusive) return false;
-    return (!history.value("dirty").toBool() && !editor->hasDraft()) ||
+    // While closing the player the queued edit has left the viewport but has
+    // not entered the document yet. Do not discard it via a nested close event.
+    if (exclusive || (stopping && pendingEdit)) return false;
+    return (!history.value("dirty").toBool() && !editor->hasDraft() && !liveSurface->adjusting && !pendingEdit) ||
         QMessageBox::warning(this, tr("尚未保存"), tr("要放弃未保存的场景修改吗？"),
                              QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
 }
@@ -1634,6 +1657,49 @@ void Window::arrangeLayers(QString operation)
     change([backend=worker,ids=canvas->group,operation](scene::Document &doc) {
         backend->newSelection=doc.arrange(ids,operation);
     });
+}
+
+void Window::scheduleAdjustment(int delayMs)
+{
+    if (!liveSurface->adjusting) {
+        liveSurface->adjusting=true;
+        updateActions();
+    }
+    adjustmentTimer.start(delayMs);
+    status->setText(effectChanges.isEmpty()
+        ? tr("微调    ΔX %1    ΔY %2    松键后刷新    Esc 取消").arg(shift.x()).arg(shift.y())
+        : tr("已调整 %1 项参数    稍后刷新    Esc 取消").arg(effectChanges.size()));
+}
+
+Window::Command Window::takeAdjustment()
+{
+    adjustmentTimer.stop();
+    liveSurface->adjusting=false;
+    liveSurface->previewShift({});
+    auto ids=std::exchange(adjustingLayers,{});
+    auto steps=std::exchange(effectChanges,{});
+    const auto motion=std::exchange(shift,{});
+    if (ids.isEmpty()) return {};
+    if (!steps.isEmpty()) return [id=ids.first(),steps](scene::Document &doc){scene::editEffects(doc,id,steps);};
+    if (motion.isNull()) return {};
+    return [ids,motion](scene::Document &doc){moveLayers(doc,ids,motion);};
+}
+
+void Window::cancelAdjustment()
+{
+    const bool effect=!effectChanges.isEmpty();
+    takeAdjustment();
+    if (effect) { requestedStack.reset(); refreshEffects(); }
+    updateActions();
+    nativeStatus();
+}
+
+void Window::flushAdjustment()
+{
+    if (!liveSurface->adjusting) return;
+    auto command=takeAdjustment();
+    if (command) change(std::move(command));
+    else {updateActions(); nativeStatus();}
 }
 
 void Window::changeControls(Command command)
@@ -1721,12 +1787,13 @@ void Window::updateActions()
     clearPlayer->setEnabled(!nativeMode && !playerPath.isEmpty());
     clearPlayer->setToolTip(playerPath.toHtmlEscaped());
     const bool liveReady = nativeMode && !m_busy && !stopping && !liveFrame.pixels.isNull();
-    modeSwitch->setEnabled(liveReady && !m_id && m_entry.isEmpty());
+    const bool adjusting=liveSurface->adjusting;
+    modeSwitch->setEnabled(liveReady && !adjusting && !m_id && m_entry.isEmpty());
     modeSwitch->setToolTip((m_id || !m_entry.isEmpty()) ? tr("从整张场景启动预览后可编辑图层") :
         tr("交互操作壁纸，编辑移动图层  F6"));
     if (nativeMode) {
         const bool editReady=liveReady && liveSurface->editing();
-        panel->widget()->setEnabled(editReady);
+        panel->widget()->setEnabled(editReady && !adjusting);
         entries->setEnabled(false);
         all->setEnabled(false);
         tabs->setEnabled(false);
@@ -1735,7 +1802,7 @@ void Window::updateActions()
         all->setEnabled(true);
         tabs->setEnabled(true);
     }
-    const bool allowHistory = ready || (liveReady && liveSurface->editing());
+    const bool allowHistory = ready || (liveReady && liveSurface->editing() && !adjusting);
     propertiesAction->setEnabled(allowHistory && !editor->hasDraft() && !projectControls.isEmpty());
     const bool editable=allowHistory && layer && selected && !editor->hasDraft() && !m_id && m_entry.isEmpty();
     const auto image=layer ? plain(layer->object.value("image")).toString() : QString();
@@ -1750,7 +1817,8 @@ void Window::updateActions()
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     inspectorTabs->setTabEnabled(1,!editor->hasDraft());
-    effectsPanel->setEnabled(editable && !layer->locked && layer->id==*selected && requestedStack==selected &&
+    effectsPanel->setEnabled(((adjusting && !effectChanges.isEmpty() && layer && selected) || editable) &&
+                             !layer->locked && layer->id==*selected && requestedStack==selected &&
                              effectsPanel->property("loaded").toBool());
     for (auto it=layerActions.cbegin();it!=layerActions.cend();++it) {
         auto key=it.key();
@@ -1758,7 +1826,7 @@ void Window::updateActions()
                                && (key!="group" || canvas->group.size()>=2));
     }
     layerActions.value("lock")->setText(layer && layer->locked ? tr("解锁图层") : tr("锁定图层"));
-    undoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canUndo").toBool());
+    undoAction->setEnabled(adjusting || (allowHistory && !editor->hasDraft() && history.value("canUndo").toBool()));
     redoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canRedo").toBool());
     replaceAction->setEnabled(writable && !image.isEmpty() && !image.startsWith("models/util/",Qt::CaseInsensitive)
                               && !layer->object.value("size").isObject());
@@ -1774,7 +1842,7 @@ void Window::updateActions()
     if (m_busy) canvas->cancel();
     canvas->locked = m_busy || nativeMode;
     editor->setEnabled(ready && !(layer && layer->locked));
-    setWindowModified(history.value("dirty").toBool() || editor->hasDraft());
+    setWindowModified(history.value("dirty").toBool() || editor->hasDraft() || adjusting || bool(pendingEdit));
 }
 
 void Window::runJob(std::function<QJsonObject(scene::Document &)> work,
@@ -1812,7 +1880,7 @@ void Window::runJob(std::function<QJsonObject(scene::Document &)> work,
 
 void Window::savePackage(const QString &path)
 {
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || m_busy || nativeMode || stopping || pendingEdit) return;
     status->setText(tr("正在另存场景包…"));
     if (selected && editor->hasDraft()) {
         change([path, id = *selected, text = editor->draft()](scene::Document &doc) {
@@ -2106,12 +2174,13 @@ void Window::load(const QString &path, Command command, Factory create)
                 else {
                     if (command) {
                         const auto revision = worker->doc->revision();
+                        const auto assets=worker->doc->assetVersion();
                         try { command(*worker->doc); }
                         catch (const pkg::Error &e) { reply.editError = QString::fromUtf8(e.what()); }
                         reply.newSelection=std::exchange(worker->newSelection,{});
                         if (worker->doc->revision() != revision) {
                             reply.structural = true;
-                            r.textures.clear();
+                            if (assets!=worker->doc->assetVersion()) r.textures.clear();
                         }
                     }
                     reply.render(*worker->doc, r, report);
