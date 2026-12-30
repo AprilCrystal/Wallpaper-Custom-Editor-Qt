@@ -590,6 +590,8 @@ def rig_requests(work):
         "mesh_layers": request("rig_list"),
         "mesh_info": request("rig_get",id=27),
         "mesh_pose": request("rig_pose",id=27),
+        "mesh_sheet": request("rig_preview",id=27,texture=False,width=300,height=200,metadataOnly=True),
+        "reject_mesh_weights": request("rig_preview",id=27,texture=False,weights=True,metadataOnly=True),
         "mesh_draft": request("rig_mesh",id=27,steps=change),
         "reject_mesh_index": request("rig_mesh",id=27,start=4),
         "reject_mesh_stale": request("rig_edit",id=27,steps=change,expected="stale"),
@@ -603,6 +605,7 @@ def rig_requests(work):
 
 
 def check_authoring(results, png_hash):
+    assert results["mesh_sheet"]["renderWidth"]==300 and not results["mesh_sheet"]["texture"]
     assert results["mesh_info"]==results["mesh_reverted"]
     assert results["mesh_pose"]["bones"]==[] and results["mesh_layers"]["layers"][0]["vertices"]==3
     assert results["mesh_before"]["vertices"][2]["position"]==[5,5,0]
@@ -770,7 +773,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 130
+    assert len(advertised) == len(tools) == 131
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]

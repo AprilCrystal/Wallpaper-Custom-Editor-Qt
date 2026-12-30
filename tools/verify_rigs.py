@@ -182,6 +182,18 @@ def corpus(api, source, assets):
                 offsets = geometry(api, data, before, stats), motions(api, data, before, stats)
                 touched[file] = offsets
                 stats["models"] += 1
+                shot = dict(id=oid, root=str(assets), width=480, height=320, metadataOnly=True)
+                ref = api("rig_preview", **shot)
+                require(ref["texture"] and ref["renderWidth"] == 480 and ref["renderHeight"] == 320, "UV sheet")
+                stats["textureSheets"] += 1
+                if before["bones"]:
+                    tint = api("rig_preview", **shot, weights=True, bone=0)
+                    require(tint["rgbaSha256"] != ref["rgbaSha256"], "invisible weights")
+                    stats["weightSheets"] += 1
+                if before["clips"]:
+                    clip = before["clips"][0]
+                    api("rig_preview", **shot, clip=clip["id"], frame=clip["lastFrame"]//2, theme="light")
+                    stats["motionSheets"] += 1
             else:
                 stats["shared"] += 1
             start, pose = touched[file]

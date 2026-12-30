@@ -76,7 +76,7 @@ with os.add_dll_directory(str(root)):
                     "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
                     "script_list", "script_targets", "script_get", "script_edit", "script_check", "script_find",
                     "script_complete", "script_templates", "script_watchpoints", "script_watch", "native_spectrum", "audio_list", "audio_bind",
-                    "rig_list", "rig_get", "rig_pose", "rig_mesh", "rig_edit",
+                    "rig_list", "rig_get", "rig_pose", "rig_mesh", "rig_edit", "rig_preview",
                     "timeline_list", "timeline_targets", "timeline_get", "timeline_sample", "timeline_edit", "timeline_seek",
                     "property_list", "property_values", "property_targets", "property_bind",
                     "property_condition", "property_plan", "property_design", "camera_edit", "scene_projection", "video_import",

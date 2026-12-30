@@ -8,6 +8,7 @@
 #include "preview/media.h"
 #include <QScopedValueRollback>
 #include "gui/window.h"
+#include "gui/rigcanvas.h"
 #include "scene/assets.h"
 #include "scene/authoring.h"
 #include "scene/typography.h"
@@ -134,6 +135,20 @@ QJsonArray definitions(bool mcp)
     rigArgs.insert("frame",index);
     add("rig_pose","Read a motion frame including local transforms and hierarchy joint positions. "
         "Omit clip for bind pose. Excludes runtime mixing, constraints and scripts.",rigArgs,{"id"});
+    auto rigImage=rigArgs;
+    rigImage.insert("vertex",index);
+    rigImage.insert("bone",index);
+    for (auto field : {"wire","texture","metadataOnly","weights","joints"}) rigImage.insert(field,boolean);
+    for (auto field : {"width","height"})
+        rigImage.insert(field,QJsonObject{{"type","integer"},{"minimum",96},{"maximum",4096}});
+    rigImage.insert("output",file);
+    rigImage.insert("theme",QJsonObject{{"type","string"},{"enum",QJsonArray{"dark","light"}}});
+    rigImage.insert("zoom",between(.05,64));
+    rigImage.insert("panX",coord);
+    rigImage.insert("panY",coord);
+    add("rig_preview","Render the static pose sheet with base texture UVs, wireframe, skeleton, optional "
+        "weights for one bone, draft steps and pan/zoom. Runtime mixing and scripts require the native player.",
+        rigImage,{"id"});
     rigArgs.insert("start",index);
     rigArgs.insert("triangleStart",index);
     rigArgs.insert("limit",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",2048}});
@@ -1166,6 +1181,12 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                 painter.end();
                 preview.pixels=overlay;
             }
+        } else if (name=="rig_preview") {
+            auto draft=scene::rig::Draft::open(*m_doc,*id,m_renderer->assetRoot);
+            if (args.contains("steps")) draft.apply(args.value("steps").toArray());
+            QImage texture;
+            if (args.value("texture").toBool(true)) texture=m_renderer->layer(*id,2048).pixels;
+            preview=gui::rigPreview(draft,texture,args);
         } else if (name=="timeline_seek") {
             if (m_surface || m_mask) throw Error("Finish interactive playback or masking before seeking a track");
             const auto player=playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
