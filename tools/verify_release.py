@@ -84,7 +84,7 @@ with os.add_dll_directory(str(root)):
                     "scene_new", "image_import", "effect_list", "effect_add", "component_list", "component_add",
                     "particle_templates", "particle_get", "particle_fields", "particle_edit",
                     "component_follow", "particle_update", "effect_stack", "effect_update", "effect_move",
-                    "effect_remove", "effect_mask", "mask_open", "mask_stroke", "mask_preview",
+                    "effect_program", "effect_build", "effect_remove", "effect_mask", "mask_open", "mask_stroke", "mask_preview",
                     "mask_undo", "mask_redo", "mask_apply", "mask_cancel", "native_check"}
         check(required <= {t["name"] for t in specs}, "Missing project or native preview tools")
         rejected = subprocess.run([release / "wpe-capture.exe"], capture_output=True, env=env, cwd=temp,

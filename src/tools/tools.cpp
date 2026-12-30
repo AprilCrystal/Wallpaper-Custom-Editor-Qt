@@ -12,6 +12,7 @@
 #include "scene/authoring.h"
 #include "scene/typography.h"
 #include "scene/effects.h"
+#include "scene/effectprogram.h"
 #include "scene/components.h"
 #include "scene/particles.h"
 #include "scene/audio.h"
@@ -99,6 +100,19 @@ QJsonArray definitions(bool mcp)
                       "Supply parameter overrides as a JSON object using the template's keys.",
         {{"id", id}, {"root", file}, {"name", file}, {"parameters", parameters}}, {"id", "root", "name"});
     const QJsonObject index{{"type","integer"},{"minimum",0},{"maximum",2147483647}};
+    add("effect_program","Read a WPE custom effect and its revision, or omit index for a new program, presets and available project textures.",
+        {{"id",id},{"index",index}},{"id"});
+    const QJsonObject programStage{{"type","object"},{"additionalProperties",false},
+        {"required",QJsonArray{"key","inputs","scale","vertex","fragment"}},
+        {"properties",QJsonObject{{"key",file},{"scale",QJsonObject{{"type","integer"},{"enum",QJsonArray{1,2,4,8}}}},
+            {"inputs",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",4},{"items",file}}},
+            {"vertex",file},{"fragment",file}}}};
+    const QJsonObject programSpec{{"type","object"},{"additionalProperties",false},{"required",QJsonArray{"name","passes"}},
+        {"properties",QJsonObject{{"name",file},{"passes",QJsonObject{{"type","array"},{"items",programStage},{"minItems",1},{"maxItems",8}}}}}};
+    add("effect_build","Write an undoable custom shader chain or validateOnly without running code. Set vertex to auto to project only the final pass. Inputs: last, source, earlier key or tex:materials/name.tex (secondary slots). "
+        "Supply index and expected from effect_program to edit. A live preview executes shaders and needs trusted=true.",
+        {{"id",id},{"index",index},{"expected",file},{"validateOnly",boolean},{"trusted",boolean},{"program",programSpec}},
+        {"id","program"});
     add("component_list","Inspect available particle, cursor and audio templates.",{{"root",file}},{"root"});
     add("component_add","Append and select a native component by catalog name.",{{"root",file},{"name",file}},{"root","name"});
     add("particle_update","Edit native particle instance overrides, keeping bindings.",
@@ -879,6 +893,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     }
     if (name=="scene_projection")
         return projectDefaults(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString()).report;
+    if (name=="effect_program") return scene::program::inspect(*m_doc,*id,args.value("index").toInt(-1));
+    if (name=="effect_build" && args.value("validateOnly").toBool())
+        return scene::program::build(*m_doc,*id,args.value("program").toObject(),args.value("index").toInt(-1),
+                                     args.value("expected").toString(),true);
     if (name=="effect_stack") return m_renderer->effectStack(*id);
     if (name=="font_list") return scene::fontList(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString());
     const bool design=name=="text_create" || name=="text_style" || name=="solid_create" ||
@@ -893,7 +911,13 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const auto assets=m_doc->assetVersion();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
-        if (name=="particle_edit") {
+        if (name=="effect_build") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            if (m_surface && !args.value("trusted").toBool()) throw Error("Only preview trusted shader code");
+            result=scene::program::build(*m_doc,*id,args.value("program").toObject(),
+                                         args.value("index").toInt(-1),args.value("expected").toString());
+            select(id);
+        } else if (name=="particle_edit") {
             if (m_mask) throw Error("Finish the mask draft first");
             const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
             result=scene::particles::edit(*m_doc,*id,root,args.value("steps").toArray(),args.value("expected").toString());

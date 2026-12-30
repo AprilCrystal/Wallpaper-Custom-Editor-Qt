@@ -299,6 +299,9 @@ def authoring_requests(work):
         'uniform float g_X; // {"material":"speedx","label":"X speed","default":0.2,"range":[-2,2]}\n')
     fresh = dict(title="测试作品", width=64, height=48, background="#2468AC")
     effect = dict(root="authoring/assets", id=1, name="scroll")
+    shader=dict(name="Probe",passes=[dict(key="one",inputs=["last"],scale=1,
+        vertex="attribute vec3 a_Position; void main(){gl_Position=vec4(a_Position,1.0);}",
+        fragment="uniform sampler2D g_Texture0; void main(){gl_FragColor=texSample2D(g_Texture0,vec2(0.5,0.5));}")])
     return {
         "close_before_create": request("scene_close"),
         "templates": request("effect_list", root="authoring/assets"),
@@ -335,6 +338,14 @@ def authoring_requests(work):
         "still_selected": request("canvas_state"),
         "unchanged_cache": request("cache_status"),
         "clear_selection": request("canvas_select"),
+        "custom_program": request("effect_program",id=1),
+        "custom_check": request("effect_build",id=1,program=shader,validateOnly=True),
+        "reject_custom_key": request("effect_build",id=1,program=dict(shader,unused="")),
+        "reject_custom_slot": request("effect_build",id=1,program=dict(shader,passes=[dict(shader["passes"][0],inputs=["bad"])])),
+        "custom_write": request("effect_build",id=1,program=shader),
+        "custom_get": request("effect_program",id=1,index=0),
+        "reject_custom_stale": request("effect_build",id=1,index=0,program=shader,expected="old"),
+        "custom_undo": request("scene_undo"),
         "added_effect": request("effect_add", parameters={"speedx": 0.3}, **effect),
         "effect_state": request("canvas_state"),
         "effect_cache": request("cache_status"),
@@ -558,6 +569,11 @@ def authoring_requests(work):
 
 
 def check_authoring(results, png_hash):
+    assert results["custom_program"]["editable"]==[] and len(results["custom_program"]["textures"])==1
+    assert not results["custom_check"]["changed"] and results["custom_write"]["changed"]
+    assert results["custom_check"]["file"]==results["custom_write"]["file"]
+    assert results["custom_write"]["expected"]==results["custom_get"]["expected"]
+    assert results["custom_get"]["program"]["name"]=="Probe" and results["custom_undo"]["undoCount"]==1
     assert results["new_source"]["previousModel"] == results["old_source"]["value"]["image"]
     assert results["old_source"] == results["restored_source"]
     assert results["before_batch"]==results["after_bad_batch"] and results["batch"]["changed"]
@@ -715,7 +731,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 123
+    assert len(advertised) == len(tools) == 125
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]
