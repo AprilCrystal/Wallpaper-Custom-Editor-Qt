@@ -103,6 +103,12 @@ def verify_small(args):
         api("effect_add",id=1,name="tint",root=str(args.assets),parameters={"alpha":.5})
         api("canvas_transform",id=1,x=150,y=100,rotation=21,scaleX=.4,scaleY=.3)
         before=api("scene_get",id=1)["value"]
+        api("rig_create",id=1,recipe={"bones":[{"x":0,"y":0}]})
+        rig=api("rig_get",id=1)
+        api("media_replace",id=1,path=str(movie),fail=True)
+        require(api("rig_get",id=1)==rig,"rejected video removed mesh")
+        api("scene_undo")
+        require(api("scene_get",id=1)["value"]==before,"rejected video changed history")
         clip=api("media_replace",id=1,path=str(movie))
         require(api("scene_get",id=1)["value"]=={**before,"image":clip["model"],"size":"640 360"},"video metadata loss")
         api("scene_save",output="video.pkg")
@@ -159,7 +165,9 @@ def offline(args):
                 counts.update({"createdToReplace":1})
             old=api("scene_get",id=eligible)["value"]
             result=api("media_replace",id=eligible,path="mark.png")
-            new={**old,"image":result["model"],"size":"78 46"}
+            new={**old,"image":result["model"]}
+            if not result.get("preservedRig"):
+                new["size"]="78 46"
             require(api("scene_get",id=eligible)["value"]==new,"layer data changed")
             api("scene_undo")
             require(api("scene_get",id=eligible)["value"]==old,"source undo failed")

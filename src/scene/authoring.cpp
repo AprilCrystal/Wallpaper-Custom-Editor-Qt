@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "authoring.h"
 #include "assets.h"
+#include "rig.h"
 
 #include <QColor>
 #include <QFileInfo>
@@ -151,8 +152,8 @@ QString replacementTarget(Document &doc,qint64 id)
     const auto obj=doc.get(id,"").toObject();
     const auto value=obj.value("image");
     const auto path=value.isObject() ? value.toObject().value("value").toString() : value.toString();
-    if (path.isEmpty() || path.startsWith("models/util/",Qt::CaseInsensitive) || obj.value("size").isObject())
-        throw pkg::Error("Expected a replaceable image layer with unbound size");
+    if (path.isEmpty() || path.startsWith("models/util/",Qt::CaseInsensitive))
+        throw pkg::Error("Expected a replaceable image layer");
     return path;
 }
 
@@ -183,7 +184,13 @@ void assignVisual(Document &doc,ObjectId replace,const QJsonObject &layer,
         return;
     }
     // Never mutate a model or material shared by another layer.
-    replacementTarget(doc,*replace);
+    const auto previous=replacementTarget(doc,*replace);
+    const auto target=doc.get(*replace,"").toObject();
+    if (rig::referencesMesh(doc,previous))
+        throw pkg::Error("无法用视频替换已有网格的图片，请将视频导入为新图层。");
+    if (!target.value("animationlayers").toArray().isEmpty())
+        throw pkg::Error("无法确认此图层的动画网格。请检查骨骼资源后再替换素材。");
+    if (target.value("size").isObject()) throw pkg::Error("Expected an image layer with unbound size");
     doc.design(*replace,{{"image",layer.value("image")},{"size",layer.value("size")}},files,streams);
 }
 
@@ -194,6 +201,7 @@ QJsonObject importImage(Document &doc, const QString &path, const QString &name,
         throw pkg::Error("Invalid layer name");
     const auto id = replace ? *replace : nextObjectId(doc);
     const auto image = readImage(path);
+    if (replace && rig::referencesMesh(doc,replacementTarget(doc,id))) return rig::retexture(doc,id,image);
     const auto w = image.width(), h = image.height();
     const auto projection = doc.get({}, "").toObject().value("general").toObject()
                                 .value("orthogonalprojection").toObject();

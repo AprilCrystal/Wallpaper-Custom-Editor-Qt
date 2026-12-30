@@ -50,7 +50,7 @@ def steps(i):
     return data
 
 
-def prepare(api, assets):
+def prepare(api, assets, replace=False):
     api("scene_new",title="Grid",width=WIDTH,height=HEIGHT,background="#000000",discard=True)
     image = np.array(COLORS, dtype=np.uint8).reshape(2,2,3).repeat(60,axis=0).repeat(80,axis=1)
     Image.fromarray(image).save(api.root/"blocks.png")
@@ -71,6 +71,21 @@ def prepare(api, assets):
         require(api("rig_source",id=i)==before,"undo did not restore source")
         api("scene_redo")
         require(api("rig_get",id=i)["sha256"]==result["sha256"],"redo lost model")
+    if replace:
+        for i,(w,h) in enumerate([(80,60),(320,240),(160,120)],1):
+            old = api("rig_get",id=i)
+            tile = np.roll(np.array(COLORS,dtype=np.uint8),1,axis=0).reshape(2,2,3)
+            Image.fromarray(tile.repeat(h//2,axis=0).repeat(w//2,axis=1)).save(api.root/"colour.png")
+            info = api("media_replace",id=i,path="colour.png")
+            require(info["preservedRig"] and [info["width"],info["height"]]==[w,h],"mesh replacement")
+            require(api("scene_get",id=i)["value"]["size"]=="160 120","replacement changed mesh bounds")
+            new = api("rig_get",id=i)
+            require(all(old[k]==new[k] for k in ("instances","clips","bones","triangles","vertices")),
+                    "lost motion or weights")
+            api("scene_undo")
+            require(api("rig_get",id=i)==old,"undo changed original")
+            api("scene_redo")
+            require(api("rig_get",id=i)==new,"redo mismatch")
     api("project_export",output="grid",preview=False)
     file = api.root/"grid/scene.pkg"
     api("scene_open",input="grid/project.json",discard=True)
@@ -107,7 +122,8 @@ def prepare(api, assets):
     return sha256(file.read_bytes()).hexdigest()
 
 
-def measure(api):
+def measure(api, replace=False):
+    expected_colors = np.roll(COLORS,1,axis=0) if replace else COLORS
     points, moved, faces = reference()
     # mask() in the shared reference routine uses a fixed X offset of 374.
     bind = mask(points-[214,0],faces)
@@ -124,7 +140,7 @@ def measure(api):
             if min(left.sum(),mid.sum(),right.sum()) < 100:
                 continue
             delta = center(right)-center(bind)
-            color = np.abs(img[centers[:,1],centers[:,0]].astype(float)-COLORS).max()
+            color = np.abs(img[centers[:,1],centers[:,0]].astype(float)-expected_colors).max()
             samples.append((time.perf_counter(),score(left,bind),score(mid,tip),
                             score(right,np.roll(bind,round(delta[0]),axis=1)),delta,float(color)))
             if samples[-1][0]-samples[0][0]>=3.5 and len(samples)>=30:
@@ -146,6 +162,7 @@ if __name__ == "__main__":
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--player",type=Path)
     parser.add_argument("--mode",choices=["cli","mcp","both"],default="both")
+    parser.add_argument("--replace", action="store_true")
     args = parser.parse_args()
     ctypes.windll.kernel32.SetErrorMode(0x8003)
     os.environ["WPE_TEST_UNATTENDED"] = "1"
@@ -155,9 +172,9 @@ if __name__ == "__main__":
             with ExitStack() as stack:
                 api = Session(stack,args.exe.resolve(),args.player.resolve() if args.player else None,
                               args.assets.resolve(),Path(folder)/mode,mode=="mcp")
-                result = dict(sha256=prepare(api,args.assets.resolve()))
+                result = dict(sha256=prepare(api,args.assets.resolve(),args.replace))
                 if args.player:
-                    result.update(measure(api))
+                    result.update(measure(api,args.replace))
                 results[mode] = result
                 print(mode,result,flush=True)
                 args.report.write_text(json.dumps(results,indent=2)+"\n",encoding="utf-8")

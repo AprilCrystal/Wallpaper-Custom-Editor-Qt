@@ -254,6 +254,55 @@ Obj saveDraft(Document &doc,Draft &draft,bool geometryChanged,bool changed,bool 
 }
 } // namespace
 
+bool referencesMesh(Document &doc,const QString &image)
+{
+    for (const auto &e : doc.assets().entries())
+        if (e.path.compare(image,Qt::CaseInsensitive)==0)
+            return json::object(doc.assets().readEntry(e.path,2*1024*1024),e.path).contains("puppet");
+    return image.startsWith("models/wpe_rigs/",Qt::CaseInsensitive);
+}
+
+Obj retexture(Document &doc,qint64 id,const QImage &image)
+{
+    ensure(!doc.locked(id),"图层已锁定，请先解锁。");
+    auto draft=Draft::open(doc,id);
+    QString original;
+    for (const auto &entry : doc.assets().entries())
+        if (entry.path.compare(draft.model.material,Qt::CaseInsensitive)==0) original=entry.path;
+    ensure(!original.isEmpty(),"请先将网格使用的材质放入工程。");
+    auto material=doc.assets().readEntry(original,2*1024*1024);
+    const auto passes=json::object(material,original).value("passes").toArray();
+    ensure(passes.size()==1,"骨骼换图需要单一的图片材质通道。");
+    const auto pass=passes.first().toObject();
+    const auto shader=plain(pass.value("shader"));
+    const auto textures=pass.value("textures").toArray();
+    ensure((shader=="genericimage4" || shader=="genericimage3" || shader=="genericimage2") &&
+           textures.size()==1 && !plain(textures.first()).isEmpty(),"骨骼换图需要原生普通图片材质。");
+    const auto paths=visualPaths(doc,"wpe_rigs/base_",id);
+    auto revise=[](QByteArray &bytes,QStringList path,const QJsonValue &field,const QString &value) {
+        if (field.isObject()) path.append("value");
+        const auto patch=json::replacement(bytes,path,value);
+        bytes.replace(patch.offset,patch.before.size(),patch.after);
+        ensure(json::at(json::object(bytes,"rig texture"),path)==value,"Ambiguous puppet material override");
+    };
+    revise(material,{"passes","0","textures","0"},textures.first(),paths.stem);
+    auto desc=draft.descriptor;
+    revise(desc,{"material"},json::object(desc,draft.image).value("material"),paths.material);
+    draft.model.setMaterial(paths.material);
+    const auto binary="models/wpe_rigs/"+hash(draft.model.bytes).left(32)+".mdl";
+    desc=pointTo(desc,binary);
+    const auto model="models/wpe_rigs/"+hash(desc).left(32)+".json";
+    Files files{{paths.texture,maskTexture(image)},{paths.material,material},
+                {binary,draft.model.bytes},{model,desc}};
+    uniqueFiles(doc,files);
+    const int w=image.width(),h=image.height();
+    // The player keeps the mesh in its bind coordinates even for a smaller
+    // replacement. Keep the editor's box and any authored size binding too.
+    doc.design(id,{{"image",model}},files);
+    return {{"id",id},{"texture",paths.texture},{"material",paths.material},{"model",model},
+            {"width",w},{"height",h},{"puppet",binary},{"preservedRig",true}};
+}
+
 Obj edit(Document &doc,qint64 id,const QString &root,const Arr &steps,const QString &expected,bool validateOnly)
 {
     auto draft=Draft::open(doc,id,root);

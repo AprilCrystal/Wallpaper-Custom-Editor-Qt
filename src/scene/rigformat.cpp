@@ -431,6 +431,27 @@ void Model::setSample(const Clip &motion,int bone,int frame,const Values &values
     for (int k=0;k<9;++k) put(bytes,offset+4*k,values[k]);
 }
 
+void Model::setMaterial(const QString &path)
+{
+    check(path.startsWith("materials/") && path.endsWith(".json") &&
+          path.isValidUtf16() && !path.contains(QChar::Null) && path.toUtf8().size()<=4096,
+          "invalid material name");
+    const auto old=material.toUtf8(),name=path.toUtf8();
+    if (old==name) return;
+    // Version stamp, flags, one skin, one mesh. Preserve everything from
+    // the original NUL through the end, except the absolute section ends.
+    constexpr int offset=9+3*4;
+    check(bytes.mid(offset,old.size())==old && bytes.at(offset+old.size())=='\0',"material offset");
+    auto next=bytes;
+    for (int field : std::as_const(endFields)) {
+        const auto adjusted=qint64(word(bytes,field))+name.size()-old.size();
+        check(adjusted>0 && adjusted<=MaxBytes,"material too long for model");
+        qToLittleEndian<quint32>(adjusted,next.data()+field);
+    }
+    next.replace(offset,old.size(),name);
+    *this=read(next);
+}
+
 void Model::setFps(const Clip &motion,float fps)
 {
     put(bytes,motion.fpsOffset,fps);

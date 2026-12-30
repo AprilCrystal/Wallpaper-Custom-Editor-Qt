@@ -61,6 +61,7 @@ struct Model {
     float fps(const Clip &motion) const;
     Values sample(const Clip &motion,int bone,int frame) const;
     Pose pose(int clipId=-1,int frame=0) const;
+    void setMaterial(const QString &path);
     void moveVertex(int index,float x,float y);
     void assign(int index,const std::array<int,4> &bones,const std::array<float,4> &weights);
     void moveBind(int bone,float x,float y,bool follow);

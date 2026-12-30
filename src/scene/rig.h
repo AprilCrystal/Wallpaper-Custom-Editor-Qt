@@ -2,6 +2,7 @@
 #pragma once
 #include "document.h"
 #include "rigformat.h"
+#include <QImage>
 
 namespace wpe::scene::rig {
 
@@ -23,6 +24,8 @@ struct Draft {
 };
 
 QJsonObject list(Document &doc,const QString &root={});
+bool referencesMesh(Document &doc,const QString &image);
+QJsonObject retexture(Document &doc,qint64 id,const QImage &image);
 QJsonObject edit(Document &doc,qint64 id,const QString &root,const QJsonArray &steps,
                  const QString &expected={},bool validateOnly=false);
 

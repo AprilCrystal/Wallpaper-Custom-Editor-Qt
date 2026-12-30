@@ -899,7 +899,7 @@ void Window::menus()
         if (!file.isEmpty()) replaceMediaFile(file);
     });
     replaceAction->setObjectName("replaceMedia");
-    replaceAction->setToolTip(tr("仅替换当前图层。沿用原变换和效果，宽高采用新素材的像素尺寸。"));
+    replaceAction->setToolTip(tr("仅替换当前图层。保留变换和效果，骨骼网格换图保留权重与动作。"));
     layers->addAction(replaceAction);
     assetAction = assets->addAction(tr("查看场景资产…"), this, [this] { assetReport({}); });
     assetAction->setObjectName("sceneAssets");
