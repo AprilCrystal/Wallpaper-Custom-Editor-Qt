@@ -14,6 +14,7 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw
 from verify_live import Session, require, verify_png
+from verify_wallpaper_recovery import restore_fixture
 
 SIZE = (640, 360)
 COLORS = [(23, 81, 162), (28, 143, 91), (201, 80, 30), (120, 30, 184)]
@@ -47,7 +48,7 @@ def read_frame(image):
     return idx, round(float(diff[idx]), 2), x, int(mask.sum())
 
 
-def prepare(api, exe):
+def prepare(api, exe, restore=False):
     clip = api.root/"control.mp4"
     fixture(exe.parent, clip)
     begin = api("wallpaper_open", input=clip.name)
@@ -58,6 +59,8 @@ def prepare(api, exe):
     cut = api("wallpaper_trim", inMs=1000, outMs=3000, audioTrack=-1)
     info = cut["video"]
     require(info["samples"] == 48 and info["durationMs"] == 2000 and info["audioTracks"] == 0, "bad edit")
+    if restore:
+        restore_fixture(api, "video")
     api("wallpaper_save", output="video")
     api("wallpaper_close")
     opened = api("wallpaper_open", input="video/project.json")
@@ -141,6 +144,7 @@ if __name__ == "__main__":
     for key in ("exe","assets","report"):
         parser.add_argument("--"+key,type=Path,required=True)
     parser.add_argument("--player", type=Path)
+    parser.add_argument("--restore", action="store_true", help="Restore a checkpoint before exporting the control")
     parser.add_argument("--mode", choices=["both","cli","mcp"], default="both")
     args = parser.parse_args()
     os.environ["WPE_TEST_UNATTENDED"]="1"
@@ -151,7 +155,7 @@ if __name__ == "__main__":
             with ExitStack() as stack:
                 api = Session(stack,args.exe.resolve(),args.player.resolve() if args.player else None,
                               args.assets.resolve(),Path(folder)/mode,mode=="mcp")
-                result = {"sha256": prepare(api, args.exe.resolve())}
+                result = {"sha256": prepare(api, args.exe.resolve(), args.restore), "restored": args.restore}
                 if args.player:
                     result.update(measure(api, result["sha256"]))
                 results[mode]=result

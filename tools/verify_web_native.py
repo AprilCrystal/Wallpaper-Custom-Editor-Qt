@@ -13,6 +13,7 @@ import time
 import numpy as np
 from PIL import Image
 from verify_live import Session, require, verify_png
+from verify_wallpaper_recovery import restore_fixture
 
 SIZE = (640, 360)
 HTML = """<!DOCTYPE html>
@@ -52,12 +53,14 @@ def fingerprint(path):
     return digest.hexdigest()
 
 
-def prepare(api):
+def prepare(api, restore=False):
     api("web_new", title="WPE Web local reference")
     for path, text in (("index.html", HTML), ("style.css", CSS), ("main.js", JS)):
         page = api("web_source", path=path)
         api("web_edit", path=path, expectedHash=page["sha256"], start=0, length=page["length"], text=text)
     api("wallpaper_update", values={"schemecolor": "0.2 0.8 0.4"})
+    if restore:
+        restore_fixture(api, "web")
     api("wallpaper_save", output="web")
     api("wallpaper_close")
     state = api("wallpaper_open", type="web", input="web/project.json")
@@ -145,6 +148,7 @@ if __name__ == "__main__":
     for key in ("exe","assets","report"):
         parser.add_argument("--"+key,type=Path,required=True)
     parser.add_argument("--player", type=Path)
+    parser.add_argument("--restore", action="store_true", help="Restore a checkpoint before exporting the control")
     parser.add_argument("--mode", choices=["both","cli","mcp"], default="both")
     args = parser.parse_args()
     os.environ["WPE_TEST_UNATTENDED"]="1"
@@ -155,7 +159,7 @@ if __name__ == "__main__":
             with ExitStack() as stack:
                 api = Session(stack,args.exe.resolve(),args.player.resolve() if args.player else None,
                               args.assets.resolve(),Path(folder)/mode,mode=="mcp")
-                result = {"sha256": prepare(api)}
+                result = {"sha256": prepare(api, args.restore), "restored": args.restore}
                 if args.player:
                     result.update(measure(api, result["sha256"]))
                 results[mode]=result
