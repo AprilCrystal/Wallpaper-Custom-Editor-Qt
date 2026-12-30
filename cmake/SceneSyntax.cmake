@@ -24,11 +24,23 @@ wpe_syntax_source(tree-sitter-javascript-0.25.0 tree-sitter-javascript
     44c892e0be055ac465d5eeddae6d3e194424e7de
     a13fa28148e41bb939b2c2b8cd73c4b4295273b70cbac55a7a589020f52b9611)
 
+wpe_syntax_source(tree-sitter-html-0.23.2 tree-sitter-html
+    5a5ca8551a179998360b4a4ca2c0f366a35acc03
+    5a198c1bb13ad848ccf2b91dca3d8ac39af63f4da98ad4814b8e27107889eb94)
+wpe_syntax_source(tree-sitter-css-0.23.2 tree-sitter-css
+    c0d581e32d183a536731ed6c3a72758b27e20411
+    1c0806226b445b89e2a880408a007178622bcdae846e340d566bcd97ea4ff7ca)
+
 set(ts "${tree-sitter_SOURCE_DIR}/lib")
 set(js "${tree-sitter-javascript_SOURCE_DIR}/src")
-add_library(wpe_syntax STATIC "${ts}/src/lib.c" "${js}/parser.c" "${js}/scanner.c")
+set(html "${tree-sitter-html_SOURCE_DIR}/src")
+set(css "${tree-sitter-css_SOURCE_DIR}/src")
+add_library(wpe_syntax STATIC "${ts}/src/lib.c" "${js}/parser.c" "${js}/scanner.c"
+    "${html}/parser.c" "${html}/scanner.c" "${css}/parser.c" "${css}/scanner.c")
 target_include_directories(wpe_syntax PUBLIC "${ts}/include" PRIVATE "${ts}/src" "${js}")
 set_target_properties(wpe_syntax PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 install(FILES "${tree-sitter_SOURCE_DIR}/LICENSE" DESTINATION licenses/tree-sitter)
 install(FILES "${ts}/src/unicode/LICENSE" DESTINATION licenses/tree-sitter/unicode)
 install(FILES "${tree-sitter-javascript_SOURCE_DIR}/LICENSE" DESTINATION licenses/tree-sitter-javascript)
+install(FILES "${tree-sitter-html_SOURCE_DIR}/LICENSE" DESTINATION licenses/tree-sitter-html)
+install(FILES "${tree-sitter-css_SOURCE_DIR}/LICENSE" DESTINATION licenses/tree-sitter-css)

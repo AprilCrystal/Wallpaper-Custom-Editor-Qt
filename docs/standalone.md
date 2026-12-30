@@ -46,3 +46,20 @@
 - `tests/tst_standalone.cpp` 使用 25 fps 的自建运动图形，检查非关键帧剪切的首、中、末帧，双轨选择、静音、取消、替换和撤销。覆盖 BOM、CRLF、转义重名键、中文子目录、越界路径、损坏或缺失封面、保存失败与源目录防覆盖。
 - `tools/verify_standalone.py` 用各自独立的 CLI/MCP 根目录复测 15 个实际工程，原始 MP4 合计 4,173,223,534 字节。8 个 GIF、7 个 JPG，11 个项目各有一条 AAC 音轨，4 个没有音轨。逐一对照原片字节和封面、首尾取帧、元数据修改、300–1300 毫秒静音裁切、撤销重做、新目录保存和重开后的帧摘要。15 个片段实测均长 1,000 毫秒。最后一次取帧请求的回退最大为 42 毫秒。
 - `tools/verify_standalone_native.py` 使用本地生成的 640 × 360、24 fps、四段背景色的无声片。导出的两秒选区只应出现源视频 24–71 帧。根据标记亮度测形状，另测背景 RGB 和标记中心，核对捕获帧和导出 PNG。开发构建 CLI 与 MCP 串行采集 238 帧，两者都到达两端位置，未出现被裁去的背景色。测点最大通道差 1，形心最大误差 0.14 px。连续两次循环起点相隔 2,083–2,097 毫秒，存在播放及采样开销。此结果只适用于该试片，未证明无缝循环、音视频同步、HDR 或所有显卡解码表现。
+
+### 解压版复验
+
+独立目录 `wpe-tools-0.19.0-Windows-AMD64`，压缩包 69,323,687 字节，SHA-256 为 `5C74AD1138EB250C5A5366E1CACE0BDC8662911E9F58D736047F12EC3BD4EB69`。本机 13 组 CTest 通过，解压后 140 个文件、33 个 DLL。系统 PATH 下验证程序启动、三种主题、37 项 Qt 界面测试和 155 个 CLI/MCP 工具。
+
+独立目录的原生验证采集 CLI 121 帧、MCP 123 帧，源片位置范围都在 24–71 帧，两端均被捕获。最大标记中心误差 0.14 像素，背景色测点最大单通道差 1，循环起点间隔 2,080–2,097 毫秒。Qt 工作室深色和经典浅色窗口另用 25 fps 的日落视频，静音截取第 1–3 秒，在各 53 次画面采样中，标记中心横坐标分别为 99.97–195.95 和 97.98–195.94，符合预设运动范围。两套截图已展示，用户视觉反馈待确认。
+
+## 0.19.1 Web 工程研究与验收设计
+
+| 参考 | 采用的做法 |
+| --- | --- |
+| [VS Code HTML Language Service，htmlLinks.ts 110–162](https://github.com/microsoft/vscode-html-languageservice/blob/32ce75993faf735514647fe5bc4ae8491fbb259e/src/services/htmlLinks.ts#L110-L162)，MIT | 解析标签和实际路径属性，定位到源码，区分 base、资源引用与页面锚点。 |
+| [VS Code CSS Language Service，cssNavigation.ts 125–165](https://github.com/microsoft/vscode-css-languageservice/blob/3ea99471871322807a77aba16921342aabd0fe46/src/services/cssNavigation.ts#L125-L165)，MIT | 先提取引用，再根据样式表位置解释相对地址。识别内嵌数据和外部 URL，扫描不访问网络。 |
+| [HTML 文档基址](https://html.spec.whatwg.org/multipage/urls-and-fetching.html#document-base-urls)与 [CSS 相对 URL](https://www.w3.org/TR/css-values-4/#relative-urls) | 区分 HTML、内嵌样式和独立样式表。路径只与本次工作副本内的文件名比较，绝不依靠外部文件是否存在来消除告警。 |
+| [Tree-sitter HTML 0.23.2](https://github.com/tree-sitter/tree-sitter-html/blob/5a5ca8551a179998360b4a4ca2c0f366a35acc03/grammar.js#L62-L137) 与 [CSS 0.23.2](https://github.com/tree-sitter/tree-sitter-css/blob/c0d581e32d183a536731ed6c3a72758b27e20411/grammar.js#L434-L449)，均为 MIT | 复用现有 Tree-sitter 运行库与 JavaScript 语法。编译按提交和 SHA-256 固定的 C 解析器，分别随包保留许可证。不启动语言服务器、网页或 npm 安装脚本。 |
+
+本机样本只有一个 HTML 入口、一个外部样式表、两个独立脚本、GIF 封面及工程描述。其中一份 6,101,680 字节的脚本只有两处 CRLF，最长行超过 610 万字符。普通文件直接打开，超长文本按页查看，修改时保留原 BOM、未编辑换行和原有资源。二进制文件不能作为文本重写。离线检查须分别报告缺失、未知或运行时引用、外链和越界路径。用户显式信任本次预览后，才把单独的副本交给原生播放器。实际工坊 Web 工程只做离线验证。

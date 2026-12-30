@@ -43,7 +43,8 @@ def main():
                  "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md", "phase14.md",
                  "standalone.md", "recovery.md", "verify_portable.ps1", "puppet.md", "particles.md", "effects.md", "audio.md",
                  "scenescript.md", "timeline.md", "licenses/tree-sitter/LICENSE", "licenses/tree-sitter/unicode/LICENSE",
-                 "licenses/tree-sitter-javascript/LICENSE", "licenses/ffmpeg/GPL-3.0-only.txt"):
+                 "licenses/tree-sitter-javascript/LICENSE", "licenses/tree-sitter-html/LICENSE",
+                 "licenses/tree-sitter-css/LICENSE", "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
     check(not any(release.rglob("*.pkg")), "Unexpected input package in release")
