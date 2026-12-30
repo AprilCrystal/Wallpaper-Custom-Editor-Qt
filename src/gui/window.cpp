@@ -14,6 +14,7 @@
 #include "audiodialog.h"
 #include "programdialog.h"
 #include "rigdialog.h"
+#include "rigbuilder.h"
 #include <QMenu>
 #include "scene/effectprogram.h"
 #include "scene/audio.h"
@@ -592,6 +593,10 @@ void Window::menus()
     rigAction->setObjectName("editRig");
     rigAction->setToolTip(tr("编辑所选骨骼图层，或从场景中选择可用模型"));
     layers->addAction(rigAction);
+    newRigAction=layerMenu->addAction(tr("创建骨骼网格…"),QKeySequence("Ctrl+Shift+F11"),this,&Window::newRig);
+    newRigAction->setObjectName("newRig");
+    newRigAction->setToolTip(tr("在当前图片上放置骨骼、分配权重并创建动作"));
+    layers->addAction(newRigAction);
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
     effectAction->setToolTip(tr("选中图片或文本图层后添加 Wallpaper Engine 效果"));
@@ -1975,6 +1980,8 @@ void Window::updateActions()
     timelineAction->setEnabled(scriptAction->isEnabled());
     audioAction->setEnabled(canAdd);
     rigAction->setEnabled(canAdd);
+    newRigAction->setEnabled(canAdd && writable && !image.isEmpty() &&
+        !image.startsWith("models/util/",Qt::CaseInsensitive) && !image.startsWith("models/wpe_rigs/"));
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     particleAction->setEnabled(writable && !m_busy && layer->object.value("particle").isString());
@@ -2327,6 +2334,30 @@ void Window::addComponent()
     } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
 }
 
+void Window::newRig()
+{
+    if (!newRigAction->isEnabled() || !selected || m_busy) return;
+    const auto id=*selected;
+    const quint64 ticket=serial;
+    const bool live=nativeMode;
+    auto source=std::make_shared<scene::rig::Source>();
+    runJob([id,source](scene::Document &doc) {
+        *source=scene::rig::Source::open(doc,id);
+        return QJsonObject{{"name",doc.get(id,"").toObject().value("name")}};
+    },[this,id,ticket,live,source](const QJsonObject &layer) {
+        const auto valid=[&]{
+            return serial==ticket && selected==id && !stopping && nativeMode==live &&
+                   (!live || liveSurface->editing());
+        };
+        if (!valid() || source->locked) return;
+        const auto setup=setupRig(this,*source,layer.value("name").toString(QString::number(id)),theme);
+        if (!setup || !valid()) return;
+        change([id,data=*setup,expected=source->signature](scene::Document &doc) {
+            scene::rig::create(doc,id,data.recipe,data.steps,expected);
+        });
+    });
+}
+
 void Window::showRig()
 {
     if (!rigAction->isEnabled() || m_busy) return;
@@ -2361,7 +2392,7 @@ void Window::showRig()
         }
         if (!choice) {
             if (menu.isEmpty()) {
-                status->setText(tr("场景中未找到带骨骼或变形网格的图层。"));
+                status->setText(tr("场景中未找到网格，选中图片后按 Ctrl+Shift+F11 创建。"));
                 return;
             }
             const auto *target=menu.exec(canvas->mapToGlobal(QPoint(20,28)));

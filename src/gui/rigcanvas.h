@@ -16,12 +16,16 @@ public:
     enum Mode { Bind, Mesh, Paint, Frame, Play };
     RigCanvas(const scene::rig::Draft &draft,const QImage &texture,const Theme &theme);
     std::function<void(int)> chooseBone,chooseVertex;
+    // The setup dialog rebinds a grid as its joints move. Existing puppets
+    // use the ordinary bind operation and keep their authored weights.
+    std::function<void(QPointF)> place;
+    std::function<scene::rig::Draft(const QJsonObject &)> arrange;
     std::function<void(const QJsonObject &)> change;
     std::function<void(const QString &)> report;
     Mode mode=Bind;
     int bone=0,vertex=0,clip=-1,frame=0;
     double radius=32,strength=.35;
-    bool lines=true,surface=true,joints=true,follow=true;
+    bool lines=true,surface=true,joints=true,follow=true,tint=false;
     void fit();
     void refresh();
     void nudge(QPointF delta);

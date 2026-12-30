@@ -36,6 +36,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QTabBar>
 #include <QTabWidget>
@@ -945,6 +946,224 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void rigBuilder_data() { nativePreview_data(); }
+    void rigBuilder()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto player=qEnvironmentVariable("WPE_TEST_GRID_PLAYER");
+        const auto library=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (!library.isEmpty()) QSettings().setValue("assetRoot",library);
+        // A striped windsock with an asymmetric outline makes a UV flip or
+        // lost transparency visible without ever opening a third-party scene.
+        QImage tile(480,224,QImage::Format_RGBA8888);
+        tile.fill(Qt::transparent);
+        {
+            QPainter p(&tile);
+            p.setRenderHint(QPainter::Antialiasing);
+            QPainterPath sleeve;
+            sleeve.moveTo(40,26);
+            sleeve.lineTo(446,70);
+            sleeve.lineTo(446,144);
+            sleeve.lineTo(40,198);
+            sleeve.closeSubpath();
+            p.setClipPath(sleeve);
+            p.fillRect(tile.rect(),QColor(239,228,199));
+            for (int left : {20,134,254,374})
+                p.fillRect(QRect(left,0,64,tile.height()),QColor(208,83,48));
+            p.fillRect(QRect(0,112,480,112),QColor(83,36,14,45));
+            p.setClipping(false);
+            p.setPen(QPen(QColor(52,65,73),5));
+            p.setBrush(QColor(106,124,130));
+            p.drawEllipse(QRect(26,27,34,170));
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(222,215,180));
+            p.drawEllipse(QRect(39,31,8,162));
+        }
+        const auto input=dir.filePath("windsock.png");
+        QVERIFY(tile.save(input));
+        scene::Document doc("Grid",720,420,"#000000");
+        scene::importImage(doc,input,"风向袋");
+        doc.exportProject(dir.filePath("source"),"packed","Grid");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        if (player.isEmpty()) {
+            w.setAttribute(Qt::WA_DontShowOnScreen);
+            w.show();
+        } else {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QVERIFY(gui::showIsolatedHost(w));
+        }
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        auto *build=act("newRig");
+        QVERIFY(build && !build->isEnabled());
+        QCOMPARE(build->shortcut(),QKeySequence("Ctrl+Shift+F11"));
+        w.open(dir.filePath("source/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto *view=static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        auto *base=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        QVERIFY(tree && view && base);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTRY_VERIFY(build->isEnabled());
+        const auto cleanup=qScopeGuard([&]{if (w.nativeActive()) w.stopNative();});
+        auto shape=[](const QImage &image) {
+            double x=0,y=0,n=0;
+            for (int j=0;j<image.height();++j) for (int i=0;i<image.width();++i) {
+                if (image.pixelColor(i,j).red()<=98) continue;
+                x+=i+.5; y+=j+.5; ++n;
+            }
+            return QVector3D(x/qMax(n,1.)/image.width(),y/qMax(n,1.)/image.height(),n/image.width()/image.height());
+        };
+        const auto ref=shape(tile);
+        auto at=[&](int offset) {
+            if (w.busy()) return false;
+            if (player.isEmpty()) return true;
+            if (!w.nativeActive() || w.image().isNull()) return false;
+            const auto v=shape(w.image());
+            return qAbs((v.x()-.5)*720-(ref.x()-.5)*480-offset)<2 &&
+                   qAbs((v.y()-.5)*420-(ref.y()-.5)*224)<2 &&
+                   qAbs(v.z()*720*420-ref.z()*480*224)<650;
+        };
+        if (!player.isEmpty()) {
+            w.startNative(player);
+            QTRY_VERIFY_WITH_TIMEOUT(at(0),24000);
+            w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
+            QTRY_VERIFY(view->editing() && !view->direct());
+            tree->setCurrentItem(tree->topLevelItem(0));
+            QTRY_VERIFY(build->isEnabled());
+        }
+        auto exercise=[&](bool apply) {
+            QTimer timer;
+            bool done=false;
+            connect(&timer,&QTimer::timeout,&w,[&]{
+                auto *d=w.findChild<QDialog *>("rigBuilder");
+                if (!d || !d->isVisible()) return;
+                timer.stop();
+                const auto closer=qScopeGuard([&]{if (d->isVisible()) d->reject();});
+                auto btn=[&](const char *key){return d->findChild<QPushButton *>(key);};
+                auto *board=static_cast<gui::RigCanvas *>(d->findChild<QWidget *>("rigCanvas"));
+                auto *joints=d->findChild<QTreeWidget *>("gridSkeleton");
+                auto *parent=d->findChild<QComboBox *>("gridParent");
+                auto *actions=d->findChild<QComboBox *>("gridMotions");
+                auto *last=d->findChild<QSpinBox *>("gridLast");
+                auto *x=d->findChild<QDoubleSpinBox *>("gridX");
+                auto *y=d->findChild<QDoubleSpinBox *>("gridY");
+                QVERIFY(board && joints && actions && parent && last && x && y);
+                QCOMPARE(joints->topLevelItemCount(),1);
+                QCOMPARE(joints->topLevelItem(0)->childCount(),1);
+                QVERIFY(!btn("gridUndo")->isEnabled());
+                QCOMPARE(board->bone,1);
+                QCOMPARE(x->value(),120.);
+                if (!apply) {
+                    x->setValue(-85);
+                    const auto joint=board->jointPoint(1);
+                    auto send=[&](QEvent::Type kind,QPointF pos,Qt::MouseButton b,Qt::MouseButtons buttons) {
+                        QMouseEvent event(kind,pos,board->mapToGlobal(pos),b,buttons,Qt::NoModifier);
+                        QApplication::sendEvent(board,&event);
+                    };
+                    send(QEvent::MouseButtonPress,joint,Qt::LeftButton,Qt::LeftButton);
+                    send(QEvent::MouseMove,joint+QPointF(35,-8),Qt::NoButton,Qt::LeftButton);
+                    send(QEvent::MouseButtonRelease,joint+QPointF(35,-8),Qt::LeftButton,Qt::NoButton);
+                    QVERIFY(QLineF(board->jointPoint(1),joint+QPointF(35,-8)).length()<.1);
+                    QVERIFY(x->value()>-85 && y->value()>0);
+                    const auto p=board->rect().center()+QPoint(70,0);
+                    send(QEvent::MouseButtonPress,p,Qt::LeftButton,Qt::LeftButton);
+                    send(QEvent::MouseButtonRelease,p,Qt::LeftButton,Qt::NoButton);
+                    QCOMPARE(board->bone,2);
+                    QCOMPARE(parent->currentData().toInt(),1);
+                    parent->setCurrentIndex(0);
+                    QCOMPARE(joints->topLevelItem(0)->childCount(),2);
+                    btn("gridUndo")->click();
+                    QCOMPARE(parent->currentData().toInt(),1);
+                    btn("gridRedo")->click();
+                    QCOMPARE(parent->currentData().toInt(),0);
+                    btn("gridUndo")->click();
+                    btn("gridAdd")->click();
+                    QCOMPARE(board->bone,3);
+                    x->setValue(196);
+                    y->setValue(4);
+                    joints->setCurrentItem(joints->topLevelItem(0)->child(0));
+                    btn("gridRemove")->click();
+                    QCOMPARE(joints->topLevelItem(0)->childCount(),1);
+                    QCOMPARE(joints->topLevelItem(0)->child(0)->childCount(),1);
+                    btn("gridUndo")->click();
+                    btn("gridAddMotion")->click();
+                    QCOMPARE(actions->count(),2);
+                    btn("gridRemoveMotion")->click();
+                    QCOMPARE(actions->count(),1);
+                    last->setValue(72);
+                    auto *entry=d->findChild<QLineEdit *>("gridMotionName");
+                    entry->setText("迎风摆动");
+                    QTest::keyClick(entry,Qt::Key_Return);
+                    QCOMPARE(actions->currentText(),"迎风摆动");
+                    if (player.isEmpty()) capture(*d,"grid-build-"+suffix);
+                    d->findChild<QCheckBox *>("gridHeat")->click();
+                    if (player.isEmpty()) capture(*d,"grid-weight-"+suffix);
+                    btn("gridCancel")->click();
+                } else {
+                    last->setValue(2);
+                    bool changed=false;
+                    QTimer::singleShot(80,d,[&]{
+                        auto *nested=d->findChild<QDialog *>("rigDialog");
+                        QVERIFY(nested);
+                        const auto close=qScopeGuard([&]{if(nested->isVisible()) nested->reject();});
+                        auto *frames=nested->findChild<QSpinBox *>("rigFrameNo");
+                        auto *pose=nested->findChild<QDoubleSpinBox *>("rigPose_x");
+                        auto *bones=nested->findChild<QTreeWidget *>("rigBones");
+                        QVERIFY(frames && pose && bones);
+                        bones->setCurrentItem(bones->topLevelItem(0));
+                        nested->findChild<QPushButton *>("rigFrame")->click();
+                        QCOMPARE(frames->maximum(),2);
+                        for (int i=0;i<=2;++i) {
+                            frames->setValue(i);
+                            QCOMPARE(pose->value(),-120.);
+                            pose->setValue(-88);
+                        }
+                        nested->findChild<QPushButton *>("rigApply")->click();
+                        changed=true;
+                    });
+                    btn("gridAdjust")->click();
+                    QVERIFY(changed && !d->isVisible());
+                }
+                done=true;
+            });
+            timer.start(55);
+            build->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(done,15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),20000);
+        };
+        exercise(false);
+        QVERIFY(!w.isWindowModified());
+        QTRY_VERIFY_WITH_TIMEOUT(at(0),20000);
+        exercise(true);
+        QTRY_VERIFY_WITH_TIMEOUT(at(32),24000);
+        QVERIFY(w.isWindowModified());
+        QTRY_VERIFY(!build->isEnabled());
+        if (player.isEmpty()) {
+            QVERIFY(base->selection()->object.value("image").toString().startsWith("models/wpe_rigs/"));
+            QCOMPARE(base->selection()->object.value("animationlayers").toArray().size(),1);
+        }
+        act("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(at(0),24000);
+        QTRY_VERIFY(build->isEnabled());
+        QVERIFY(!w.isWindowModified());
+        act("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(at(32),24000);
+        QTRY_VERIFY(!build->isEnabled());
+        if (w.nativeActive()) {
+            w.stopNative();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(),18000);
+        }
     }
 
     void rigEditor_data() { nativePreview_data(); }

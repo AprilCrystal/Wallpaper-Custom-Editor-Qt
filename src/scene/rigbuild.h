@@ -15,6 +15,7 @@ struct Source {
     QImage pixels;
     static Source open(Document &doc,qint64 id);
     QJsonObject info() const;
+    static void validateRecipe(const QJsonObject &recipe);
     Draft build(const QJsonObject &recipe) const;
 };
 

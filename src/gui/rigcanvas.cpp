@@ -297,11 +297,15 @@ void RigCanvas::render()
 {
     auto next=current;
     try {
-        if (dragging && down!=mouse) next.apply({transform(mouse-down)});
+        if (dragging && down!=mouse) {
+            const auto step=transform(mouse-down);
+            if (arrange) next=arrange(step);
+            else next.apply({step});
+        }
         Sheet state;
         state.bone=bone;
         state.dots=mode==Mesh;
-        state.weights=mode==Paint;
+        state.weights=tint || mode==Paint;
         state.vertex=mode==Mesh || mode==Paint ? vertex : -1;
         state.wire=lines;
         state.joints=joints;
@@ -423,7 +427,10 @@ void RigCanvas::mousePressEvent(QMouseEvent *e)
             const double d=QLineF(mouse,points.at(i)).length();
             if (d<best) { best=d;pick=i; }
         }
-        if (pick<0) return;
+        if (pick<0) {
+            if (place) place(view.inverted().map(mouse));
+            return;
+        }
         if (mesh) chooseVertex(pick);
         else chooseBone(pick);
         dragging=true;

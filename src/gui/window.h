@@ -59,6 +59,7 @@ private:
     void createScene();
     void chooseEffect();
     void showRig();
+    void newRig();
     void showProgram(bool create);
     void addComponent();
     void showParticleEditor();
@@ -142,7 +143,7 @@ private:
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;
     QWidget *propertyPage;
-    QAction *componentAction, *particleAction, *rigAction, *stackAction, *styleAction, *replaceAction;
+    QAction *componentAction, *particleAction, *rigAction, *newRigAction, *stackAction, *styleAction, *replaceAction;
     QList<QAction *> createLayerActions;
     QPushButton *createLayerButton;
     scene::ObjectId requestedStack;

@@ -333,6 +333,11 @@ Obj Source::info() const
             {"storageHeight",storage.height()},{"signature",signature}};
 }
 
+void Source::validateRecipe(const Obj &recipe)
+{
+    settings(recipe);
+}
+
 Draft Source::build(const Obj &recipe) const
 {
     auto plan=settings(recipe);
