@@ -1,6 +1,6 @@
-# WPE Tools 0.15.1 · CLI 和 MCP
+# WPE Tools 0.16.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **116 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **120 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -60,6 +60,25 @@ CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` �
 `scene_preview`、`ui_preview` 和 `layer_preview` 可传 `root` 指定本次读取模型、材质、贴图与字体的本机资产目录。先查工程，同名包内资源损坏时保留错误。传给 `scene_open.input` 的 MP4 或独立 Video 工程会创建按视频编码尺寸设置的新 Scene。结果的 `videoLayer` 给出图层 ID、尺寸、资源名和字节数。单独导入到已有场景用 `video_import`。视频层沿用 `layer_preview.timeMs`、画布变换、效果和原生预览命令，`scene_preview.videoLayers` 标识当前绘制的视频层。转换失败保留原工程和历史。
 
 设置 `scene_preview` 的 `projectDefaults=true` 可对照工程默认属性投影，返回 `projection`，普通预览和编辑保持保存坐标。场景返回 `fontSources`，单层文本返回 `fontSource` 和 `fontFamily`。静态场景和单层预览的 `issueSummary.errors` 单独计数，`info` 按主题汇总对象编号。逐项记录保留在 `issues` 中，`severity` 区分 error 和 info。
+
+## 编辑原生粒子
+
+工作室和经典布局在选中粒子层后按 `Ctrl+F10`。工具会话可用下面的顺序从空白场景编辑。将 `assets` 换成手动指定的资产根。MCP 会话需要允许访问该目录。示例按本机基础模板的顺序设置寿命，其他模板先从 `particle_get` 确认行号。
+
+```jsonl
+{"name":"scene_new","arguments":{"title":"光点","width":1280,"height":720,"background":"#0a1122"}}
+{"name":"component_add","arguments":{"root":"assets","name":"particle-basic"}}
+{"name":"particle_templates","arguments":{"root":"assets"}}
+{"name":"particle_get","arguments":{"id":1,"root":"assets"}}
+{"name":"particle_fields","arguments":{"id":1,"root":"assets","section":"emitter","index":0}}
+{"name":"particle_edit","arguments":{"id":1,"root":"assets","steps":[{"op":"set","section":"emitter","index":0,"values":{"rate":14,"controlpoint":1}},{"op":"set","section":"initializer","index":0,"values":{"min":1.2,"max":2.4}},{"op":"set","section":"controlpoint","index":1,"values":{"offset":"120 24 0"}},{"op":"set","section":"instance","values":{"size":0.7}}]}}
+{"name":"asset_check","arguments":{"root":"assets"}}
+{"name":"project_export","arguments":{"output":"lights","preview":false}}
+```
+
+`node` 留空表示根，`"0/1"` 指第一个子系统的第二个子系统。实例 `instance` 和系统 `system` 不传 `index`。其他分类 `emitter`、`initializer`、`operator`、`renderer`、`controlpoint` 和 `children` 用从零开始的行号。控制点 0 只读。查询 `particle_fields` 获取实际类型、数值范围、可写标志和绑定。
+
+`set` 修改 `values`。前四种元素列表支持 `add`、`replace`（从 `particle_templates` 选择同类 `name`）、`move`（指定 `to`）、`remove` 和 `duplicate`。渲染器至多新增一项，已有渲染器可替换，不能复制。预演时使用与提交相同的资产目录和 `steps`。在 `particle_edit.expected` 传入原始 `signature` 可防止过期提交。预演中显示的是源文件名、源哈希和原始依赖检查，提交才会生成新文件。详见[粒子系统](particles.md)。
 
 ## 添加音频条和遮罩
 
@@ -199,12 +218,16 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
 
-### 组件与效果栈（9 个）
+### 组件与效果栈（13 个）
 
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
 | `component_list` | root | 无需文档，返回本机可导入的 `components`，包括名称、类型、标题和文件数 |
-| `component_add` | root, name | 追加并选中组件，返回 `id`、`name`、`addedFiles`。从列表取名，例如 `snow/1`、`interactive/0`、`cursor-follow`、`audio-bars` |
+| `component_add` | root, name | 追加并选中组件，返回 `id`、`name`、`addedFiles`。从列表取名，例如 `snow/1`、`interactive/0`、`cursor-follow`、`audio-bars`、`particle-basic` |
+| `particle_templates` | root | 列出能从指定资产目录添加的独立元素模板及其来源 |
+| `particle_get` | id, root?, steps? | 读取图层内全部子系统路径、实例和原生依赖，按可选步骤预演 |
+| `particle_fields` | id, section, index?, node?, root?, steps? | 查询指定行的参数类型、存档值与可编辑性 |
+| `particle_edit` | id, steps, root?, expected? | 提交 1–512 步，返回图层、是否变更、新引用和新增文件数 |
 | `particle_update` | id, parameters | 设置单个粒子层的实例参数。size、speed、count、rate、lifetime 取 0–10，alpha 取 0–1，colorn 为三个 0–1 值组成的空格分隔字符串 |
 | `component_follow` | id, enabled | 在无位置绑定的根图层开启鼠标位置脚本，或关闭 WPE 创建的跟随绑定 |
 | `effect_stack` | id | 返回 effects、particle、follow、canFollow 和工程内遮罩 textures。sources 列出底图和效果输入，effect 为 -1 表示底图。查看 passes 下的 parameters、bindings、ranges、combos、options、masks |
