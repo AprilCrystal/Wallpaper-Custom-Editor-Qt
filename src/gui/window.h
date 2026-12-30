@@ -133,7 +133,7 @@ private:
     scene::ObjectId m_id, selected;
     QHash<qint64, QTreeWidgetItem *> layerItems;
     QJsonObject history, projectControls, sceneRoot;
-    QAction *propertiesAction, *designAction, *bindingAction, *scriptAction;
+    QAction *propertiesAction, *designAction, *bindingAction, *scriptAction, *timelineAction;
     Inspector *editor;
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;

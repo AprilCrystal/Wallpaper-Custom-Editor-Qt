@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "gui/timelineview.h"
 #include "gui/canvas.h"
 #include "gui/livesurface.h"
 #include "scene/authoring.h"
@@ -914,6 +915,207 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void timelineEditor_data() { nativePreview_data(); }
+    void timelineEditor()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        QSettings().setValue("assetRoot",qEnvironmentVariable("WPE_TEST_ASSETS"));
+        const auto player=qEnvironmentVariable("WPE_TEST_TIMELINE");
+        if (!player.isEmpty()) {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QSettings().setValue("nativePlayer",player);
+        }
+        scene::Document doc("Night",640,360,"#172234");
+        doc.appendLayer({{"name","远处的云层"},{"id",1},{"origin","92 180 0"},{"size","56 24"},
+                         {"color","0.22 0.74 0.92"},{"alpha",.88},{"image","models/util/solidlayer.json"},{"solid",true}}, {});
+        auto create=[](QString path) {
+            return QJsonObject{{"op","create"},{"id",1},{"path",path},{"mode","mirror"},{"length",60},{"fps",30}};
+        };
+        auto key=[](QString path,int axis,int f,double v) {
+            return QJsonObject{{"op","key"},{"id",1},{"path",path},{"channel",axis},
+                               {"frame",f},{"value",v},{"interpolation","smooth"}};
+        };
+        auto mid=key("/origin",0,30,326);
+        mid.insert("interpolation","custom");
+        mid.insert("front",QJsonObject{{"x",.9},{"y",54}});
+        mid.insert("back",QJsonObject{{"x",-.75},{"y",-54}});
+        QVERIFY(doc.editTimeline({create("/origin"),create("/alpha"),key("/origin",0,0,92),key("/origin",0,12,137),
+            mid,key("/origin",0,45,415),key("/origin",0,60,548),key("/origin",1,20,222),key("/origin",1,40,136),
+            key("/origin",1,60,180),key("/alpha",0,15,.58),key("/alpha",0,35,1),key("/alpha",0,60,.88)}));
+        const auto file=dir.filePath("scene.pkg");
+        doc.save(file);
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1230,760);
+        w.show();
+        auto act=[&](const char *name){return w.findChild<QAction *>(name);};
+        QVERIFY(act("editTimeline") && !act("editTimeline")->isEnabled());
+        w.open(file);
+        QTRY_VERIFY(!w.busy());
+        auto *layers=w.findChild<QTreeWidget *>("layers");
+        auto *canvas=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        QVERIFY(layers && canvas);
+        layers->setCurrentItem(layers->topLevelItem(0));
+        QTRY_VERIFY(canvas->selection() && act("editTimeline")->isEnabled());
+        QCOMPARE(act("editTimeline")->shortcut(),QKeySequence("F10"));
+        const auto before=canvas->selection()->object;
+        bool finished=false;
+        QTimer::singleShot(90,&w,[&]{
+            auto *d=w.findChild<QDialog *>("timelineDialog");
+            QVERIFY(d);
+            auto closeEditor=qScopeGuard([&]{if (d->isVisible() && !w.busy()) d->done(QDialog::Rejected);});
+            QTimer::singleShot(60000,d,[d]{d->reject();});
+            auto *v=static_cast<gui::TimelineView *>(d->findChild<QWidget *>("timelineView"));
+            auto *f=d->findChild<QDoubleSpinBox *>("timelineFrame");
+            auto *value=d->findChild<QDoubleSpinBox *>("timelineValue");
+            auto *tabs=d->findChild<QTabWidget *>("timelineTabs");
+            auto *curve=d->findChild<QComboBox *>("timelineCurve");
+            auto button=[&](const char *s){return d->findChild<QPushButton *>(s);};
+            QVERIFY(v && f && value && tabs && curve && button("timelineApply"));
+            QCOMPARE(v->property("channels").toInt(),4);
+            QCOMPARE(v->current().path,"/origin");
+            f->setValue(30);
+            QCOMPARE(value->value(),326.);
+            QCOMPARE(curve->currentData().toString(),"custom");
+            QVERIFY(!button("timelineApply")->isEnabled());
+            capture(*d,"timeline-"+suffix);
+            auto mouse=[&](QEvent::Type type,QPointF pos,Qt::KeyboardModifiers mods=Qt::NoModifier) {
+                QMouseEvent ev(type,pos,v->mapToGlobal(pos),type==QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                               type==QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,mods);
+                QApplication::sendEvent(v,&ev);
+            };
+            auto drag=[&](QPointF a,QPointF b,Qt::KeyboardModifiers mods=Qt::NoModifier) {
+                mouse(QEvent::MouseButtonPress,a,mods);
+                if (a!=b) mouse(QEvent::MouseMove,b,mods);
+                mouse(QEvent::MouseButtonRelease,b,mods);
+            };
+            auto at=v->keyPosition(0,30);
+            drag(at,v->keyPosition(0,33));
+            QCOMPARE(v->time(),33.);
+            QCOMPARE(value->value(),326.);
+            QVERIFY(button("timelineApply")->isEnabled());
+            button("timelineUndo")->click();
+            QCOMPARE(v->time(),30.);
+            button("timelineRedo")->click();
+            QCOMPARE(v->time(),33.);
+            button("timelineUndo")->click();
+            auto out=v->handlePosition(30,true);
+            QVERIFY(!out.isNull());
+            drag(out,out+QPointF(0,-12));
+            QVERIFY(d->findChild<QDoubleSpinBox *>("timelineOutY")->value()>54);
+            button("timelineUndo")->click();
+            drag(v->keyPosition(0,12),v->keyPosition(0,12));
+            drag(v->keyPosition(1,20),v->keyPosition(1,20),Qt::ControlModifier);
+            QCOMPARE(v->selection().size(),2);
+            QTest::keyClick(v,Qt::Key_Right);
+            QCOMPARE(v->selection().size(),2);
+            QVERIFY(v->selection().contains({0,13}) && v->selection().contains({1,21}));
+            button("timelineUndo")->click();
+            QVERIFY(v->selection().contains({0,12}) && v->selection().contains({1,20}));
+            button("timelineRedo")->click();
+            QVERIFY(v->selection().contains({0,13}) && v->selection().contains({1,21}));
+            button("timelineUndo")->click();
+            drag(v->keyPosition(0,30),v->keyPosition(0,30));
+            v->copySelection();
+            f->setValue(36);
+            v->pasteSelection();
+            QCOMPARE(v->currentKey()["value"].toDouble(),326.);
+            v->removeSelection();
+            QVERIFY(v->currentKey().isEmpty());
+            f->setValue(30);
+            value->setValue(352);
+            button("timelineWrite")->click();
+            QCOMPARE(v->currentKey()["value"].toDouble(),352.);
+            f->setValue(15.25);
+            QVERIFY(!button("timelineWrite")->isEnabled());
+            f->setValue(30);
+            const auto x=v->keyPosition(0,30).x();
+            v->magnify(1.2,x);
+            QVERIFY(qAbs(v->keyPosition(0,30).x()-x)<.01);
+            v->fit();
+            tabs->setCurrentIndex(1);
+            auto *mode=d->findChild<QComboBox *>("timelineMode");
+            mode->setCurrentIndex(mode->findData("single"));
+            button("timelineOptions")->click();
+            QCOMPARE(mode->currentData().toString(),"single");
+            capture(*d,"timeline-options-"+suffix);
+            button("timelineUndo")->click();
+            QCOMPARE(mode->currentData().toString(),"mirror");
+            auto *available=d->findChild<QComboBox *>("timelineTarget");
+            available->setCurrentIndex(available->findData("/scale"));
+            button("timelineAdd")->click();
+            QCOMPARE(v->current().path,"/scale");
+            tabs->setCurrentIndex(1);
+            auto *parent=d->findChild<QComboBox *>("timelineParent");
+            parent->setCurrentIndex(parent->findData("/origin"));
+            button("timelineOptions")->click();
+            QVERIFY(v->current().linked);
+            button("timelineUndo")->click();
+            QVERIFY(!v->current().linked);
+            button("timelineUndo")->click();
+            QCOMPARE(v->current().path,"/origin");
+            tabs->setCurrentIndex(2);
+            f->setValue(30);
+            QVERIFY(!button("timelineSeek")->isEnabled());
+            auto *trust=d->findChild<QCheckBox *>("timelineTrust");
+            if (!player.isEmpty()) {
+                QVERIFY(trust->isEnabled());
+                trust->setChecked(true);
+                auto *state=d->findChild<QLabel *>("timelineNativeInfo");
+                auto *image=d->findChild<QLabel *>("timelinePicture");
+                for (const auto &target : {std::pair{30.,352.},std::pair{12.,137.}}) {
+                    f->setValue(target.first);
+                    QVERIFY(button("timelineSeek")->isEnabled());
+                    button("timelineSeek")->click();
+                    QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
+                    QVERIFY2(!image->pixmap().isNull(),qPrintable(state->text()));
+                    const auto shot=image->pixmap().toImage();
+                    qint64 sum=0,count=0;
+                    for (int y=0;y<shot.height();++y) for (int x=0;x<shot.width();++x)
+                        if (qBlue(shot.pixel(x,y))>105) {sum+=(2*x+1); ++count;}
+                    QVERIFY(count>5);
+                    QVERIFY(qAbs(double(sum)*320/count/shot.width()-target.second)<2);
+                    if (target.first==12.) QVERIFY(state->text().contains("复用"));
+                }
+                f->setValue(11);
+                QVERIFY(image->pixmap().isNull());
+                f->setValue(12);
+                QVERIFY(!image->pixmap().isNull());
+                capture(*d,"timeline-seek-"+suffix);
+            } else QVERIFY(!trust->isEnabled());
+            finished=true;
+            button("timelineApply")->click();
+            if (!player.isEmpty()) {
+                QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+                QTRY_VERIFY(!d->isVisible());
+            }
+        });
+        act("editTimeline")->trigger();
+        QVERIFY(finished);
+        QTRY_VERIFY(!w.busy());
+        QTRY_VERIFY(canvas->selection() && w.isWindowModified());
+        const auto changed=canvas->selection()->object;
+        const auto anim=changed["origin"].toObject()["animation"].toObject();
+        QCOMPARE(anim["c0"].toArray().at(2).toObject()["value"].toDouble(),352.);
+        QCOMPARE(anim["options"].toObject()["mode"].toString(),"mirror");
+        QVERIFY(!changed.contains("scale"));
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        QCOMPARE(canvas->selection()->object,before);
+        act("redo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(canvas->selection()->object,changed);
     }
 
     void scriptEditor_data() { nativePreview_data(); }

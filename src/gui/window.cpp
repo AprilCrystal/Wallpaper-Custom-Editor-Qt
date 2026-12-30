@@ -9,6 +9,7 @@
 #include "propertydialog.h"
 #include "propertydesign.h"
 #include "scriptdialog.h"
+#include "timelinedialog.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include "exportdialog.h"
@@ -753,6 +754,38 @@ void Window::menus()
     });
     scriptAction->setObjectName("editScript");
     layers->addAction(scriptAction);
+    timelineAction=edit->addAction(tr("时间轴与曲线…"),QKeySequence("F10"),this,[this] {
+        const quint64 ticket=serial;
+        TimelineHost host;
+        if (nativeMode) host.unavailable=tr("请先停止 F5 播放，再从时间轴取帧");
+        else if (playerPath.isEmpty()) host.unavailable=tr("请在主窗口的播放菜单选择 Wallpaper Engine 播放器");
+        host.cancel=[this] {worker->player.cancel();};
+        host.request=[this,ticket,player=playerPath](const QJsonObject &args,TimelineHost::Done done) {
+            if (ticket!=serial || m_busy || nativeMode || m_path.isEmpty() || player.isEmpty()) {
+                done({},tr("场景已更改，或播放器正忙"));
+                return;
+            }
+            auto capture=std::make_shared<Preview>();
+            runJob([this,player,args,capture](scene::Document &doc) {
+                try {
+                    if (!args.isEmpty()) *capture=worker->player.seek(doc,player,args);
+                    else if (worker->player.status().value("timelineSeek").toBool()) worker->player.stop();
+                    return QJsonObject{};
+                } catch (const pkg::Error &e) {
+                    return QJsonObject{{"error",QString::fromUtf8(e.what())}};
+                }
+            },[capture,done](const QJsonObject &reply){done(*capture,reply.value("error").toString());});
+        };
+        try {
+            const auto result=editTimeline(this,sceneRoot,canvas->sceneLayout(),selected,theme,host);
+            if (result && !result->isEmpty() && ticket==serial)
+                change([steps=*result](scene::Document &doc){doc.editTimeline(steps);});
+        } catch (const pkg::Error &e) {
+            status->setText(tr("无法编辑时间轴    ")+QString::fromUtf8(e.what()));
+        }
+    });
+    timelineAction->setObjectName("editTimeline");
+    layers->addAction(timelineAction);
     play->addSeparator();
     playerAction = play->addAction(tr("选择 Wallpaper Engine 播放器…"), this, &Window::choosePlayer);
     clearPlayer = play->addAction(tr("清除播放器路径"), this, [this] {
@@ -1910,6 +1943,7 @@ void Window::updateActions()
     designAction->setEnabled(canAdd);
     bindingAction->setEnabled(writable);
     scriptAction->setEnabled(canAdd && !canvas->sceneLayout().layers.isEmpty());
+    timelineAction->setEnabled(scriptAction->isEnabled());
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     inspectorTabs->setTabEnabled(1,!editor->hasDraft());
