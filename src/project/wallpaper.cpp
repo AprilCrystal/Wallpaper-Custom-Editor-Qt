@@ -251,10 +251,10 @@ QJsonObject Wallpaper::webFiles() const
     return result;
 }
 
-QJsonObject Wallpaper::webPage(const QString &path,int start,int length) const
+QJsonObject Wallpaper::webPage(const QString &path,int start,int length,bool alignStart) const
 {
     requireWeb();
-    return web::page(current.assets,path,start,length);
+    return web::page(current.assets,path,start,length,alignStart);
 }
 
 void Wallpaper::editWeb(const QString &path,const QString &expectedHash,int start,int length,const QString &text)

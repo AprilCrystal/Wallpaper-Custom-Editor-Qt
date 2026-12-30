@@ -15,6 +15,8 @@ public:
     void analyze(const QJsonObject &result);
     void locate(int offset,int length=0);
     void suggest();
+    void setFirstLine(int line);
+    bool sceneSuggestions=true;
     scene::script::Symbols api;
     QJsonObject inputs,controls;
 protected:
@@ -26,6 +28,7 @@ private:
     void selection();
     void drawGutter();
     void indent(bool back);
+    int firstLine=1;
     QWidget *numbers;
     SourceColors *colors;
     QCompleter *completion;

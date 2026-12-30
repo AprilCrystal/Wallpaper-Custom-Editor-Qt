@@ -639,6 +639,17 @@ void Window::menus()
     });
     wallpaperAction->setObjectName("editVideoWallpaper");
     wallpaperAction->setToolTip(tr("独立编辑视频壁纸。如需叠加图层，请用导入视频。"));
+    newWebAction=file->addAction(tr("新建网页工程…"),QKeySequence("Ctrl+Alt+W"),this,[this] {
+        const auto title=QInputDialog::getText(this,tr("新建网页工程"),tr("壁纸标题"),QLineEdit::Normal,tr("未命名网页"));
+        if (!title.trimmed().isEmpty()) openWallpaper({},true,title.trimmed());
+    });
+    newWebAction->setObjectName("newWebWallpaper");
+    webAction=file->addAction(tr("编辑网页工程…"),QKeySequence("Ctrl+Shift+W"),this,[this] {
+        openWallpaper(QFileDialog::getOpenFileName(this,tr("编辑网页工程 · 读取工程目录中的网页资源"),{},
+            tr("网页工程 (project.json)")),true);
+    });
+    webAction->setObjectName("editWebWallpaper");
+    webAction->setToolTip(tr("编辑独立 Web 工程。打开时仅读取本地文件，不运行脚本。"));
     recoveryAction=file->addAction(tr("最近项目与恢复…"),QKeySequence("Ctrl+Shift+O"),this,&Window::manageRecovery);
     recoveryAction->setObjectName("projectHistory");
     recoveryAction->setEnabled(false);
@@ -1963,7 +1974,8 @@ void Window::updateActions()
     recoveryNotice->setEnabled(!m_busy && !nativeMode);
     importAction->setEnabled(ready && !editor->hasDraft());
     videoAction->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
-    wallpaperAction->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
+    for (auto *action : {wallpaperAction,webAction,newWebAction})
+        action->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
     const auto *layer = canvas->selection();
 
     const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
@@ -2309,13 +2321,13 @@ void Window::importPicture(const QString &path)
     status->setText(tr("正在导入图片…"));
 }
 
-void Window::openWallpaper(const QString &path)
+void Window::openWallpaper(const QString &path,bool web,const QString &newTitle)
 {
-    if (path.isEmpty() || !wallpaperAction->isEnabled() || findChild<QDialog *>("wallpaperEditor")) return;
+    if ((path.isEmpty() && (!web || newTitle.isEmpty())) || !wallpaperAction->isEnabled() || findChild<QDialog *>("wallpaperEditor")) return;
     auto *window=new WallpaperDialog(this,path,[this] {
         if (!QFileInfo::exists(playerPath) && !choosePlayer()) return QString();
         return playerPath;
-    });
+    },web,newTitle);
     window->open();
 }
 
@@ -2760,7 +2772,7 @@ void Window::load(const QString &path, Command command, Factory create,bool rest
                 if (explanation.contains("MP4") || explanation.contains("Video project"))
                     explanation=tr("视频导入失败，请检查同目录 MP4 文件、编码和大小。  ")+explanation;
                 else if (explanation.startsWith("Unsupported web project"))
-                    explanation = tr("这是网页壁纸，请在 Wallpaper Engine 中打开。WPE 当前编辑场景壁纸。");
+                    explanation = tr("这是网页壁纸。请使用「文件 → 编辑网页工程」或 Ctrl+Shift+W 打开 project.json。");
                 status->setText(tr("打开失败    ") + explanation);
                 status->setToolTip(explanation);
                 exportPng->setEnabled(!m_preview.pixels.isNull());

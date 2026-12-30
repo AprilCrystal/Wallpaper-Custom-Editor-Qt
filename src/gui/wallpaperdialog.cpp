@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "wallpaperdialog.h"
 #include "videopane.h"
+#include "webpane.h"
+#include "project/web.h"
 #include "propertydialog.h"
 #include "project/wallpaper.h"
 #include "native/preview.h"
@@ -43,6 +45,11 @@ QLabel *plain(const QString &name)
 
 QString errorText(const QString &message)
 {
+    if (message.contains("Expected a Web")) return "请选择网页壁纸的 project.json。";
+    if (message.contains("Web asset already exists")) return "工程中已有同名文件。请选择其他名称或使用替换。";
+    if (message.contains("Local Web references")) return "部分引用越过工程目录或路径无效。请先修正再预览。";
+    if (message.contains("Stale Web")) return "文件已经改变，请重新读取最新内容。";
+    if (message.contains("Missing HTML")) return "找不到入口文件，请核对相对路径和大小写。";
     if (message.contains("Expected 0 <=")) return "请把出点设在入点之后，且不超过原片时长。";
     if (message.contains("Input project",Qt::CaseInsensitive)) return "请选择原工程外的新目录。";
     if (message.contains("already exists")) return "目标已存在，请输入一个新的目录名。";
@@ -200,6 +207,7 @@ private:
 struct WallpaperDialog::Worker final : QObject {
     std::unique_ptr<project::Wallpaper> doc;
     NativePreview player;
+    WebPane::Index index;
     std::atomic_bool cancelled=false;
     bool playing=false;
 };
@@ -207,12 +215,14 @@ struct WallpaperDialog::Worker final : QObject {
 struct WallpaperDialog::Result {
     Obj state;
     QImage poster;
+    WebPane::Page page;
     QString error;
     bool playing=false;
 };
 
-WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::function<QString()> getPlayer)
-    : QDialog(parent),fileName(QFileInfo(input).fileName()),playerPath(std::move(getPlayer)),worker(new Worker)
+WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::function<QString()> getPlayer,
+                                 bool webpage,const QString &newTitle)
+    : QDialog(parent),fileName(newTitle.isEmpty() ? QFileInfo(input).fileName() : newTitle),playerPath(std::move(getPlayer)),worker(new Worker)
 {
     if (fileName.compare("project.json",Qt::CaseInsensitive)==0) fileName=QFileInfo(input).dir().dirName();
     setObjectName("wallpaperEditor");
@@ -244,12 +254,18 @@ WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::funct
     native->setObjectName("wallpaperNative");
     views=new QStackedWidget;
     views->addWidget(video);
+    if (webpage) {
+        web=new WebPane(parent->palette().color(QPalette::Window).lightness()<128);
+        views->addWidget(web);
+        views->setCurrentWidget(web);
+        replace->hide();
+    }
     views->addWidget(native);
     details=new WallpaperInfo;
     auto *row=new QHBoxLayout;
     row->setSpacing(14);
-    row->addWidget(views,7);
-    row->addWidget(details,3);
+    row->addWidget(views,web ? 76 : 7);
+    row->addWidget(details,web ? 24 : 3);
     layout->addLayout(row,1);
     auto *bottom=new QHBoxLayout;
     notice=plain("wallpaperMessage");
@@ -286,6 +302,21 @@ WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::funct
     };
     details->setCover=[this](const QString &path){changeCover(path);};
     video->draftChanged=details->changed=[this]{ updateAccess(); };
+    if (web) {
+        web->changed=[this]{updateAccess();};
+        web->run=[this](WebPane::Command command) {
+            const auto label=command ? "正在更新工程…" : "正在读取文件…";
+            run(label,[cmd=std::move(command)](Worker &w){if (cmd) cmd(*w.doc);});
+        };
+        web->analyze=[this](quint64 id,const QString &lang,const QString &source) {
+            QMetaObject::invokeMethod(worker,[this,id,lang,source]{
+                Obj report;
+                try { report=project::web::analyze(lang,source,true); }
+                catch (const std::exception &) { report={{"incomplete",true}}; }
+                QMetaObject::invokeMethod(this,[this,id,report]{web->syntaxResult(id,report);},Qt::QueuedConnection);
+            },Qt::QueuedConnection);
+        };
+    }
     video->request=[this](int ms,bool source){ videoFrame(ms,source); };
     video->apply=[this](project::Range range) {
         run("正在从原片生成剪辑…",[this,range](Worker &w) {
@@ -311,8 +342,12 @@ WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::funct
     worker->moveToThread(&thread);
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
     thread.start();
-    resize(QSize(974,540).boundedTo(screen()->availableGeometry().size()-QSize(24,56)));
-    run("正在打开视频…",[input](Worker &w){w.doc=std::make_unique<project::Wallpaper>(input);});
+    resize((web ? QSize(1120,600) : QSize(974,540)).boundedTo(screen()->availableGeometry().size()-QSize(24,56)));
+    if (web) run("正在读取网页工程…",[input,newTitle](Worker &w) {
+        if (newTitle.isEmpty()) w.doc=std::make_unique<project::Wallpaper>(input,"web");
+        else w.doc=std::make_unique<project::Wallpaper>(project::Wallpaper::NewWeb{newTitle});
+    });
+    else run("正在打开视频…",[input](Worker &w){w.doc=std::make_unique<project::Wallpaper>(input);});
 }
 
 WallpaperDialog::~WallpaperDialog()
@@ -333,7 +368,7 @@ void WallpaperDialog::message(const QString &text)
 
 bool WallpaperDialog::pending() const
 {
-    return video->pending() || !details->edits().isEmpty();
+    return (web ? web->pending() : video->pending()) || !details->edits().isEmpty();
 }
 
 bool WallpaperDialog::mayEdit() const
@@ -346,25 +381,32 @@ void WallpaperDialog::updateAccess()
     const bool enabled=!working && !live && !current.isEmpty();
     const bool direct=mayEdit();
     const bool editingInfo=!details->edits().isEmpty();
-    const bool editingClip=video->pending();
+    const bool editingClip=web ? web->pending() : video->pending();
     undo->setEnabled(direct && current.value("canUndo").toBool());
     redo->setEnabled(direct && current.value("canRedo").toBool());
     properties->setEnabled(direct && !current.value("properties").toObject().isEmpty());
     replace->setEnabled(direct);
     const bool valid=!current.contains("previewError");
-    play->setEnabled((!working && live) || (direct && valid));
+    const bool blocked=web && workerBlocked;
+    play->setEnabled((!working && live) || (direct && valid && !blocked));
     play->setText(live ? "停止预览" : "原生预览");
     save->setEnabled(direct && valid);
     closeButton->setEnabled(!working);
     details->updateAccess(enabled && !editingClip);
-    video->updateAccess(enabled && !editingInfo,enabled);
+    if (web) web->updateAccess(enabled && !editingInfo);
+    else video->updateAccess(enabled && !editingInfo,enabled);
     const auto marker=current.value("dirty").toBool() || pending() ? "*" : "";
-    setWindowTitle(fileName+marker+" — 视频壁纸");
+    setWindowTitle(fileName+marker+(web ? " — 网页壁纸" : " — 视频壁纸"));
     if (working) return;
     if (live) normalHint="Wallpaper Engine 原生播放    F5 停止";
     else if (editingInfo) normalHint="请先应用或还原右侧的工程信息";
+    else if (web && editingClip) normalHint="当前页尚未应用    Ctrl+Enter 应用源码    还原可放弃修改";
     else if (editingClip) normalHint="本次选区尚未应用    更改时段将重新编码视频";
     else if (!valid) normalHint=errorText(current.value("previewError").toString());
+    else if (blocked) normalHint="引用越界或路径无效，请先修正再预览";
+    else if (web && current.value("omitted").toInt())
+        normalHint=QString("有 %1 项未纳入工程    另存时仅保留文件树中的内容").arg(current.value("omitted").toInt());
+    else if (web) normalHint="离线编辑    Ctrl+S 另存工程    F5 原生预览";
     else if (!video->showingSource()) normalHint="当前显示剪辑结果    切换到原片可重新选段";
     else normalHint="原片取帧    I 设入点    O 设出点    F5 原生预览";
     message(normalHint);
@@ -384,11 +426,14 @@ void WallpaperDialog::run(const QString &label,Job job,bool cancelable)
     message(label);
     worker->cancelled=false;
     const QSize thumb=QSize(116,74)*devicePixelRatioF();
-    QMetaObject::invokeMethod(worker,[this,job=std::move(job),thumb]{
+    const auto selection=web ? web->requested() : WebPane::Location{};
+    QMetaObject::invokeMethod(worker,[this,job=std::move(job),thumb,selection]{
         Result out;
         try {
             job(*worker);
             out.state=worker->doc->status();
+            if (worker->doc->isWeb() && !worker->playing)
+                out.page=WebPane::read(*worker->doc,worker->index,selection,out.state.value("revision").toInteger());
             if (!out.state.value("preview").toString().isEmpty() && !out.state.contains("previewError"))
                 out.poster=worker->doc->cover().scaled(thumb,Qt::KeepAspectRatio,Qt::SmoothTransformation);
         } catch (const std::exception &error) { out.error=QString::fromUtf8(error.what()); }
@@ -406,9 +451,14 @@ void WallpaperDialog::finish(const Result &out)
     live=out.playing;
     if (out.error.isEmpty()) {
         current=out.state;
-        file->setText(current.value("file").toString());
+        file->setText((web ? QString("网页入口    ") : QString())+current.value("file").toString());
         details->load(current,out.poster);
-        video->load(current);
+        if (web) {
+            if (!live) {
+                workerBlocked=out.page.index.report.value("blocked").toInt()>0;
+                web->display(out.page);
+            }
+        } else video->load(current);
     }
     if (live && !wasLive) {
         native->showFrame({},"正在等待原生画面…");
@@ -417,14 +467,15 @@ void WallpaperDialog::finish(const Result &out)
         heartbeat->start();
     }
     if (!live && wasLive) {
-        views->setCurrentWidget(video);
+        views->setCurrentWidget(web ? static_cast<QWidget *>(web) : video);
         native->showFrame({});
     }
     updateAccess();
     if (!out.error.isEmpty()) {
         message(errorText(out.error));
         notice->setToolTip(out.error);
-        if (current.isEmpty()) video->showFrame({},errorText(out.error));
+        if (web) web->failed();
+        else if (current.isEmpty()) video->showFrame({},errorText(out.error));
     }
     if (!live && !playbackError.isEmpty()) message(std::exchange(playbackError,QString()));
     if (repoll && !live) video->refresh();
@@ -466,7 +517,10 @@ void WallpaperDialog::nextLiveFrame()
         QMetaObject::invokeMethod(this,[this,frame,error,ticket]{
             reading=false;
             if (change!=ticket || !live) return;
-            if (!error.isEmpty() || (frame.isNull() && liveWait.elapsed()>15000)) {
+            // Unchanging Web pages stop presenting. Keep their last native
+            // frame while the verified window and capture helper remain alive.
+            const bool staticPage=web && native->property("hasFrame").toBool();
+            if (!error.isEmpty() || (!staticPage && frame.isNull() && liveWait.elapsed()>15000)) {
                 playbackError=error.isEmpty() ? "原生窗口长时间没有返回新画面，已停止预览。" : errorText(error);
                 stop();
                 return;
@@ -484,7 +538,7 @@ void WallpaperDialog::playTrusted(const QString &player)
     if (!mayEdit() || player.isEmpty() || !play->isEnabled()) return;
     auto info=current.value("video").toObject();
     const QSize movie(info.value("width").toInt(),info.value("height").toInt());
-    const auto size=movie.scaled(960,540,Qt::KeepAspectRatio).expandedTo(QSize(320,180));
+    const auto size=web ? QSize(960,540) : movie.scaled(960,540,Qt::KeepAspectRatio).expandedTo(QSize(320,180));
     run("正在启动原生预览…",[player,size](Worker &w) {
         try {
             w.player.startWallpaper(*w.doc,player,size);
@@ -501,7 +555,9 @@ void WallpaperDialog::choosePlayer()
     if (!mayEdit()) return;
     const QString player=playerPath();
     if (player.isEmpty()) return;
-    if (QMessageBox::question(this,"预览视频壁纸",
+    if (QMessageBox::question(this,web ? "预览网页壁纸" : "预览视频壁纸",
+        web ? "Wallpaper Engine 将执行当前副本中的网页代码。页面可能联网、读取资源或播放声音。\n"
+              "静态检查无法验证所有运行时行为。\n\n仅当你信任此工程时继续。本次允许执行吗？" :
         "将在 Wallpaper Engine 中播放当前副本，可能发出声音。仅播放你信任的本地视频。\n\n开始预览？",
         QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes) playTrusted(player);
 }
@@ -541,7 +597,8 @@ void WallpaperDialog::chooseExport()
 {
     const auto folder=QFileDialog::getExistingDirectory(this,"选择新工程的上级目录");
     if (folder.isEmpty()) return;
-    const auto name=QInputDialog::getText(this,"另存视频工程","新目录名",QLineEdit::Normal,"video-copy");
+    const auto name=QInputDialog::getText(this,web ? "另存网页工程" : "另存视频工程","新目录名",
+                                          QLineEdit::Normal,web ? "web-copy" : "video-copy");
     if (name.isEmpty()) return;
     try {
         if (name.contains('/') || name.contains('\\')) throw pkg::Error("请输入单个目录名。");
@@ -556,7 +613,7 @@ void WallpaperDialog::reject()
 {
     if (working) return;
     if (current.value("dirty").toBool() || pending()) {
-        if (QMessageBox::warning(this,"关闭视频工程","未保存的修改将丢失。要放弃修改并关闭吗？",
+        if (QMessageBox::warning(this,web ? "关闭网页工程" : "关闭视频工程","未保存的修改将丢失。要放弃修改并关闭吗？",
             QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Discard) return;
     }
     heartbeat->stop();

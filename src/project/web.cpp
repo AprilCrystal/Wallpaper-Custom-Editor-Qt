@@ -212,11 +212,14 @@ const QByteArray &asset(const Assets &assets,const QString &path,const QString &
     return found.value();
 }
 
-QJsonObject page(const Assets &assets,const QString &path,int start,int length)
+QJsonObject page(const Assets &assets,const QString &path,int start,int length,bool alignStart)
 {
     const auto found=assets.constFind(path);
     if (found==assets.cend() || language(path).isEmpty()) throw Error("Expected an existing text resource");
     const Source source(found.value());
+    // A GUI jump targets a character, even if the requested page edge
+    // happens to split a UTF-16 pair. Explicit tool offsets stay strict.
+    if (alignStart && start>0 && start<source.lf.size() && source.lf.at(start).isLowSurrogate()) --start;
     source.boundary(start);
     if (length<=0 || length>MaxPage) throw Error("Invalid Web source page size");
     int end=qMin(start+length,int(source.lf.size()));

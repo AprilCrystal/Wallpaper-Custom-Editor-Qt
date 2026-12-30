@@ -24,7 +24,7 @@ QString checkedPath(QString path);
 QByteArray importFile(const QString &path);
 QByteArray newText(const QString &path,const QString &source);
 QJsonObject files(const Assets &assets);
-QJsonObject page(const Assets &assets,const QString &path,int start=0,int length=65536);
+QJsonObject page(const Assets &assets,const QString &path,int start=0,int length=65536,bool alignStart=false);
 QByteArray edit(const QByteArray &input,int start,int length,const QString &text);
 const QByteArray &asset(const Assets &assets,const QString &path,const QString &expectedHash);
 QJsonObject analyze(const QString &language,const QString &text,bool tokens);

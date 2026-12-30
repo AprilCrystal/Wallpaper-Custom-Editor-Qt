@@ -14,7 +14,7 @@ public:
     explicit Wallpaper(NewWeb create);
     bool isWeb() const { return !current.source; }
     QJsonObject webFiles() const;
-    QJsonObject webPage(const QString &path,int start=0,int length=65536) const;
+    QJsonObject webPage(const QString &path,int start=0,int length=65536,bool alignStart=false) const;
     QJsonObject webCheck() const;
     void editWeb(const QString &path,const QString &expectedHash,int start,int length,const QString &text);
     void addWeb(const QString &path,const QByteArray &bytes,const QString &replacing={});

@@ -15,12 +15,14 @@ class QPushButton;
 
 namespace wpe::gui {
 class VideoPane;
+class WebPane;
 class MovieScreen;
 class WallpaperInfo;
 
 class WallpaperDialog final : public QDialog {
 public:
-    WallpaperDialog(QWidget *parent,const QString &input,std::function<QString()> getPlayer);
+    WallpaperDialog(QWidget *parent,const QString &input,std::function<QString()> getPlayer,
+                    bool webpage=false,const QString &newTitle={});
     ~WallpaperDialog() override;
     void saveAs(const QString &path);
     void replaceMovie(const QString &path);
@@ -55,13 +57,14 @@ private:
     QJsonObject current;
     QStackedWidget *views;
     VideoPane *video;
+    WebPane *web=nullptr;
     MovieScreen *native;
     WallpaperInfo *details;
     QLabel *notice,*file;
     QProgressBar *progress;
     QPushButton *play,*undo,*redo,*replace,*properties,*save,*cancel,*closeButton;
     QTimer *heartbeat;
-    bool working=false,live=false,seeking=false,repoll=false,reading=false;
+    bool workerBlocked=false,working=false,live=false,seeking=false,repoll=false,reading=false;
     quint64 change=0;
 };
 } // namespace wpe::gui

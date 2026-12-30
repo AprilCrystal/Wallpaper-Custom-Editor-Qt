@@ -123,9 +123,16 @@ void ScriptText::locate(int offset,int length)
     setFocus();
 }
 
+void ScriptText::setFirstLine(int line)
+{
+    firstLine=qMax(1,line);
+    margins();
+    numbers->update();
+}
+
 void ScriptText::margins()
 {
-    const int width=18+fontMetrics().horizontalAdvance('9')*qMax(3,int(QString::number(blockCount()).size()));
+    const int width=18+fontMetrics().horizontalAdvance('9')*qMax(3,int(QString::number(firstLine+blockCount()-1).size()));
     if (viewportMargins().left()!=width) setViewportMargins(width,0,0,0);
     const auto v=viewport()->geometry();
     numbers->setGeometry(v.left()-width,v.top(),width,v.height());
@@ -183,12 +190,13 @@ void ScriptText::drawGutter()
         const int n=b.blockNumber()+1;
         if (bad.contains(n)) p.fillRect(2,y+1,3,fontMetrics().height()-2,problem);
         p.setPen(b==textCursor().block() ? palette().color(QPalette::Text) : muted);
-        p.drawText(0,y,numbers->width()-8,fontMetrics().height(),Qt::AlignRight|Qt::AlignVCenter,QString::number(n));
+        p.drawText(0,y,numbers->width()-8,fontMetrics().height(),Qt::AlignRight|Qt::AlignVCenter,QString::number(firstLine+n-1));
     }
 }
 
 void ScriptText::suggest()
 {
+    if (!sceneSuggestions) return;
     if (isReadOnly()) return;
     const auto c=textCursor();
     const auto text=c.block().text().left(c.positionInBlock());

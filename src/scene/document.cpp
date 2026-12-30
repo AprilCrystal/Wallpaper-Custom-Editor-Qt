@@ -123,7 +123,9 @@ Document::Document(const QString &source, const QString &project)
             // declared type without following any path from the descriptor.
             m_project = readMetadata(descriptorPath);
             const auto type = m_project->value("type").toString().trimmed().toLower();
-            if (type == "video" || type == "web")
+            if (type=="web")
+                throw Error("Unsupported web project for scene_open. Use wallpaper_open with type=web");
+            if (type == "video")
                 throw Error("Unsupported " + type + " project: open a Scene wallpaper in WPE");
             package = base.filePath("scene.pkg");
         }

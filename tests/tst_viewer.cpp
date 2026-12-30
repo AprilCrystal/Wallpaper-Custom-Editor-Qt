@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
 #include "gui/wallpaperdialog.h"
+#include "gui/webpane.h"
 #include "project/wallpaper.h"
 #include "moviefixture.h"
 #include "gui/rigcanvas.h"
@@ -950,6 +951,209 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void directWeb_data() { nativePreview_data(); }
+    void directWeb()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto original=fixture(dir);
+        gui::Window window(layout,theme);
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(1260,732);
+        window.show();
+        window.open(original);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.busy(),15000);
+        const auto sceneImage=window.image();
+        QVERIFY(!sceneImage.isNull());
+        QCOMPARE(window.findChild<QAction *>("editWebWallpaper")->shortcut(),QKeySequence("Ctrl+Shift+W"));
+        QCOMPARE(window.findChild<QAction *>("newWebWallpaper")->shortcut(),QKeySequence("Ctrl+Alt+W"));
+        window.openWallpaper({},true,"海岸晨光");
+        auto find=[&]{return dynamic_cast<gui::WallpaperDialog *>(window.findChild<QDialog *>("wallpaperEditor"));};
+        auto *d=find();
+        QVERIFY(d);
+        auto btn=[&](const char *name){return d->findChild<QPushButton *>(name);};
+        auto label=[&](const char *name){return d->findChild<QLabel *>(name);};
+        auto *pane=dynamic_cast<gui::WebPane *>(d->findChild<QWidget *>("webPane"));
+        auto *text=d->findChild<QPlainTextEdit *>("webText");
+        auto *files=d->findChild<QTreeWidget *>("webFiles");
+        auto *links=d->findChild<QTreeWidget *>("webLinks");
+        auto *title=d->findChild<QLineEdit *>("wallpaperTitle");
+        auto *play=btn("wpPlay");
+        auto *live=d->findChild<QWidget *>("wallpaperNative");
+        QVERIFY(pane && text && files && links && play && live && title);
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),15000);
+        QCOMPARE(d->status()["type"],"web");
+        QCOMPARE(d->status()["resources"],3);
+        QCOMPARE(files->topLevelItemCount(),3);
+        QCOMPARE(links->topLevelItemCount(),2);
+        QVERIFY(text->toPlainText().contains("main.js"));
+        QTRY_COMPARE(label("webDiagnostics")->text(),"HTML");
+        title->setText("临时标题");
+        QVERIFY(text->isReadOnly());
+        btn("wallpaperReset")->click();
+        QVERIFY(!text->isReadOnly());
+        const auto code=text->toPlainText();
+        text->appendPlainText("<script>let x = ;</script>");
+        QTRY_VERIFY(label("webDiagnostics")->text().contains("语法"));
+        QVERIFY(!btn("wpSave")->isEnabled() && !play->isEnabled() && !title->isEnabled());
+        QVERIFY(!files->isEnabled());
+        pane->openFile("main.js");
+        QVERIFY(!d->busy() && text->toPlainText().contains("let x"));
+        btn("webRestore")->click();
+        QCOMPARE(text->toPlainText(),code);
+        text->appendPlainText("<img src=\"../not-local.png\">");
+        btn("webApply")->click();
+        QTRY_VERIFY(!d->busy());
+        QVERIFY(!play->isEnabled() && label("webSummary")->text().contains("越界"));
+        btn("wpUndo")->click();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(text->toPlainText(),code);
+        QVERIFY(play->isEnabled());
+        auto html=code;
+        html.replace("<body></body>","<body>\n    <div id=\"beacon\"></div>\n</body>");
+        text->setPlainText(html);
+        text->setFocus();
+        QTest::keyClick(text,Qt::Key_Return,Qt::ControlModifier);
+        QTRY_VERIFY(!pane->pending());
+        QTRY_VERIFY(!d->busy());
+        links->itemActivated(links->topLevelItem(0),0);
+        QTRY_VERIFY(!d->busy());
+        QVERIFY(text->textCursor().position()>0);
+        files->setCurrentItem(files->findItems("style.css",Qt::MatchExactly).first());
+        QTRY_VERIFY(!d->busy());
+        const QString style="body {\n    margin: 0;\n    overflow: hidden;\n}\n\n"
+            "#beacon {\n    position: absolute;\n    top: 25%;\n    left: 40%;\n"
+            "    width: 20%;\n    height: 50%;\n    background: #e67731;\n}\n\n"
+            "#beacon.lit {\n    background: #29bc81;\n}\n";
+        text->setPlainText(style);
+        btn("webApply")->click();
+        QTRY_VERIFY(!d->busy());
+        pane->openFile("main.js");
+        QTRY_VERIFY(!d->busy());
+        auto script=text->toPlainText();
+        QVERIFY(script.contains("wallpaperPropertyListener"));
+        script+="\nconst beacon = document.getElementById('beacon');\n"
+                "window.setInterval(() => {\n    beacon.classList.toggle('lit');\n}, 400);\n";
+        text->setPlainText(script);
+        btn("webApply")->click();
+        QTRY_VERIFY(!d->busy());
+        btn("wpUndo")->click();
+        QTRY_VERIFY(!d->busy());
+        QVERIFY(!text->toPlainText().contains("setInterval"));
+        btn("wpRedo")->click();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(text->toPlainText(),script);
+        pane->addFile("parts/page.html");
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(d->status()["resources"],4);
+        auto *entry=d->findChild<QAction *>("webSetEntry");
+        QVERIFY(entry && entry->isEnabled());
+        entry->trigger();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(d->status()["file"],"parts/page.html");
+        btn("wpUndo")->click();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(d->status()["file"],"index.html");
+        pane->removeFile();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(d->status()["resources"],3);
+        const auto cover=dir.filePath("晨光.png");
+        QVERIFY(moviefixture::draw(72).save(cover));
+        d->changeCover(cover);
+        QTRY_VERIFY(!d->busy());
+        d->findChild<QPlainTextEdit *>("wallpaperDescription")->setPlainText("清晨的海岸，信标每隔 400 毫秒切换一次颜色。");
+        d->findChild<QPlainTextEdit *>("wallpaperTags")->setPlainText("风景\n海岸");
+        btn("wallpaperApply")->click();
+        QTRY_VERIFY(!d->busy());
+        pane->openFile("style.css",style.indexOf("left:"));
+        QTRY_VERIFY(!d->busy());
+        QTRY_COMPARE(label("webDiagnostics")->text(),"CSS");
+        const auto size=d->size();
+        d->resize(900,500);
+        QCoreApplication::processEvents();
+        QVERIFY2(d->width()<=934 && d->height()<=530,qPrintable(QString("%1x%2").arg(d->width()).arg(d->height())));
+        QVERIFY(text->width()>=320 && text->height()>=110);
+        QVERIFY(btn("wpSave")->mapTo(d,QPoint()).y()+btn("wpSave")->height()<=d->height());
+        d->resize(size);
+        text->setFocus();
+        QTest::qWait(75);
+        capture(*d,"web-"+layout+"-"+theme);
+        auto *search=d->findChild<QLineEdit *>("webFind");
+        search->setText("#beacon.lit");
+        search->returnPressed();
+        QCOMPARE(text->textCursor().selectedText(),"#beacon.lit");
+        const auto big=dir.filePath("large.js");
+        pkg::writeNewFile(big,QByteArray(65535,'x')+QString("🌕").toUtf8()+";\n");
+        pane->addFile("assets/data.js",big);
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(text->toPlainText().size(),65535);
+        QVERIFY(btn("webNext")->isVisible() && btn("webNext")->isEnabled());
+        btn("webNext")->click();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(text->toPlainText(),QString("🌕;\n"));
+        btn("webPrevious")->click();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(text->toPlainText().size(),65535);
+        pane->openFile("assets/data.js",65536);
+        QTRY_VERIFY(!d->busy());
+        QVERIFY(text->toPlainText().startsWith("🌕"));
+        pane->replaceFile(cover);
+        QTRY_VERIFY(!d->busy());
+        QVERIFY(text->isReadOnly());
+        pane->removeFile();
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(d->status()["resources"],4);
+        d->saveAs(dir.filePath("网页工程"));
+        QTRY_VERIFY(!d->busy());
+        QVERIFY2(!d->status()["dirty"].toBool(),qPrintable(label("wallpaperMessage")->text()));
+        project::Wallpaper saved(dir.filePath("网页工程"),"web");
+        QCOMPARE(saved.webPage("main.js")["text"],script);
+        QCOMPARE(saved.webPage("style.css")["text"],style);
+        const auto player=qEnvironmentVariable("WPE_TEST_PLAYER");
+        if (!player.isEmpty() && qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1) {
+            d->playTrusted(player);
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),30000);
+            QVERIFY2(d->playing(),qPrintable(label("wallpaperMessage")->text()));
+            QTRY_VERIFY_WITH_TIMEOUT(live->property("hasFrame").toBool(),15000);
+            int orange=0,green=0,flips=0,previous=0;
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed()<3500) {
+                QTest::qWait(65);
+                QVERIFY(d->playing() && !btn("wpSave")->isEnabled());
+                const auto image=live->grab().toImage();
+                const auto center=image.pixelColor(image.width()/2,image.height()/2);
+                const auto edge=image.pixelColor(image.width()/4,image.height()/2);
+                const int state=(center.red()>180 && center.green()<155) ? 1 :
+                            (center.green()>160 && center.red()<146 ? 2 : 0);
+                if (!previous && !state) continue;
+                QVERIFY(state && edge.blue()>edge.red() && edge.blue()<100);
+                orange+=state==1;
+                green+=state==2;
+                if (previous && state!=previous) ++flips;
+                previous=state;
+            }
+            d->stop();
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),20000);
+            QVERIFY(!d->playing());
+            qInfo()<<"Web GUI"<<layout<<"orange"<<orange<<"green"<<green<<"transitions"<<flips;
+            QVERIFY(orange>=10 && green>=10 && flips>=5);
+        }
+        d->close();
+        QTRY_VERIFY(!find());
+        window.openWallpaper(dir.filePath("网页工程/project.json"),true);
+        d=find();
+        QVERIFY(d);
+        QTRY_VERIFY(!d->busy());
+        QCOMPARE(d->status()["file"],"index.html");
+        QVERIFY(!d->status()["dirty"].toBool());
+        d->close();
+        QTRY_VERIFY(!find());
+        QCOMPARE(window.image(),sceneImage);
     }
 
     void directVideo_data() { nativePreview_data(); }
