@@ -499,6 +499,25 @@ def authoring_requests(work):
         "reject_script_slot": request("script_edit",id=1,path="/image",source="export function update(value) { return value && engine.runtime > 0; }"),
         "script_detach": request("script_edit",id=1,path="/visible",source=None),
         "after_detach": request("scene_get",id=1,path="/visible"),
+        "tracks_before": request("timeline_list"),
+        "animatable": request("timeline_targets",id=1),
+        "draft_curve": request("timeline_get",id=1,path="/origin",steps=[dict(op="create",id=1,path="/origin",relative=True)]),
+        "no_draft_change": request("timeline_list"),
+        "add_keys": request("timeline_edit",steps=[
+            dict(op="create",id=1,path="/origin",fps=30,length=60,mode="mirror"),
+            dict(op="key",id=1,path="/origin",channel=0,frame=0,value=12),
+            dict(op="key",id=1,path="/origin",channel=0,frame=60,value=36)]),
+        "tracks": request("timeline_list",id=1),
+        "at_frame": request("timeline_sample",id=1,path="/origin",frame=90),
+        "reject_overlap": request("timeline_edit",steps=[
+            dict(op="key",id=1,path="/origin",channel=0,frame=0,value=1),
+            dict(op="move",id=1,path="/origin",keys=[dict(channel=0,frame=60)],offset=-60)]),
+        "reject_target": request("timeline_edit",steps=[dict(op="create",id=1,path="/id")]),
+        "reject_bad_curve": request("timeline_edit",steps=[dict(op="key",id=1,path="/origin",channel=0,frame=0,back=dict(x=1,y=0))]),
+        "reject_float_time": request("timeline_edit",steps=[dict(op="key",id=1,path="/origin",channel=0,frame=0.1,value=4)]),
+        "at_frame_after": request("timeline_sample",id=1,path="/origin",frame=90),
+        "undo_tracks": request("scene_undo"),
+        "tracks_end": request("timeline_list"),
         "restore_fixture": request("scene_open",input="edited.pkg",discard=True),
     }
 
@@ -524,6 +543,11 @@ def check_authoring(results, png_hash):
     assert results["script_complete"]["items"][0]["name"]=="skyValue"
     assert results["script_attach"]["changed"] and results["script_read"]["user"]=="showmark"
     assert results["script_detach"]["changed"] and results["after_detach"]==results["check_binding"]
+    assert any(i["path"]=="/origin" for i in results["animatable"]["targets"])
+    assert results["draft_curve"]["animation"]["relative"]
+    assert results["tracks_before"]==results["no_draft_change"]==results["tracks_end"]
+    assert results["add_keys"]["changed"] and results["tracks"]["keys"]==4
+    assert results["at_frame"]==results["at_frame_after"] and results["at_frame"]["values"][0]==24
     assert results["listed_controls"]["live"]==1
     assert results["edit_control"]["changed"] and results["edit_control"]["requiresProject"]
     assert results["edited_defaults"]["controls"]["switch"]["value"] is False
@@ -641,7 +665,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 110
+    assert len(advertised) == len(tools) == 115
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     watch = tools.pop("script_watch")["inputSchema"]

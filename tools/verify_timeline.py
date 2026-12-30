@@ -1,0 +1,185 @@
+"""Read-only comparison of scene property tracks and independent native marker tests."""
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+import argparse
+from collections import Counter
+from contextlib import ExitStack
+import ctypes
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+
+from probe_structure import SCENE, index, member_span, require, same_bytes, take
+from verify_canvas import Pair, read_scene, identical
+from verify_component_pixels import capture
+from verify_live import Session
+from verify_scripts import pointer
+
+
+def fields(data, path=()):
+    if isinstance(data, list):
+        for i, child in enumerate(data):
+            yield from fields(child, (*path, i))
+    if isinstance(data, dict):
+        if isinstance(data.get("animation"), dict):
+            yield path, data
+        for key, child in data.items():
+            yield from fields(child, (*path, key))
+
+
+def outside(data, paths):
+    text = data.decode()
+    start = len(text) - len(text.lstrip("\ufeff \t\n\r"))
+    spans = []
+    for path in paths:
+        a = start
+        for key in path:
+            a, b = member_span(text, a, key)
+        spans.append((a, b))
+    cursor, parts = 0, []
+    for a, b in sorted(spans):
+        require(a >= cursor, "overlapping edit ranges")
+        parts.append(text[cursor:a])
+        cursor = b
+    return parts + [text[cursor:]]
+
+
+def archive(source, saved, expected, masks):
+    with source.open("rb") as a, saved.open("rb") as b:
+        va, ba, ea = index(a, source.stat().st_size)
+        vb, bb, eb = index(b, saved.stat().st_size)
+        require((va, ba, list(ea)) == (vb, bb, list(eb)), "package order")
+        for key, (pa, na) in ea.items():
+            pb, nb = eb[key]
+            a.seek(ba + pa)
+            b.seek(bb + pb)
+            if key == SCENE:
+                original, edited = take(a, na), take(b, nb)
+                require(json.loads(edited) == expected, "changed unrelated field or incorrect animation")
+                require(outside(original, masks) == outside(edited, masks), "modified unrelated scene bytes")
+            else:
+                require(na == nb, "asset length")
+                same_bytes(a, b, na)
+    return len(ea)-1
+
+
+def offline(args):
+    paths = sorted(args.source.glob("*/scene.pkg"))
+    require(len(paths) == 31, "expected 31 scene packages")
+    totals = Counter()
+    with ExitStack() as stack:
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        api = Pair(stack, args.exe, work, args.source, args.assets.parent)
+        for n, file in enumerate(paths, 1):
+            before = file.stat()
+            scene = read_scene(file)[0]
+            api("scene_open", input=str(file), discard=True)
+            catalog = api("timeline_list")
+            existing = list(fields(scene))
+            actual = {(r["id"], r["path"]): r for r in catalog["tracks"]}
+            require(len(existing) == catalog["count"] == len(actual), "track discovery")
+            totals["trackedScenes"] += bool(existing)
+            totals["tracks"] += len(existing)
+            totals["channels"] += catalog["channels"]
+            totals["keys"] += catalog["keys"]
+            steps, masks, changes = [], [], []
+            relock = None
+            for path, field in existing:
+                layer = scene["objects"][path[1]]
+                params = dict(id=layer["id"], path=pointer(path[2:]))
+                meta = actual[(layer["id"], params["path"])]
+                desc = api("timeline_get", **params)
+                anim = field["animation"]
+                require(desc["editable"] and not desc["locked"] and desc["animation"] == anim, "lossy track read")
+                require(meta["script"] == ("script" in field) and meta["bound"] == ("user" in field), "track metadata")
+                totals["scripted"] += int(meta["script"])
+                for c in range(meta["channels"]):
+                    for k in anim[f"c{c}"]:
+                        observed = api("timeline_sample", frame=k["frame"], **params)
+                        require(observed["channels"][c] == k["value"], "key position drift")
+                        expected = k["value"] + (desc["base"][c] if anim.get("relative") else 0)
+                        require(abs(observed["values"][c]-expected) < 1e-7, "relative key")
+                key = anim["c0"][0]
+                value = .3125 if key["value"] != .3125 else .9375
+                steps.append(dict(op="key", channel=0, frame=key["frame"], value=value, **params))
+                masks.append((*path, "animation"))
+                key["value"] = value
+                changes.append((params, anim))
+            if not existing:
+                if len(scene["objects"]) == 1 and scene["objects"][0].get("locktransforms") is True:
+                    relock = scene["objects"][0]["id"]
+                    api("timeline_edit", steps=[dict(op="create", id=relock, path="/origin")], fail=True)
+                    api("layer_lock", id=relock, locked=False)
+                    totals["relocked"] += 1
+                for i, layer in enumerate(scene["objects"]):
+                    available = api("timeline_targets", id=layer["id"])
+                    targets = [t for t in available["targets"] if not t["implicit"] and t["path"].count("/") == 1]
+                    if available["locked"] or not targets:
+                        continue
+                    key = targets[0]["path"][1:]
+                    params = dict(id=layer["id"], path="/"+key)
+                    steps = [dict(op="create", name="Test", mode="mirror", length=48, fps=24, **params),
+                             dict(op="key", frame=36, channel=0, value=.25, interpolation="smooth", **params)]
+                    trial = api("timeline_get", steps=steps, **params)
+                    anim = trial["animation"]
+                    require(anim["options"]["length"] == 48 and anim["options"]["fps"] == 24 and
+                            anim["c0"][-1]["frame"] == 36 and anim["c0"][-1]["value"] == .25 and
+                            anim["c0"][-1]["front"]["magic"], "invalid draft")
+                    if not isinstance(layer[key], dict):
+                        layer[key] = {"value": layer[key]}
+                    layer[key]["animation"] = anim
+                    masks = [("objects", i, key)]
+                    changes.append((params, anim))
+                    totals["added"] += 1
+                    break
+                else:
+                    raise RuntimeError("no editable numeric target")
+            old_status = api("scene_status")
+            require(old_status["dirty"] == (relock is not None), "read or draft changed the document")
+            api("timeline_edit", steps=steps+[dict(op="key", channel=6, frame=0, value=1, **params)], fail=True)
+            require(api("scene_status") == old_status, "failed edit changed history")
+            result = api("timeline_edit", steps=steps)
+            require(result["changed"] and result["undoCount"] == old_status["undoCount"]+1, "non-atomic animation edit")
+            api("scene_undo")
+            require(api("timeline_list") == catalog, "undo")
+            api("scene_redo")
+            for params, anim in changes:
+                require(api("timeline_get", **params)["animation"] == anim, "redo")
+            if relock is not None:
+                api("layer_lock", id=relock, locked=True)
+            api("scene_save", output="edited.pkg")
+            cli, mcp = (folder/"edited.pkg" for folder in (api.cli_root, api.mcp_root))
+            identical(cli, mcp)
+            totals["preservedAssets"] += archive(file, cli, scene, masks)
+            api("scene_open", input="edited.pkg")
+            for params, anim in changes:
+                require(api("timeline_get", **params)["animation"] == anim, "reopen")
+            api("scene_close")
+            cli.unlink()
+            mcp.unlink()
+            require(before.st_mtime_ns == file.stat().st_mtime_ns and before.st_size == file.stat().st_size, "source changed")
+            totals["scenes"] += 1
+            print(f"S{n:02d}: {len(existing)} tracks, {len(changes)} checked", flush=True)
+    require((totals["tracks"], totals["channels"], totals["keys"], totals["scripted"]) == (81, 123, 582, 32),
+            "unexpected sample set")
+    return dict(totals)
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("exe", "assets", "report", "source", "player"):
+        parser.add_argument("--"+key, type=Path, required=key not in ("source", "player"))
+    args = parser.parse_args()
+    if os.name == "nt":
+        ctypes.windll.kernel32.SetErrorMode(0x8003)
+    args.exe = args.exe.resolve(strict=True)
+    args.assets = args.assets.resolve(strict=True)
+    report = args.report.resolve()
+    require(args.player or args.source, "specify a player or a sample directory")
+    require(report.suffix == ".json" and not args.report.is_symlink() and
+            not report.is_relative_to(args.assets.parent) and
+            (not args.source or not report.is_relative_to(args.source.resolve())), "choose a separate report")
+    require(args.source and not args.player, "choose sample directory")
+    result = offline(args)
+    report.write_text(json.dumps(result, indent=2)+"\n", encoding="utf8")
+    print(result)

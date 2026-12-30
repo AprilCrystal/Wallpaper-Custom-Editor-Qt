@@ -2,6 +2,7 @@
 #include "tools.h"
 #include "scene/properties.h"
 #include "scene/scripts.h"
+#include "scene/timeline.h"
 #include "scene/watchpoints.h"
 #include "preview/projection.h"
 #include "preview/media.h"
@@ -154,6 +155,34 @@ QJsonArray definitions(bool mcp)
         {"key",file},{"definition",definition},{"to",QJsonObject{{"type","integer"},{"minimum",0}}}}},
         {"required",QJsonArray{"op","key"}},{"additionalProperties",false}};
     const QJsonObject changes{{"type","array"},{"items",opSpec},{"minItems",1},{"maxItems",256}};
+    const QJsonObject axis{{"type","integer"},{"minimum",0},{"maximum",3}};
+    const QJsonObject frameNumber{{"type","integer"},{"minimum",0},{"maximum",scene::timeline::MaxLength}};
+    const QJsonObject keyRef{{"type","object"},{"properties",QJsonObject{{"frame",frameNumber},{"channel",axis}}},
+        {"required",QJsonArray{"channel","frame"}},{"additionalProperties",false}};
+    const QJsonObject tangent{{"type","object"},{"properties",QJsonObject{{"enabled",boolean},{"x",between(-1,1)},{"y",real}}},
+        {"required",QJsonArray{"x","y"}},{"additionalProperties",false}};
+    const QJsonObject action{{"type","object"},{"properties",QJsonObject{
+        {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"create","options","key","move","copy","delete","link","unlink","remove"}}}},
+        {"id",id},{"path",pointer},{"channel",axis},{"frame",frameNumber},{"value",real},{"name",str},
+        {"parent",pointer},{"fps",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",scene::timeline::MaxFps}}},
+        {"length",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",scene::timeline::MaxLength}}},
+        {"scaleKeys",boolean},{"relative",boolean},{"startpaused",boolean},{"wraploop",boolean},
+        {"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"loop","mirror","single"}}}},
+        {"interpolation",QJsonObject{{"type","string"},{"enum",QJsonArray{"linear","smooth","step","custom"}}}},
+        {"back",tangent},{"front",tangent},{"lockangle",boolean},{"locklength",boolean},
+        {"keys",QJsonObject{{"type","array"},{"items",keyRef},{"minItems",1},{"maxItems",scene::timeline::MaxKeys}}},
+        {"offset",QJsonObject{{"type","integer"},{"minimum",-scene::timeline::MaxLength},{"maximum",scene::timeline::MaxLength}}}}},
+        {"required",QJsonArray{"op","id","path"}},{"additionalProperties",false}};
+    const QJsonObject commands{{"type","array"},{"items",action},{"minItems",1},{"maxItems",scene::timeline::MaxSteps}};
+    add("timeline_list","List native property animations, channel counts and settings. Excludes numeric skeletal clip references.",{{"id",id}});
+    add("timeline_targets","List animatable numeric and vector properties including effect passes.",{{"id",id}},{"id"});
+    add("timeline_get","Read the original base, animation keys and options. Optional steps inspect a draft without committing it.",
+        {{"id",id},{"path",pointer},{"steps",commands}},{"id","path"});
+    add("timeline_sample","Sample the data curve at a possibly fractional frame. Does not execute scripts or render native pixels.",
+        {{"id",id},{"path",pointer},{"frame",between(0,scene::timeline::MaxLength*1000.)},{"steps",commands}},{"id","path","frame"});
+    add("timeline_edit","Apply one undoable batch. create/options use frame length and fps. key takes channel, frame and stored value. "
+        "move/copy use keys and signed offset. delete takes keys. link uses a same-layer parent pointer. No implicit collision replacement.",
+        {{"steps",commands}},{"steps"});
     add("script_list","List attached SceneScripts, source fingerprints and field paths. Does not execute scripts.",{{"id",id}});
     add("script_targets","List supported property targets, including existing script, animation and control flags.",
         {{"id",id}},{"id"});
@@ -621,6 +650,27 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         result.insert("output", args.value("output"));
         if (args.value("markSaved").toBool()) m_doc->markProjectSaved();
         return result;
+    }
+    if (name=="timeline_edit") {
+        if (m_mask) throw Error("Finish the mask draft first");
+        if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
+        const bool live=m_native.current(*m_doc);
+        const bool changed=m_doc->editTimeline(args.value("steps").toArray());
+        auto out=m_doc->status();
+        out.insert("changed",changed);
+        if (changed && live) out.insert("preview","reload-required");
+        return out;
+    }
+    if (name=="timeline_list" || name=="timeline_targets" || name=="timeline_get" || name=="timeline_sample") {
+        scene::timeline::Draft draft(m_doc->get({},"").toObject());
+        const auto id=args.value("id").toInteger();
+        if (name=="timeline_list") return draft.list(args.contains("id") ? scene::ObjectId(id) : scene::ObjectId{});
+        if (name=="timeline_targets") return {{"id",id},{"locked",m_doc->locked(id)},{"targets",draft.targets(id)}};
+        if (args.contains("steps")) draft.apply(args.value("steps").toArray());
+        auto desc=draft.describe({id,args.value("path").toString()});
+        desc.insert("locked",m_doc->locked(id));
+        if (name=="timeline_get") return desc;
+        return scene::timeline::sample(desc,args.value("frame").toDouble());
     }
     if (name=="script_list") {
         scene::ObjectId id;
