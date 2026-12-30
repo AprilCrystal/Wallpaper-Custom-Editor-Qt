@@ -942,6 +942,143 @@ private slots:
         open(.62,false);
     }
 
+    void audioEditor_data() { nativePreview_data(); }
+    void audioEditor()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto player=qEnvironmentVariable("WPE_TEST_SPECTRUM");
+        const auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (!player.isEmpty()) {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QSettings().setValue("nativePlayer",player);
+        }
+        scene::Document doc("Spectrum",640,360,"#000000");
+        auto light=[&](int id,const QString &name,const QString &origin) {
+            doc.appendLayer({{"name",name},{"id",id},{"alpha",1},{"size","120 120"},{"color","0.4 0.6 0.9"},
+                             {"origin",origin},{"image","models/util/solidlayer.json"},{"solid",true}},{});
+        };
+        light(1,"前景灯光","200 180 0");
+        light(2,"环境反光","440 180 0");
+        doc.editScript(2,"/alpha","const data=engine.registerAudioBuffers(engine.AUDIO_RESOLUTION_16);\n"
+                                  "export function update(value) {return data.right[2];}");
+        if (!root.isEmpty()) {
+            QSettings().setValue("assetRoot",root);
+            scene::addComponent(doc,root,"audio-bars");
+        }
+        doc.exportProject(dir.filePath("original"),"packed","Spectrum");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.show();
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        auto *open=act("editAudio");
+        QVERIFY(open && !open->isEnabled());
+        QCOMPARE(open->shortcut(),QKeySequence("F11"));
+        w.open(dir.filePath("original/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto *canvas=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        QVERIFY(tree && canvas);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTRY_VERIFY(open->isEnabled() && canvas->selection());
+        auto exercise=[&](int phase) {
+            QTimer poll;
+            bool done=false;
+            connect(&poll,&QTimer::timeout,&w,[&] {
+                auto *d=w.findChild<QDialog *>("audioDialog");
+                if (!d || !d->isVisible()) return;
+                poll.stop();
+                auto guard=qScopeGuard([&]{if(d->isVisible()) d->reject();});
+                auto *targets=d->findChild<QTreeWidget *>("audioTargets");
+                auto *sources=d->findChild<QTreeWidget *>("audioSources");
+                auto *plot=d->findChild<QWidget *>("spectrumPlot");
+                auto b=[&](const char *key){return d->findChild<QPushButton *>(key);};
+                auto spin=[&](const char *key){return d->findChild<QSpinBox *>(key);};
+                auto *low=d->findChild<QDoubleSpinBox *>("audioLow");
+                auto *bands=d->findChild<QComboBox *>("audioResolution");
+                auto *channel=d->findChild<QComboBox *>("audioChannel");
+                auto *filter=d->findChild<QLineEdit *>("audioFilter");
+                QVERIFY(targets && sources && plot && low && bands && channel && filter);
+                QVERIFY(sources->topLevelItemCount()>=1);
+                auto *target=targets->currentItem();
+                QVERIFY(target && target->text(0).contains("前景灯光"));
+                QVERIFY(b("audioApply")->isEnabled());
+                QCOMPARE(b("audioDetach")->isEnabled(),phase>0);
+                if (phase>0) {
+                    QCOMPARE(low->value(),.125);
+                    QCOMPARE(spin("audioFirst")->value(),2);
+                    QCOMPARE(spin("audioLast")->value(),6);
+                    QCOMPARE(channel->currentData().toString(),"left");
+                    if (phase==1) {
+                        low->setValue(.25);
+                        b("audioCancel")->click();
+                    } else b("audioDetach")->click();
+                    done=true;
+                    return;
+                }
+                filter->setText("环境");
+                QVERIFY(!b("audioApply")->isEnabled());
+                filter->setText("不存在");
+                QVERIFY(!b("audioApply")->isEnabled() && !b("locateAudio")->isEnabled());
+                filter->clear();
+                targets->setCurrentItem(target);
+                QCOMPARE(b("audioRead")->isEnabled(),!player.isEmpty());
+                bands->setCurrentIndex(bands->findData(64));
+                QCOMPARE(spin("audioLast")->maximum(),63);
+                spin("audioLast")->setValue(25);
+                bands->setCurrentIndex(bands->findData(16));
+                QCOMPARE(spin("audioLast")->value(),15);
+                bands->setCurrentIndex(bands->findData(32));
+                QTest::mousePress(plot,Qt::LeftButton,Qt::NoModifier,{plot->width()-44,50});
+                QTest::mouseRelease(plot,Qt::LeftButton,Qt::NoModifier,{55,50});
+                QVERIFY(spin("audioFirst")->value()<2 && spin("audioLast")->value()>=26);
+                spin("audioFirst")->setValue(2);
+                spin("audioLast")->setValue(6);
+                low->setValue(.125);
+                channel->setCurrentIndex(channel->findData("left"));
+                if (!player.isEmpty()) {
+                    b("audioRead")->click();
+                    QVERIFY(!b("audioApply")->isEnabled());
+                    QTRY_VERIFY_WITH_TIMEOUT(plot->property("samples").toInt()>8,15000);
+                    QTRY_VERIFY_WITH_TIMEOUT(b("audioApply")->isEnabled(),25000);
+                    QCOMPARE(plot->property("samples").toInt(),100);
+                    QVERIFY(!w.nativeActive());
+                    capture(*d,"audio-"+suffix);
+                } else capture(*d,"audio-idle-"+suffix);
+                b("audioApply")->click();
+                done=true;
+            });
+            poll.start(50);
+            open->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(done,45000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        };
+        exercise(0);
+        QVERIFY(canvas->selection());
+        const auto current=canvas->selection()->object;
+        const auto code=current.value("alpha").toObject().value("script").toString();
+        QVERIFY(code.contains("buffers.left"));
+        exercise(1);
+        QCOMPARE(canvas->selection()->object,current);
+        act("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),12000);
+        QVERIFY(!w.isWindowModified());
+        QCOMPARE(canvas->selection()->object.value("alpha"),1);
+        act("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),12000);
+        QCOMPARE(canvas->selection()->object,current);
+        exercise(2);
+        QCOMPARE(canvas->selection()->object.value("alpha"),1);
+    }
+
     void particleEditor_data() { nativePreview_data(); }
     void particleEditor()
     {

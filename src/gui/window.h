@@ -60,6 +60,7 @@ private:
     void chooseEffect();
     void addComponent();
     void showParticleEditor();
+    void showAudio();
     void designLayer(const QString &kind,scene::ObjectId id={});
     void showEffects();
     void openMask(const QJsonObject &request);
@@ -134,7 +135,7 @@ private:
     scene::ObjectId m_id, selected;
     QHash<qint64, QTreeWidgetItem *> layerItems;
     QJsonObject history, projectControls, sceneRoot;
-    QAction *propertiesAction, *designAction, *bindingAction, *scriptAction, *timelineAction;
+    QAction *propertiesAction, *designAction, *bindingAction, *scriptAction, *timelineAction, *audioAction;
     Inspector *editor;
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;

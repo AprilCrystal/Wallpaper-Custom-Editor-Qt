@@ -11,6 +11,8 @@
 #include "scriptdialog.h"
 #include "timelinedialog.h"
 #include "particledialog.h"
+#include "audiodialog.h"
+#include "scene/audio.h"
 #include "scene/particles.h"
 #include "preview/projection.h"
 #include "preview/media.h"
@@ -793,6 +795,9 @@ void Window::menus()
     });
     timelineAction->setObjectName("editTimeline");
     layers->addAction(timelineAction);
+    audioAction=play->addAction(tr("音频响应…"),QKeySequence("F11"),this,&Window::showAudio);
+    audioAction->setObjectName("editAudio");
+    layers->addAction(audioAction);
     play->addSeparator();
     playerAction = play->addAction(tr("选择 Wallpaper Engine 播放器…"), this, &Window::choosePlayer);
     clearPlayer = play->addAction(tr("清除播放器路径"), this, [this] {
@@ -1951,6 +1956,7 @@ void Window::updateActions()
     bindingAction->setEnabled(writable);
     scriptAction->setEnabled(canAdd && !canvas->sceneLayout().layers.isEmpty());
     timelineAction->setEnabled(scriptAction->isEnabled());
+    audioAction->setEnabled(canAdd);
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     particleAction->setEnabled(writable && !m_busy && layer->object.value("particle").isString());
@@ -2220,6 +2226,51 @@ void Window::designLayer(const QString &kind,scene::ObjectId id)
         change([owner=worker,kind,id,args=*chosen](scene::Document &doc) {
             const auto result=scene::designLayer(doc,kind,id,args);
             owner->newSelection=QList<qint64>{result.value("id").toInteger()};
+        });
+    });
+}
+
+void Window::showAudio()
+{
+    if (!audioAction->isEnabled() || m_busy) return;
+    const quint64 ticket=serial;
+    runJob([root=assetRoot](scene::Document &doc) {
+        return scene::audio::inspect(doc,{},root);
+    },[this,ticket](const QJsonObject &state) {
+        if (ticket!=serial || stopping || (nativeMode && !liveSurface->editing())) return;
+        SpectrumHost host;
+        if (nativeMode) host.unavailable=tr("停止 F5 预览后可读取频谱");
+        else if (playerPath.isEmpty()) host.unavailable=tr("请先在播放菜单选择 Wallpaper Engine 播放器");
+        host.cancel=[this]{worker->player.cancel();};
+        host.start=[this,ticket,player=playerPath](const QJsonObject &args,SpectrumHost::Reply sample,SpectrumHost::Reply done) {
+            if (ticket!=serial || m_busy || nativeMode || m_path.isEmpty() || player.isEmpty()) {
+                done({{"error","场景已更改，或播放器正忙"}});
+                return;
+            }
+            runJob([this,player,args,sample](scene::Document &) {
+                try {
+                    return worker->player.spectrum(player,args,{},[this,sample](const QJsonObject &row) {
+                        QMetaObject::invokeMethod(this,[sample,row]{sample(row);},Qt::QueuedConnection);
+                    });
+                } catch (const pkg::Error &e) {
+                    return QJsonObject{{"error",QString::fromUtf8(e.what())}};
+                }
+            },done);
+        };
+        const auto result=editAudio(this,state,selected,theme,host);
+        if (!result || ticket!=serial || stopping || (nativeMode && !liveSurface->editing())) return;
+        if (result->contains("locate")) {
+            const auto row=result->value("locate").toObject();
+            const auto id=row.value("id").toInteger();
+            if (!layerItems.contains(id)) return;
+            if (nativeMode) nativeSelect(id);
+            else select(layerItems.value(id));
+            if (row.value("kind")=="effect" || row.value("kind")=="particle") showEffects();
+            return;
+        }
+        change([request=*result](scene::Document &doc){
+            scene::audio::bind(doc,request.value("id").toInteger(),request.value("path").toString(),
+                               request.value("response"),request.value("expectedHash").toString());
         });
     });
 }

@@ -12,6 +12,7 @@ class QCheckBox;
 class QPushButton;
 
 namespace wpe::gui {
+QString effectParameterLabel(const QString &key);
 QString chooseComponent(QWidget *parent, const QJsonArray &items);
 
 class EffectPanel final : public QWidget {

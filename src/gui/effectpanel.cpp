@@ -72,6 +72,11 @@ void row(QVBoxLayout *box,const QString &key,QWidget *input)
 }
 } // namespace
 
+QString effectParameterLabel(const QString &key)
+{
+    return label(key);
+}
+
 QString chooseComponent(QWidget *parent, const QJsonArray &items)
 {
     QDialog dialog(parent);
