@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase13",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase14script",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -41,7 +41,8 @@ def main():
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
                  "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md", "phase14.md",
-                 "licenses/ffmpeg/GPL-3.0-only.txt"):
+                 "scenescript.md", "licenses/tree-sitter/LICENSE", "licenses/tree-sitter/unicode/LICENSE",
+                 "licenses/tree-sitter-javascript/LICENSE", "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
     check(not any(release.rglob("*.pkg")), "Unexpected input package in release")
@@ -73,6 +74,8 @@ with os.add_dll_directory(str(root)):
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
                     "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
+                    "script_list", "script_targets", "script_get", "script_edit", "script_check", "script_find",
+                    "script_complete", "script_templates",
                     "property_list", "property_values", "property_targets", "property_bind",
                     "property_condition", "property_plan", "property_design", "camera_edit", "scene_projection", "video_import",
                     "text_create", "text_style", "solid_create", "compose_create", "asset_restore", "media_replace",
@@ -134,7 +137,7 @@ with os.add_dll_directory(str(root)):
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer",
-                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "refreshEffectProxies",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

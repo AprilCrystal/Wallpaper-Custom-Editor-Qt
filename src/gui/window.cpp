@@ -8,6 +8,7 @@
 #include "layerdialog.h"
 #include "propertydialog.h"
 #include "propertydesign.h"
+#include "scriptdialog.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include "exportdialog.h"
@@ -711,6 +712,29 @@ void Window::menus()
     });
     bindingAction->setObjectName("bindProperty");
     layers->addAction(bindingAction);
+    scriptAction=edit->addAction(tr("SceneScript 编辑器…"),QKeySequence("F9"),this,[this] {
+        const quint64 ticket=serial;
+        QString installation;
+        if (!playerPath.isEmpty()) installation=QFileInfo(playerPath).absolutePath();
+        else if (!assetRoot.isEmpty() && QFileInfo(assetRoot).fileName().compare("assets",Qt::CaseInsensitive)==0) {
+            const auto parent=QFileInfo(assetRoot).absolutePath();
+            if (QFileInfo(parent).fileName().compare("wallpaper_engine",Qt::CaseInsensitive)==0) installation=parent;
+        }
+        try {
+            const auto result=editScript(this,canvas->sceneLayout(),projectControls,selected,installation,nativeMode,
+                                         theme.surface.lightness()<=128);
+            if (!result || ticket!=serial) return;
+            change([options=*result](scene::Document &doc) {
+                doc.editScript(options.value("id").toInteger(),options.value("path").toString(),
+                               options.value("source"),options.value("inputs").toObject(),
+                               options.value("expectedHash").toString());
+            });
+        } catch (const pkg::Error &e) {
+            status->setText(tr("无法编辑脚本    ")+QString::fromUtf8(e.what()));
+        }
+    });
+    scriptAction->setObjectName("editScript");
+    layers->addAction(scriptAction);
     play->addSeparator();
     playerAction = play->addAction(tr("选择 Wallpaper Engine 播放器…"), this, &Window::choosePlayer);
     clearPlayer = play->addAction(tr("清除播放器路径"), this, [this] {
@@ -1867,6 +1891,7 @@ void Window::updateActions()
     effectAction->setEnabled(writable && (text || !image.isEmpty()));
     designAction->setEnabled(canAdd);
     bindingAction->setEnabled(writable);
+    scriptAction->setEnabled(canAdd && !canvas->sceneLayout().layers.isEmpty());
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     inspectorTabs->setTabEnabled(1,!editor->hasDraft());

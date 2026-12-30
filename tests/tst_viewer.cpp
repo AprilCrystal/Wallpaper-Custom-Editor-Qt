@@ -18,6 +18,7 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QPlainTextEdit>
+#include <QTextBlock>
 #include <QStyleHints>
 #include <QComboBox>
 #include <QFontInfo>
@@ -913,6 +914,149 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void scriptEditor_data() { nativePreview_data(); }
+    void scriptEditor()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        QSettings().setValue("assetRoot",qEnvironmentVariable("WPE_TEST_ASSETS"));
+        scene::Document doc("Twilight",640,360,"#1b2638");
+        const QString code=QString::fromUtf8(R"js('use strict';
+
+// 按画布宽度设置起点，保持原来的高度
+const center = engine.canvasSize.x / 2;
+let elapsed = 0;
+
+export const scriptProperties = createScriptProperties()
+    .addSlider({name: 'speed', label: '速度', value: 0.65, min: 0, max: 3})
+    .addSlider({name: 'range', label: '范围', value: 120, min: 0, max: 240})
+    .finish();
+
+export function init(value) {
+    elapsed = 0;
+    return new Vec3(center, value.y, 0);
+}
+
+export function update(value) {
+    const speed = scriptProperties.speed;
+    const range = scriptProperties.range;
+    elapsed += engine.frametime;
+
+    const dx = Math.sin(elapsed * speed) * range;
+    return new Vec3(center + dx, value.y, 0);
+}
+)js");
+        QJsonObject origin{{"value","320 180 0"},{"script",code},
+            {"scriptproperties",QJsonObject{{"speed",.65},{"range",QJsonObject{{"value",120},{"user","amplitude"}}}}}};
+        doc.appendLayer({{"name","远处的云层"},{"id",1},{"origin",origin},{"size","152 68"},{"color","0.35 0.68 0.85"},
+                         {"scale","1 1 1"},{"angles","0 0 0"},{"brightness",1},{"alpha",.86},
+                         {"image","models/util/solidlayer.json"},{"solid",true}}, {});
+        const auto file=dir.filePath("scene.pkg");
+        doc.save(file);
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1230,760);
+        w.show();
+        auto act=[&](const char *name){return w.findChild<QAction *>(name);};
+        QVERIFY(!act("editScript")->isEnabled());
+        w.open(file);
+        QTRY_VERIFY(!w.busy());
+        auto *layers=w.findChild<QTreeWidget *>("layers");
+        auto *c=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        QVERIFY(layers && c);
+        layers->setCurrentItem(layers->topLevelItem(0));
+        QTRY_VERIFY(c->selection() && act("editScript")->isEnabled());
+        bool finished=false, inputDone=false;
+        QTimer::singleShot(80,&w,[&] {
+            auto *d=w.findChild<QDialog *>("scriptEditor");
+            QVERIFY(d);
+            QTimer::singleShot(11000,d,[d]{d->done(QDialog::Rejected);});
+            auto *edit=d->findChild<QPlainTextEdit *>("scriptText");
+            auto *apply=d->findChild<QPushButton *>("applyScript");
+            auto *list=d->findChild<QTreeWidget *>("scriptFields");
+            auto *diag=d->findChild<QTreeWidget *>("scriptDiagnostics");
+            auto *outline=d->findChild<QComboBox *>("scriptOutline");
+            auto *inputs=d->findChild<QPushButton *>("editScriptInputs");
+            QVERIFY(edit && apply && list && diag && inputs && outline);
+            QVERIFY(!edit->isReadOnly() && !apply->isEnabled());
+            QCOMPARE(edit->toPlainText(),code);
+            QCOMPARE(outline->count(),3);
+            QVERIFY(list->topLevelItemCount()>=6);
+            QCOMPARE(diag->topLevelItemCount(),0);
+            QVERIFY(!edit->document()->findBlockByNumber(3).layout()->formats().isEmpty());
+            edit->moveCursor(QTextCursor::Start);
+            capture(*d,"script-"+suffix);
+            outline->activated(2);
+            QCOMPARE(edit->textCursor().blockNumber(),16);
+            edit->moveCursor(QTextCursor::Start);
+            QTest::keyClick(edit,Qt::Key_Tab);
+            QVERIFY(edit->toPlainText().startsWith("    'use strict'"));
+            edit->undo();
+            QCOMPARE(edit->toPlainText(),code);
+            edit->moveCursor(QTextCursor::Start);
+            auto cursor=edit->textCursor();
+            cursor.setPosition(code.indexOf("export function init"));
+            cursor.movePosition(QTextCursor::EndOfLine);
+            edit->setTextCursor(cursor);
+            QTest::keyClick(edit,Qt::Key_Return);
+            QCOMPARE(edit->textCursor().positionInBlock(),4);
+            edit->undo();
+            QCOMPARE(edit->toPlainText(),code);
+            QTimer::singleShot(30,d,[&] {
+                auto *prompt=d->findChild<QDialog *>("scriptInputs");
+                QVERIFY(prompt);
+                QTimer::singleShot(3000,prompt,&QDialog::reject);
+                auto *value=prompt->findChild<QLineEdit *>("scriptValue_range");
+                QVERIFY(value);
+                value->setText("90");
+                inputDone=true;
+                prompt->findChild<QPushButton *>("applyInputs")->click();
+            });
+            inputs->click();
+            QVERIFY(inputDone && apply->isEnabled());
+            d->findChild<QPushButton *>("scriptSearch")->click();
+            d->findChild<QLineEdit *>("scriptQuery")->setText("elapsed");
+            d->findChild<QLineEdit *>("scriptReplacement")->setText("seconds");
+            d->findChild<QPushButton *>("scriptReplaceAll")->click();
+            QVERIFY(edit->toPlainText().contains("seconds") && !edit->toPlainText().contains("elapsed"));
+            edit->undo();
+            QCOMPARE(edit->toPlainText(),code);
+            edit->redo();
+            edit->moveCursor(QTextCursor::End);
+            edit->insertPlainText("const bad = ;");
+            QTRY_VERIFY_WITH_TIMEOUT(diag->topLevelItemCount()>0,1600);
+            QVERIFY(!apply->isEnabled());
+            diag->itemActivated(diag->topLevelItem(0),0);
+            QVERIFY(edit->textCursor().blockNumber()>=18);
+            edit->undo();
+            QTRY_VERIFY_WITH_TIMEOUT(diag->topLevelItemCount()==0 && apply->isEnabled(),1600);
+            finished=true;
+            apply->click();
+        });
+        act("editScript")->trigger();
+        QVERIFY(finished);
+        QTRY_VERIFY(!w.busy());
+        QTRY_VERIFY(c->selection() && c->selection()->object.value("origin").toObject().value("script").toString().contains("seconds"));
+        const auto changed=c->selection()->object.value("origin").toObject();
+        const auto range=changed.value("scriptproperties").toObject().value("range").toObject();
+        QCOMPARE(range.value("value").toInt(),90);
+        QCOMPARE(range.value("user").toString(),QString("amplitude"));
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        QCOMPARE(c->selection()->object.value("origin").toObject(),origin);
+        act("redo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(c->selection()->object.value("origin").toObject(),changed);
     }
 
     void controlDesign_data() { nativePreview_data(); }

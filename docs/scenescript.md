@@ -1,5 +1,15 @@
 # SceneScript 编辑与检查
 
+## 编辑一项属性
+
+- 选中图层后按 `F9`。左上角可切换到「全部脚本」，按图层、名称或 JSON 路径过滤。没有脚本的属性显示横线，选择后可以输入代码，或从模板开始。锁定的图层只读。
+- 函数下拉框与诊断列表可以跳转到源码。按 `Ctrl+G` 输入行号并回车，`Ctrl+Space` 或 `Alt+/` 请求补全。指定本机播放器或安装目录的 assets 后可以读取本机 API 和模板。没有配置时仍可使用本地符号、关键词和基础模板。
+- `Ctrl+F` 查找，`Ctrl+H` 替换，`F3` 与 `Shift+F3` 前后定位，支持区分大小写和全字匹配。整批替换可以一次撤销。Tab 与 Shift+Tab 调整缩进。在编辑器内 `Ctrl+Z` 只撤销草稿文本。
+- 「输入参数」修改已有参数，保留用户绑定。「解除脚本」仅移除对应属性的源码。`Ctrl+S` 将当前属性的一组修改作为一次文档操作应用，在主窗口可撤销和重做。要在磁盘上保留结果，请另存场景包或导出工程。
+- 动态预览运行时应用会重新加载工程并在原生播放器中执行脚本，请只在可信工程使用。存档值可能与实时值不同。静态分析不推断脚本执行结果。
+
+[CLI 和 MCP 共用的脚本命令](tools.md)分别为 `script_list`、`script_targets`、`script_get`、`script_check`、`script_complete`、`script_templates`、`script_find` 和 `script_edit`。
+
 ## 0.14.1 · 技术选择
 
 - [VS Code 1.97.2 · findController.ts](https://github.com/microsoft/vscode/blob/e54c774e0add60467559eb0d1e229c6452cf8447/src/vs/editor/contrib/find/browser/findController.ts)（MIT）。查找状态与文档分开保留，向前和向后跳转，整批替换为一次文本撤销。

@@ -125,7 +125,8 @@ target_link_libraries(wpe-tools PRIVATE wpe_widgets)
 add_dependencies(wpe-tools wpe_media)
 wpe_deploy_runtime(wpe-tools)
 add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/pickmenu.cpp src/gui/livesurface.cpp src/gui/window.cpp src/gui/theme.cpp src/gui/effectpanel.cpp src/gui/maskdialog.cpp
-    src/gui/inspector.cpp src/gui/propertydialog.cpp src/gui/propertydesign.cpp src/gui/layerdialog.cpp src/gui/projectiondialog.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
+    src/gui/inspector.cpp src/gui/propertydialog.cpp src/gui/propertydesign.cpp src/gui/scripttext.cpp src/gui/scriptdialog.cpp
+    src/gui/layerdialog.cpp src/gui/projectiondialog.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
 if(WIN32)
     target_link_libraries(wpe_widgets PRIVATE user32 gdi32)
