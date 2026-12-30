@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #pragma once
 
+#include <QDir>
 #include <QFile>
 #include <QTemporaryFile>
 #include <memory>
@@ -107,5 +108,11 @@ void checkInputDirectory(const QString &path);
 void checkInputFile(const QString &file);
 void openAssetInput(QFile &file);
 void writeNewFile(const QString &path, const QByteArray &data);
+void writeNewStream(const QString &path,const std::function<void(QIODevice &)> &write);
+// Use the same Windows path, link and collision rules for loose wallpapers
+// and the files in a packaged Scene.
+void checkRelativePaths(const QStringList &paths);
+void publishDirectory(const QString &newDirectory,const QString &inputDirectory,
+                      const std::function<void(const QDir &)> &populate);
 
 } // namespace wpe::pkg

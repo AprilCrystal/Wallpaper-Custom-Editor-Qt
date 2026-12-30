@@ -637,8 +637,19 @@ void Archive::writeWorkspace(const QString &directory, const QByteArray *looseSc
     });
 }
 
-void Archive::publishProject(const QString &newDirectory, const QString &inputDirectory, bool packed,
-                             const QByteArray &project, const QByteArray &scene, const QByteArray &previewPng)
+void checkRelativePaths(const QStringList &paths)
+{
+    PathTable names;
+    for (const auto &path : paths) names.add(path);
+}
+
+void writeNewStream(const QString &path,const std::function<void(QIODevice &)> &write)
+{
+    publishFile(path,write);
+}
+
+void publishDirectory(const QString &newDirectory,const QString &inputDirectory,
+                      const std::function<void(const QDir &)> &populate)
 {
     const QString dest = newDestination(newDirectory);
     const auto parent = QFileInfo(dest).absoluteDir().canonicalPath();
@@ -648,6 +659,16 @@ void Archive::publishProject(const QString &newDirectory, const QString &inputDi
         check(QDir::isAbsolutePath(relative) || relative == ".." || relative.startsWith("../"),
               "Cannot export inside the input project or workspace");
     }
+    QTemporaryDir staging(parent + "/.wpe-project-XXXXXX");
+    check(staging.isValid(), "Cannot create temporary project: " + staging.errorString());
+    populate(QDir(staging.path()));
+    check(QDir().rename(staging.path(), dest), "Cannot publish project: " + dest);
+    staging.setAutoRemove(false);
+}
+
+void Archive::publishProject(const QString &newDirectory, const QString &inputDirectory, bool packed,
+                             const QByteArray &project, const QByteArray &scene, const QByteArray &previewPng)
+{
     bool hasScene = false;
     qint64 total = scene.size();
     for (const auto &entry : std::as_const(m_entries)) {
@@ -656,16 +677,14 @@ void Archive::publishProject(const QString &newDirectory, const QString &inputDi
         else total += entry.size;
     }
     check(hasScene && total <= MaxPayload, "Missing scene.json or project exceeds PKG limits");
-    QTemporaryDir staging(parent + "/.wpe-project-XXXXXX");
-    check(staging.isValid(), "Cannot create temporary project: " + staging.errorString());
-    writeNewFile(staging.filePath("project.json"), project);
-    if (!previewPng.isEmpty()) writeNewFile(staging.filePath("preview.png"), previewPng);
-    if (packed)
-        saveWithEntry("scene.json", scene, staging.filePath("scene.pkg"));
-    else
-        writeWorkspace(staging.path(), &scene);
-    check(QDir().rename(staging.path(), dest), "Cannot publish project: " + dest);
-    staging.setAutoRemove(false);
+    publishDirectory(newDirectory,inputDirectory,[&](const QDir &staging) {
+        writeNewFile(staging.filePath("project.json"), project);
+        if (!previewPng.isEmpty()) writeNewFile(staging.filePath("preview.png"), previewPng);
+        if (packed)
+            saveWithEntry("scene.json", scene, staging.filePath("scene.pkg"));
+        else
+            writeWorkspace(staging.path(), &scene);
+    });
 }
 
 void pack(const QString &workspace, const QString &newFile)
