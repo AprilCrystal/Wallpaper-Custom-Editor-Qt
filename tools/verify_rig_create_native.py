@@ -156,6 +156,13 @@ def measure(api, replace=False):
                 intermediate=len({round(d) for d in delta[:,0] if abs(d)<34}))
 
 
+def validate_measurement(result):
+    require(min(result["minIoU"])>.985 and max(result["maxCenterError"])<1.2 and
+            result["maxChannelError"]<=3 and result["intermediate"]>=5 and
+            result["verticalDrift"]<=1 and np.allclose(result["dx"],[-36,36],atol=1.2),
+            "native rendering differs from expected colour, coverage or movement")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("exe","assets","report"):
@@ -179,8 +186,5 @@ if __name__ == "__main__":
                 print(mode,result,flush=True)
                 args.report.write_text(json.dumps(results,indent=2)+"\n",encoding="utf-8")
                 if args.player:
-                    require(min(result["minIoU"])>.985 and max(result["maxCenterError"])<1.2 and
-                            result["maxChannelError"]<=3 and result["intermediate"]>=5 and
-                            result["verticalDrift"]<=1 and np.allclose(result["dx"],[-36,36],atol=1.2),
-                            "native rendering differs from expected colour, coverage or movement")
+                    validate_measurement(result)
     require(len({r["sha256"] for r in results.values()})==1,"inconsistent exports")
