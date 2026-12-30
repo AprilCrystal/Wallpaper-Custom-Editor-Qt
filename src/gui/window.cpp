@@ -64,7 +64,7 @@ public:
 struct Reply {
     QString path, error, editError;
     QString newTitle;
-    bool videoImported=false;
+    bool videoImported=false, sameImage=false;
     bool structural = false;
     std::optional<QList<qint64>> newSelection;
     QJsonObject history, projectControls;
@@ -2174,7 +2174,13 @@ void Window::load(const QString &path, Command command, Factory create)
     }
     exportPng->setEnabled(false);
     status->setText(path.isEmpty() ? "正在解码…" : "正在打开并合成场景…");
-    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, fonts=assetRoot] {
+    const bool mayReuse=command && path.isEmpty() && !id && entry.isEmpty() &&
+        m_preview.meta.value("mode")=="static-defaults" && !m_preview.pixels.isNull() &&
+        !m_preview.meta.value("failed").toInt();
+    // Qt shares both objects until a write. Never use a scaled thumbnail here.
+    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, fonts=assetRoot,
+                                      oldLayout=mayReuse ? canvas->sceneLayout() : Layout{},
+                                      oldImage=mayReuse ? m_preview : Preview{}] {
         const auto report = [this, ticket](int percent) { if (ticket == serial) completed = percent; };
         if (ticket != serial) return;
         Reply reply;
@@ -2197,12 +2203,14 @@ void Window::load(const QString &path, Command command, Factory create)
                 if (create) reply.newTitle = path.chopped(4);
             } else {
                 auto &r = *worker->renderer;
+                const bool reuse=!oldImage.pixels.isNull() && r.assetRoot==fonts;
                 r.assetRoot=fonts;
                 const int frame = movie ? 0 : position, time = movie ? position : 0;
                 if (id) reply.preview = r.layer(*id, 0, frame, time);
                 else if (!entry.isEmpty()) reply.preview = r.texture(entry, 0, frame, time);
                 else {
                     if (command) {
+                        const auto before=reuse ? worker->doc->get({},"").toObject() : QJsonObject{};
                         const auto revision = worker->doc->revision();
                         const auto assets=worker->doc->assetVersion();
                         try { command(*worker->doc); }
@@ -2211,9 +2219,18 @@ void Window::load(const QString &path, Command command, Factory create)
                         if (worker->doc->revision() != revision) {
                             reply.structural = true;
                             if (assets!=worker->doc->assetVersion()) r.textures.clear();
+                            else if (reuse && !reply.newSelection && reply.editError.isEmpty()) {
+                                auto layout=oldLayout;
+                                if (layout.refreshEffects(before,worker->doc->get({},"").toObject())) {
+                                    reply.structural=false;
+                                    reply.sameImage=true;
+                                    reply.layout=std::move(layout);
+                                    reply.preview=oldImage;
+                                }
+                            }
                         }
                     }
-                    reply.render(*worker->doc, r, report);
+                    if (!reply.sameImage) reply.render(*worker->doc, r, report);
                 }
             }
         } catch (const pkg::Error &e) {
@@ -2436,7 +2453,7 @@ void Window::apply(Reply reply)
                !canvas->selection()->object.value("effects").toArray().isEmpty()) {
         status->setText(tr("图层含原生效果    按 F5 查看动态预览"));
     }
-    canvas->display(m_preview.pixels, {}, keepZoom);
+    if (!reply.sameImage) canvas->display(m_preview.pixels, {}, keepZoom);
     if (canvas->group.size()>1) showGroup();
     if (resumeView) {
         if (reply.editError.isEmpty()) startNative(activePlayer);

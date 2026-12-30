@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase11",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase13",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -40,7 +40,7 @@ def main():
     for path in ("WPE.exe", "wpe-tools.exe", "wpe-pkg.exe", "Qt6Core.dll", "Qt6Gui.dll",
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
-                 "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md",
+                 "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md",
                  "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
@@ -53,10 +53,28 @@ def main():
             return subprocess.run(cmd, cwd=temp, env=env, check=True, timeout=240,
                                   creationflags=subprocess.CREATE_NO_WINDOW, **kw)
 
+        # Limit the DLL search to each plugin's location, the shipped binaries
+        # and System32. A successful app startup alone misses lazy plugins.
+        run(sys.executable, "-I", "-B", "-c", """
+import ctypes,os,sys
+from pathlib import Path
+ctypes.windll.kernel32.SetErrorMode(0x8003)
+root=Path(sys.argv[1])
+with os.add_dll_directory(str(root)):
+    libraries=[]
+    for file in sorted(root.rglob("*.dll")):
+        try:
+            libraries.append(ctypes.WinDLL(str(file),winmode=0x100|0x400|0x800))
+        except OSError as e:
+            raise RuntimeError(f"Cannot load release DLL {file.relative_to(root)}") from e
+    print("Loaded",len(libraries),"release DLLs",flush=True)
+""", release)
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
-                    "canvas_selection", "canvas_nudge", "canvas_view",
+                    "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
+                    "property_list", "property_values", "camera_edit", "scene_projection", "video_import",
+                    "text_create", "text_style", "solid_create", "compose_create", "asset_restore", "media_replace",
                     "canvas_guides", "canvas_align", "native_mode", "native_zoom", "native_click", "native_drag", "native_refresh",
                     "scene_new", "image_import", "effect_list", "effect_add", "component_list", "component_add",
                     "component_follow", "particle_update", "effect_stack", "effect_update", "effect_move",
@@ -115,7 +133,7 @@ def main():
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer",
-                "imageInputs", "authoring",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

@@ -224,6 +224,24 @@ scene::ObjectId Layout::pick(QPointF point) const
     return {};
 }
 
+bool Layout::refreshEffects(QJsonObject before,QJsonObject after)
+{
+    const auto old=before.take("objects").toArray();
+    const auto next=after.take("objects").toArray();
+    if (before!=after || old.size()!=layers.size() || next.size()!=layers.size()) return false;
+    QList<int> updates;
+    for (int i=0;i<layers.size();++i) {
+        auto a=old.at(i).toObject(), b=next.at(i).toObject();
+        if (layers.at(i).object!=a) return false;
+        if (a==b) continue;
+        if (a.take("effects").toArray().isEmpty() || b.take("effects").toArray().isEmpty() || a!=b) return false;
+        updates.append(i);
+    }
+    if (updates.isEmpty()) return false;
+    for (int i : std::as_const(updates)) layers[i].object=next.at(i).toObject();
+    return true;
+}
+
 void Layout::includeGroupBounds()
 {
     // Parent-local extents are only for editing. Don't put proxy geometry

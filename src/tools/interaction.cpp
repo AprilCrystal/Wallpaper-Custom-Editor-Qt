@@ -75,7 +75,10 @@ void Tools::pump()
 const Layout &Tools::pickingLayout()
 {
     const auto scene=m_doc->get({},"");
-    if (m_picking.scene!=scene || m_picking.assets!=m_doc->assetVersion() || m_picking.root!=m_renderer->assetRoot) {
+    const bool sameSource=m_picking.assets==m_doc->assetVersion() && m_picking.root==m_renderer->assetRoot;
+    if (sameSource && m_picking.scene!=scene && m_picking.layout.refreshEffects(m_picking.scene.toObject(),scene.toObject()))
+        m_picking.scene=scene;
+    if (!sameSource || m_picking.scene!=scene) {
         clearPickingLayout();
         Layout layout;
         m_renderer->scene(64,{}, {}, &layout);

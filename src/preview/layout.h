@@ -65,6 +65,9 @@ struct Layout {
     qsizetype maskBytes = 0;
     const Layer &at(qint64 id) const;
     void update();
+    // Reuse cached static pixels only when every non-effect field and
+    // whether each layer carries effects are unchanged. Caller checks assets.
+    bool refreshEffects(QJsonObject before,QJsonObject after);
     void includeGroupBounds();
     scene::ObjectId selectedGroup(scene::ObjectId hit, scene::ObjectId selected) const;
     QList<qint64> moveRoots(const QList<qint64> &ids) const;

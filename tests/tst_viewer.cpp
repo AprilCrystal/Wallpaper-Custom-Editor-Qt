@@ -1427,6 +1427,37 @@ private slots:
         QVERIFY(w.isWindowModified());
     }
 
+    void refreshEffectProxies()
+    {
+        QJsonObject fx{{"name","Gain"},{"passes",QJsonArray{}}};
+        QJsonObject a{{"id",1},{"origin","32 32 0"},{"effects",QJsonArray{fx}}};
+        QJsonObject b{{"id",2},{"origin","64 32 0"}};
+        QJsonObject base{{"objects",QJsonArray{a,b}}};
+        auto layout=Layout::from(base);
+        QImage image(16,16,QImage::Format_RGBA8888);
+        image.fill(Qt::red);
+        layout.cacheImage(1,image);
+        fx.insert("visible",false);
+        a.insert("effects",QJsonArray{fx});
+        const QJsonObject edited{{"objects",QJsonArray{a,b}}};
+        b.insert("scale","2 2 1");
+        const QJsonObject transformed{{"objects",QJsonArray{a,b}}};
+        QVERIFY(!layout.refreshEffects(base,transformed));
+        QCOMPARE(layout.at(1).object,base.value("objects").toArray().first().toObject());
+        QVERIFY(layout.refreshEffects(base,edited));
+        QCOMPARE(layout.at(1).object,a);
+        QCOMPARE(layout.at(1).proxy.cacheKey(),image.cacheKey());
+        QVERIFY(!layout.refreshEffects(base,edited)); // stale source
+        auto copy=edited;
+        copy.insert("general",QJsonObject{{"clearenabled",true}});
+        QVERIFY(!layout.refreshEffects(edited,copy));
+        a.remove("effects");
+        copy.insert("objects",QJsonArray{a,layout.at(2).object});
+        copy.remove("general");
+        QVERIFY(!layout.refreshEffects(edited,copy)); // last effect toggles carrier status
+        QVERIFY(layout.refreshEffects(edited,base));
+    }
+
     void pickList_data() { nativePreview_data(); }
     void pickList()
     {
