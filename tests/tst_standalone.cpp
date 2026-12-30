@@ -141,6 +141,8 @@ private slots:
         Wallpaper w(tmp.filePath("movie.mp4"));
         QVERIFY(w.dirty() && !w.status()["canUndo"].toBool());
         QCOMPARE(w.status()["title"],"movie");
+        QCOMPARE(w.controls()["schemecolor"].toObject()["text"],"ui_browse_properties_scheme_color");
+        QCOMPARE(w.metadata()["version"],1);
         w.saveAs(tmp.filePath("output"));
         Wallpaper again(tmp.filePath("output"));
         QCOMPARE(w.controls(),again.controls());

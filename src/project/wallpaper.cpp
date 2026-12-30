@@ -100,10 +100,10 @@ QByteArray forExport(QByteArray bytes,QStringList &removed)
 
 QByteArray fromMovie(const QString &name,const QString &file)
 {
-    return QJsonDocument(QJsonObject{{"title",titleText(name)},{"type","video"},{"file",file},
+    return QJsonDocument(QJsonObject{{"title",titleText(name)},{"type","video"},{"file",file},{"version",1},
                {"general",QJsonObject{{"properties",QJsonObject{
                    {"schemecolor",QJsonObject{{"type","color"},{"value","0 0 0"},
-                        {"order",0},{"text","ui_wallpaper_properties_schemecolor"}}}}}}}})
+                        {"order",0},{"text","ui_browse_properties_scheme_color"}}}}}}}})
         .toJson(QJsonDocument::Indented);
 }
 } // namespace
