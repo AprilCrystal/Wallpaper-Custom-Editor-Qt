@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.13.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.14.0 LANGUAGES CXX)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -101,7 +101,7 @@ add_library(wpe_pkg STATIC src/pkg/archive.cpp)
 target_include_directories(wpe_pkg PUBLIC src)
 target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
-add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
+add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
     src/scene/authoring.cpp src/scene/typography.cpp src/scene/design.cpp src/scene/effects.cpp src/scene/components.cpp src/scene/stack.cpp)
 target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
 
@@ -122,7 +122,7 @@ target_link_libraries(wpe-tools PRIVATE wpe_widgets)
 add_dependencies(wpe-tools wpe_media)
 wpe_deploy_runtime(wpe-tools)
 add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/pickmenu.cpp src/gui/livesurface.cpp src/gui/window.cpp src/gui/theme.cpp src/gui/effectpanel.cpp src/gui/maskdialog.cpp
-    src/gui/inspector.cpp src/gui/propertydialog.cpp src/gui/layerdialog.cpp src/gui/projectiondialog.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
+    src/gui/inspector.cpp src/gui/propertydialog.cpp src/gui/propertydesign.cpp src/gui/layerdialog.cpp src/gui/projectiondialog.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
 if(WIN32)
     target_link_libraries(wpe_widgets PRIVATE user32 gdi32)
@@ -133,7 +133,7 @@ add_dependencies(WPE wpe_media)
 wpe_deploy_runtime(WPE)
 install(TARGETS WPE wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.md docs/export.md docs/native-preview.md
-    docs/authoring.md docs/phase12.md docs/phase13.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
+    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
     docs/asset-validation.json DESTINATION .)
 if(WIN32)
     install(CODE "include(\"$<TARGET_FILE:wpe-pkg>.runtime.cmake\")")

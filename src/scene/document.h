@@ -34,6 +34,8 @@ public:
     QJsonObject tree() const;
     QJsonObject controls() const;
     void setControlValues(const QJsonObject &values);
+    void editControls(const QJsonArray &steps);
+    void bindProperty(qint64 id,const QString &pointer,const QJsonValue &user);
     bool requiresProject() const { return controls()!=m_originalControls; }
     void markProjectSaved() { m_history.setClean(); }
     QJsonValue get(ObjectId id, const QString &pointer) const;

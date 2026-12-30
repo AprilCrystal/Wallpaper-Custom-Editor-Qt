@@ -40,7 +40,7 @@ def main():
     for path in ("WPE.exe", "wpe-tools.exe", "wpe-pkg.exe", "Qt6Core.dll", "Qt6Gui.dll",
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
-                 "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md",
+                 "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md", "phase14.md",
                  "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
@@ -73,7 +73,8 @@ with os.add_dll_directory(str(root)):
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
                     "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
-                    "property_list", "property_values", "camera_edit", "scene_projection", "video_import",
+                    "property_list", "property_values", "property_targets", "property_bind",
+                    "property_condition", "property_plan", "property_design", "camera_edit", "scene_projection", "video_import",
                     "text_create", "text_style", "solid_create", "compose_create", "asset_restore", "media_replace",
                     "canvas_guides", "canvas_align", "native_mode", "native_zoom", "native_click", "native_drag", "native_refresh",
                     "scene_new", "image_import", "effect_list", "effect_add", "component_list", "component_add",
@@ -133,7 +134,7 @@ with os.add_dll_directory(str(root)):
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer",
-                "imageInputs", "authoring", "pickList", "propertyDialog", "refreshEffectProxies",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

@@ -468,7 +468,20 @@ def authoring_requests(work):
         "control_saved": request("scene_status"),
         "control_reopened": request("scene_open",input="with-properties"),
         "same_defaults": request("scene_controls"),
-        "restore_fixture": request("scene_open",input="edited.pkg"),
+        "design_new": request("scene_new",discard=True,**fresh),
+        "design_shape": request("solid_create",width=48,height=48,color="#ff0000"),
+        "trial_control": request("property_plan",steps=[
+            dict(op="add",key="showmark",definition=dict(type="bool",text="Show",value=True))]),
+        "new_control": request("property_design",steps=[
+            dict(op="add",key="showmark",definition=dict(type="bool",text="Show",value=True))]),
+        "trial_applied": request("property_list"),
+        "condition_case": request("property_condition",condition="showmark.value",values={"showmark":False}),
+        "targets": request("property_targets",id=1),
+        "reject_wrong_binding": request("property_bind",id=1,path="/alpha",user="showmark"),
+        "new_binding": request("property_bind",id=1,path="/visible",user="showmark"),
+        "check_binding": request("scene_get",id=1,path="/visible"),
+        "reject_in_use": request("property_design",steps=[dict(op="remove",key="showmark")]),
+        "restore_fixture": request("scene_open",input="edited.pkg",discard=True),
     }
 
 
@@ -479,6 +492,10 @@ def check_authoring(results, png_hash):
     assert results["batch_undo"]["undoCount"]==results["before_batch"]["undoCount"]
     assert results["batch_stack"]["effects"][0]["passes"][0]["parameters"]["speedx"]==0.59
     assert all(not v["visible"] for v in results["batch_stack"]["effects"][:2])
+    assert results["trial_control"]==results["trial_applied"] and results["new_control"]["changed"]
+    assert results["condition_case"]["state"]=="hidden" and not results["condition_case"]["visible"]
+    assert any(t["path"]=="/visible" for t in results["targets"]["targets"])
+    assert results["new_binding"]["changed"] and results["check_binding"]["value"]["user"]=="showmark"
     assert results["listed_controls"]["live"]==1
     assert results["edit_control"]["changed"] and results["edit_control"]["requiresProject"]
     assert results["edited_defaults"]["controls"]["switch"]["value"] is False
@@ -596,7 +613,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 95
+    assert len(advertised) == len(tools) == 100
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -613,7 +630,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 95
+        assert len(server) == len(remote) == 100
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

@@ -75,24 +75,38 @@ bool liveControl(const QString &key,const QJsonObject &spec)
            editableControl(spec);
 }
 
-QJsonObject controlIndex(const QJsonObject &controls)
+QStringList controlOrder(const QJsonObject &controls)
 {
     auto keys=controls.keys();
     std::stable_sort(keys.begin(),keys.end(),[&](const QString &a,const QString &b) {
         return controls.value(a).toObject().value("order").toDouble()<
                controls.value(b).toObject().value("order").toDouble();
     });
+    return keys;
+}
+
+QJsonObject controlIndex(const QJsonObject &controls)
+{
     QJsonArray rows;
-    int editable=0,live=0;
-    for (const auto &key : std::as_const(keys)) {
+    int editable=0,live=0,shown=0,warnings=0;
+    QString group;
+    bool groupVisible=true;
+    for (const auto &key : controlOrder(controls)) {
         const auto spec=controls.value(key).toObject();
         const bool write=editableControl(spec),fast=liveControl(key,spec);
         editable+=write;
         live+=fast;
-        rows.append(QJsonObject{{"key",key},{"label",controlLabel(key,spec)},
-            {"editable",write},{"live",fast},{"definition",spec}});
+        const auto rule=displayCondition(controls,spec.value("condition").toString());
+        const auto type=spec.value("type").toString();
+        if (type=="group" || type=="groupend") { group.clear(); groupVisible=true; }
+        const bool visible=groupVisible && rule.value("visible").toBool() && type!="groupend";
+        warnings+=rule.contains("error");
+        shown+=visible;
+        rows.append(QJsonObject{{"key",key},{"label",controlLabel(key,spec)},{"group",group},
+            {"editable",write},{"live",fast},{"definition",spec},{"display",rule},{"visible",visible}});
+        if (type=="group") { group=key; groupVisible=visible; }
     }
-    return {{"properties",rows},{"editable",editable},{"live",live}};
+    return {{"properties",rows},{"editable",editable},{"live",live},{"shown",shown},{"warnings",warnings}};
 }
 
 QJsonObject changedControls(const QJsonObject &controls,const QJsonObject &values)

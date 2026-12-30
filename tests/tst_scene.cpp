@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "scene/document.h"
+#include "scene/properties.h"
 
 #include <QAbstractItemModelTester>
 #include <QJsonDocument>
@@ -20,6 +21,110 @@ static QByteArray readBytes(const QString &path)
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
+    void controlsAndConditions()
+    {
+        const auto initial=QJsonDocument::fromJson(R"JSON([
+            {"op":"add","key":"group1","definition":{"text":"Sky","type":"group"}},
+            {"op":"add","key":"flag","definition":{"text":"Toggle","type":"bool","value":true}},
+            {"op":"add","key":"tone","definition":{"text":"Hue","type":"color","value":"0.5 0.25 1","condition":"flag.value"}},
+            {"op":"add","key":"mode","definition":{"text":"Mode","type":"combo","options":[
+                {"label":"A","value":"1"},{"label":"B","value":"2"}],"value":"1"}},
+            {"op":"add","key":"speed","definition":{"text":"Rate","type":"slider","min":-1,"max":1,"value":0.25,
+                "condition":"(flag.value && mode.value == 1) || !flag.value"}}
+        ])JSON").array();
+        Document doc("Properties",640,360,"#000000");
+        const auto root=doc.get({},"").toObject();
+        const auto preview=scene::authorControls({},initial,root);
+        QVERIFY(!doc.dirty());
+        doc.editControls(initial);
+        QCOMPARE(doc.controls(),preview);
+        QVERIFY(doc.requiresProject());
+        QCOMPARE(doc.status().value("undoCount").toInt(),1);
+        const auto index=scene::controlIndex(preview);
+        QCOMPARE(index.value("shown").toInt(),5);
+        QCOMPARE(index.value("warnings").toInt(),0);
+        QCOMPARE(index.value("properties").toArray().last().toObject().value("group").toString(),QString("group1"));
+        auto rule=[&](const QString &s){return scene::displayCondition(preview,s);};
+        QCOMPARE(rule("mode.value == 1 && speed.value >= .25").value("state").toString(),QString("shown"));
+        QCOMPARE(rule("mode.value === 1").value("state").toString(),QString("hidden"));
+        QCOMPARE(rule("mode.value === '1'").value("state").toString(),QString("shown"));
+        QCOMPARE(rule("!flag.value || speed.value < -1e-2").value("state").toString(),QString("hidden"));
+        QCOMPARE(rule("unknown.value").value("state").toString(),QString("unbound"));
+        for (const QString &bad : QStringList{"flag.value()","a.constructor()","speed.value=0",
+                                            QString(30,'!')+"true","'x",QString(2049,'a')}) {
+            QVERIFY(rule(bad).contains("error"));
+            QVERIFY(rule(bad).value("visible").toBool());
+        }
+        doc.setControlValues({{"flag",false}});
+        QCOMPARE(scene::controlIndex(doc.controls()).value("shown").toInt(),4);
+        doc.undo();
+        auto apply=[&](QByteArray data){doc.editControls(QJsonDocument::fromJson(data).array());};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(R"([{"op":"move","key":"mode","to":1},{"op":"remove","key":"flag"}])"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(R"([{"op":"edit","key":"flag","definition":{"value":0}}])"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(R"([{"op":"edit","key":"speed","definition":{"step":0}}])"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(R"([{"op":"edit","key":"speed","definition":{"condition":"absent.value"}}])"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(R"([{"op":"add","key":"flag","definition":{"type":"bool","value":false,"text":"bad"}}])"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(R"([{"op":"add","key":"x","definition":{"type":"combo","value":"0","text":"bad","options":[{"label":"a","value":"0"},{"label":"b","value":"0"}]}}])"));
+        QCOMPARE(doc.controls(),preview);
+        doc.redo();
+        doc.undo();
+        apply(R"([{"op":"move","key":"speed","to":1},{"op":"edit","key":"tone","definition":{"text":"Tint"}}])");
+        QCOMPARE(scene::controlOrder(doc.controls()).at(1),QString("speed"));
+        QCOMPARE(doc.controls().value("tone").toObject().value("text").toString(),QString("Tint"));
+        doc.undo();
+        QCOMPARE(doc.controls(),preview);
+        doc.undo();
+        QVERIFY(!doc.requiresProject() && !doc.dirty());
+    }
+
+    void typedBindings()
+    {
+        Document doc("Bindings",640,360,"#000000");
+        const auto layer=QJsonDocument::fromJson(R"({
+            "id":1,"name":"Plate","image":"models/util/solidlayer.json","size":"64 64","origin":"32 32 0",
+            "alpha":{"value":0.75,"extra":7,"script":"preserved","scriptproperties":{"a/b":{"value":0.6,"keep":1}}},
+            "effects":[{"file":"effects/test/effect.json","passes":[{"constantshadervalues":{"gain ":1.0}}]}]
+        })").object();
+        doc.appendLayer(layer,{});
+        doc.editControls(QJsonDocument::fromJson(R"([
+            {"op":"add","key":"switch1","definition":{"type":"bool","text":"Visible","value":false}},
+            {"op":"add","key":"amount","definition":{"type":"slider","text":"Amount","min":0,"max":1,"value":0.3}},
+            {"op":"add","key":"choice","definition":{"type":"combo","text":"Choice","value":"a","options":[{"label":"A","value":"a"}]}}
+        ])").array());
+        const auto before=doc.get(1,"");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.bindProperty(1,"/visible","amount"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.bindProperty(1,"/alpha/script","amount"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.bindProperty(1,"/alpha/scriptproperties/a/b","amount"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.bindProperty(1,"/visible",QJsonObject({{"name","choice"},{"condition","b"}})));
+        QCOMPARE(doc.get(1,""),before);
+        doc.bindProperty(1,"/visible",QJsonObject{{"name","choice"},{"condition","a"}});
+        QVERIFY(doc.get(1,"/visible/value").toBool());
+        const auto removeChoice=QJsonDocument::fromJson(R"([
+            {"op":"edit","key":"choice","definition":{"value":"b","options":[{"label":"B","value":"b"}]}}
+        ])").array();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editControls(removeChoice));
+        QCOMPARE(doc.controls().value("choice").toObject().value("value").toString(),QString("a"));
+        doc.bindProperty(1,"/effects/0/visible","switch1");
+        doc.bindProperty(1,"/effects/0/passes/0/constantshadervalues/gain ","amount");
+        doc.bindProperty(1,"/alpha/scriptproperties/a~1b","amount");
+        doc.bindProperty(1,"/alpha","amount");
+        QCOMPARE(doc.get(1,"/alpha/value").toDouble(),.75);
+        QCOMPARE(doc.get(1,"/alpha/scriptproperties/a~1b/user").toString(),QString("amount"));
+        QCOMPARE(doc.get(1,"/alpha/scriptproperties/a~1b/keep").toInt(),1);
+        QCOMPARE(doc.get(1,"/alpha/extra").toInt(),7);
+        QCOMPARE(doc.get(1,"/alpha/script").toString(),QString("preserved"));
+        doc.bindProperty(1,"/alpha",QJsonValue::Null);
+        QVERIFY(!doc.get(1,"/alpha").toObject().contains("user"));
+        QJsonArray erase{QJsonObject{{"op","remove"},{"key","amount"}}};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editControls(erase));
+        for (int i=0;i<6;++i) doc.undo();
+        QCOMPARE(doc.get(1,""),before);
+        doc.editControls(erase);
+        QVERIFY(!doc.controls().contains("amount"));
+        doc.undo();
+        QVERIFY(doc.controls().contains("amount"));
+    }
+
     void arrangeLayers()
     {
         Sample sample;

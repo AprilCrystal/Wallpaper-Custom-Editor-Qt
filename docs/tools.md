@@ -1,6 +1,6 @@
-# WPE Tools 0.13.0 · CLI 和 MCP
+# WPE Tools 0.14.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **95 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **100 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -218,6 +218,11 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `scene_resources` | id? | 资源引用边 `edges`、状态计数 `counts` 和解析诊断 `issues`，按需限制到某一层 |
 | `scene_controls` | 无 | 读取当前工程的 `general.properties` 控件定义 |
 | `property_list` | 无 | 按顺序列出属性键、纯文本标签、原始定义、可编辑状态及快速更新条件 |
+| `property_condition` | condition, values? | 在可选的临时值下检查显示条件。返回状态、是否显示、引用键和错误位置，不执行脚本 |
+| `property_plan` | steps | 预览定义更改，不提交。返回结构与 `property_list` 相同，含分组和条件继承后的 `visible` |
+| `property_design` | steps | 按顺序创建、修改、重排及移除定义，整批一次撤销。操作失败保留重做历史 |
+| `property_targets` | id | 列出可以绑定的路径、类型、存档初值、脚本与动画标志，含可用的隐式默认值 |
+| `property_bind` | id, path, user | 使用匹配的属性键。开关可用 `{"name":"mode","condition":"day"}`，传 null 解除绑定 |
 | `property_values` | values | 成组修改工程默认值。例 `{"values":{"clock":true,"speed":0.2,"tint":"0.3 0.5 1"}}`。各键必须存在，类型匹配且数值在范围内。颜色使用 0 到 1 的 RGB 向量。下拉值来自定义的 options。整组一步撤销 |
 | `scene_bindings` | id? | `bindings` 列出默认值、用户控件引用、关联状态、脚本和动画标记 |
 | `scene_set` | id?, path, value | 设置已有标量属性或绑定默认值，返回状态 |
@@ -227,6 +232,20 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `scene_save` | output | 另存到新的 PKG 文件，标记当前状态已保存，保留撤销历史，返回文档状态 |
 | `project_export` | output, format?, title?, preview?, markSaved? | 把当前文档导出到新目录。默认 `packed`，也支持 `loose`。默认生成静态封面，保留当前保存标记和撤销历史 |
 | `scene_close` | discard? | 关闭当前文档，释放工作区快照和历史，返回 `{"closed":true}` |
+
+[设计属性](phase14.md)时，`property_plan` 和 `property_design` 共用 1–256 条操作。新属性使用固定键和定义，修改只提交要变动的字段。移动的 `to` 从 0 开始。下例可以直接作为工具参数。
+
+```json
+{"steps":[
+  {"op":"add","key":"sky","definition":{"type":"group","text":"天空"}},
+  {"op":"add","key":"mist","definition":{"type":"bool","text":"显示晨雾","value":true}},
+  {"op":"add","key":"density","definition":{"type":"slider","text":"浓度","min":0,"max":1,"value":0.65,"condition":"mist.value"}},
+  {"op":"edit","key":"density","definition":{"text":"晨雾浓度"}},
+  {"op":"move","key":"mist","to":1}
+]}
+```
+
+可用类型为 `group`、`text`、`bool`、`slider`、`color`、`combo` 和 `textinput`。下拉项附带 `options` 数组，每项有 label 和 value。移除示例为 `{"steps":[{"op":"remove","key":"density"}]}`。先检查 `property_targets`，按精确路径绑定，例如 `{"id":1,"path":"/alpha","user":"density"}`。
 
 修改属性后 `scene_status.requiresProject` 为真，防止误丢元数据，此时 `scene_save` 拒绝只存包。使用 `project_export` 输出完整工程。可选 `markSaved=true` 只在导出成功后设置保存点，保留撤销和重做。已有预览与文档一致时，开关、数值和颜色等符合快速路径的属性会发送到同一窗口，返回 `preview=dispatched`。这一字段表示已发送，画面应另取帧核对。交互窗口中不适用的情况会重载，普通取帧会话收到 `reload-required` 后应重开。见[阶段 13](phase13.md)。
 

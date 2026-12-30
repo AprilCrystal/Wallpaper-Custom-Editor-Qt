@@ -132,8 +132,8 @@ private:
     QString m_path, m_entry, m_title;
     scene::ObjectId m_id, selected;
     QHash<qint64, QTreeWidgetItem *> layerItems;
-    QJsonObject history, projectControls;
-    QAction *propertiesAction;
+    QJsonObject history, projectControls, sceneRoot;
+    QAction *propertiesAction, *designAction, *bindingAction;
     Inspector *editor;
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;

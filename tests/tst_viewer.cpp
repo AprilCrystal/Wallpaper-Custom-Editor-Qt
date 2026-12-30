@@ -915,6 +915,128 @@ private slots:
         open(.62,false);
     }
 
+    void controlDesign_data() { nativePreview_data(); }
+    void controlDesign()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        auto reset=qScopeGuard([&]{ QSettings::setDefaultFormat(fmt); });
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        scene::Document doc("Clouds",640,360,"#345678");
+        doc.appendLayer({{"name","晨雾"},{"id",1},{"origin","320 180 0"},{"size","224 140"},
+                         {"color","0.2 0.4 0.7"},{"solid",true},{"image","models/util/solidlayer.json"}},{});
+        const auto source=dir.filePath("scene.pkg");
+        doc.save(source);
+        pkg::writeNewFile(dir.filePath("project.json"),R"({"type":"scene","file":"scene.json","general":{"properties":{
+          "sky":{"type":"group","text":"天空","order":100},
+          "clock":{"type":"bool","text":"显示时钟","value":false,"order":101},
+          "time":{"type":"combo","text":"时间格式","value":"24","options":[{"value":"12","label":"12 小时"},{"value":"24","label":"24 小时"}],"condition":"clock.value","order":102},
+          "color":{"type":"color","text":"星光颜色","value":"0.25 0.73 0.92","order":103},
+          "clouds":{"type":"group","text":"云层与雾","order":104},
+          "mist":{"type":"bool","text":"显示晨雾","value":true,"order":105},
+          "speed":{"type":"slider","text":"云层速度","min":0,"max":5,"step":0.1,"precision":1,"value":1.2,"order":106}
+        }}})");
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280,820);
+        w.show();
+        auto act=[&](const char *name){return w.findChild<QAction *>(name);};
+        QVERIFY(!act("designProperties")->isEnabled());
+        w.open(source);
+        QTRY_VERIFY(!w.busy());
+        auto *c=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        auto *layers=w.findChild<QTreeWidget *>("layers");
+        QVERIFY(c && layers && layers->topLevelItemCount()==1);
+        layers->setCurrentItem(layers->topLevelItem(0));
+        QTRY_VERIFY(c->selection() && c->selection()->id==1);
+        QTRY_VERIFY(act("designProperties")->isEnabled());
+        bool created=false, applied=false, bound=false;
+        QTimer::singleShot(50,&w,[&] {
+            auto *d=w.findChild<QDialog *>("controlDesigner");
+            QVERIFY(d);
+            QTimer::singleShot(5000,d,&QDialog::reject);
+            auto *table=d->findChild<QTreeWidget *>("designList");
+            auto *visible=d->findChild<QCheckBox *>("visibleControls");
+            QVERIFY(table && visible);
+            QCOMPARE(table->topLevelItemCount(),2);
+            QCOMPARE(table->topLevelItem(0)->childCount(),3);
+            QCOMPARE(table->topLevelItem(1)->childCount(),2);
+            visible->setChecked(true);
+            QVERIFY(table->topLevelItem(0)->child(1)->isHidden());
+            visible->setChecked(false);
+            QTimer::singleShot(50,d,[&] {
+                auto *form=w.findChild<QDialog *>("controlDefinition");
+                QVERIFY(form);
+                QTimer::singleShot(3000,form,&QDialog::reject);
+                auto *type=form->findChild<QComboBox *>("controlType");
+                QVERIFY(type && type->findData("slider")>=0);
+                type->setCurrentIndex(type->findData("slider"));
+                form->findChild<QLineEdit *>("controlKey")->setText("density");
+                form->findChild<QLineEdit *>("controlTitle")->setText("晨雾浓度");
+                form->findChild<QDoubleSpinBox *>("initialNumber")->setValue(.65);
+                form->findChild<QLineEdit *>("controlCondition")->setText("mist.value");
+                capture(*form,"control-form-"+suffix);
+                form->findChild<QPushButton *>("commitDefinition")->click();
+                created=true;
+            });
+            d->findChild<QPushButton *>("newControl")->click();
+            QVERIFY(created);
+            QCOMPARE(table->topLevelItem(1)->childCount(),3);
+            d->findChild<QPushButton *>("undoControl")->click();
+            QCOMPARE(table->topLevelItem(1)->childCount(),2);
+            d->findChild<QPushButton *>("redoControl")->click();
+            QCOMPARE(table->currentItem()->data(0,Qt::UserRole).toString(),QString("density"));
+            capture(*d,"control-design-"+suffix);
+            applied=true;
+            d->findChild<QPushButton *>("applyDesign")->click();
+        });
+        act("designProperties")->trigger();
+        QVERIFY(applied);
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(w.isWindowModified());
+        auto *bind=act("bindProperty");
+        QVERIFY(bind && bind->isEnabled());
+        QTimer::singleShot(50,&w,[&] {
+            auto *d=w.findChild<QDialog *>("bindControl");
+            QVERIFY(d);
+            QTimer::singleShot(4000,d,&QDialog::reject);
+            auto *list=d->findChild<QTreeWidget *>("bindingTargets");
+            auto *key=d->findChild<QComboBox *>("bindingKey");
+            auto *submit=d->findChild<QPushButton *>("applyBinding");
+            QVERIFY(list && key && submit);
+            for (int i=0;i<list->topLevelItemCount();++i)
+                if (list->topLevelItem(i)->data(0,Qt::UserRole).toJsonObject().value("path")=="/alpha")
+                    list->setCurrentItem(list->topLevelItem(i));
+            QVERIFY(key->findData("density")>=0 && key->findData("mist")<0);
+            key->setCurrentIndex(key->findData("density"));
+            QVERIFY(submit->isEnabled());
+            capture(*d,"control-binding-"+suffix);
+            bound=true;
+            submit->click();
+        });
+        bind->trigger();
+        QVERIFY(bound);
+        QTRY_VERIFY(!w.busy());
+        auto isLinked=[&]{ return c->selection() && c->selection()->object.value("alpha").toObject().value("user")=="density"; };
+        QTRY_VERIFY(isLinked());
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!isLinked() && w.isWindowModified());
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        for (int i=0;i<2;++i) {
+            act("redo")->trigger();
+            QTRY_VERIFY(!w.busy());
+        }
+        QVERIFY(isLinked());
+    }
+
     void repairDialog_data() { nativePreview_data(); }
     void repairDialog()
     {

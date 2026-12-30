@@ -171,7 +171,29 @@ std::optional<QJsonObject> propertyDialog(QWidget *owner,const QJsonObject &cont
     auto id=[&]{return list->currentItem() ? list->currentItem()->data(0,Qt::UserRole).toString() : QString();};
     auto initial=[&]{return controls.value(id()).toObject();};
     auto value=[&]{return changes.value(id()).isUndefined() ? initial().value("value") : changes.value(id());};
+    auto displayState=[&] {
+        const auto spec=initial();
+        const auto expression=spec.value("condition").toString();
+        auto working=controls;
+        for (auto i=changes.constBegin();i!=changes.constEnd();++i) {
+            auto o=working.value(i.key()).toObject();
+            o.insert("value",i.value());
+            working.insert(i.key(),o);
+        }
+        const auto report=scene::displayCondition(working,expression);
+        const auto parent=list->currentItem() ? list->currentItem()->data(0,Qt::UserRole+2).toString() : QString();
+        const auto groupRule=working.value(parent).toObject().value("condition").toString();
+        const auto group=scene::displayCondition(working,groupRule);
+        const auto note=!group.value("visible").toBool() ? QString("所属分组隐藏") :
+                     report.contains("error") || group.contains("error") ? QString("条件待修复，保留显示") :
+                     !report.value("visible").toBool() ? QString("条件隐藏") :
+                     expression.isEmpty() && groupRule.isEmpty() ? QString() : QString("条件显示");
+        rule->setText((note+(expression.isEmpty() ? "" : "    "+expression)).left(512));
+        rule->setToolTip(QStringList{groupRule,expression,report.value("error").toString(),
+                                    group.value("error").toString()}.join('\n').trimmed().toHtmlEscaped());
+    };
     auto update=[&] {
+        displayState();
         ok->setEnabled(!changes.isEmpty());
         reset->setEnabled(changes.contains(id()));
         const auto prefix=changes.isEmpty() ? QString() : QString("已改 %1 项    ").arg(changes.size());
@@ -210,8 +232,6 @@ std::optional<QJsonObject> propertyDialog(QWidget *owner,const QJsonObject &cont
         key->setCursorPosition(0);
         key->setVisible(list->currentItem());
         valueHeading->setVisible(writable);
-        rule->setText(spec.contains("condition") ? "条件    "+spec.value("condition").toString().left(512) : QString());
-        rule->setToolTip(rule->text().toHtmlEscaped());
         hint->setText(!writable ? QString() : live ?
             (playing ? "应用后发送给当前原生窗口" : "动态预览支持直接更新") :
             (playing ? "应用后重新加载预览" : "动态预览需重新加载"));
@@ -271,6 +291,7 @@ std::optional<QJsonObject> propertyDialog(QWidget *owner,const QJsonObject &cont
         const auto name=row.value("key").toString();
         cell->setData(0,Qt::UserRole,name);
         cell->setData(0,Qt::UserRole+1,row.value("editable").toBool());
+        cell->setData(0,Qt::UserRole+2,row.value("group").toString());
         cell->setToolTip(0,(cell->text(0)+"\n"+name).toHtmlEscaped());
     }
     auto filterNow=[&] {

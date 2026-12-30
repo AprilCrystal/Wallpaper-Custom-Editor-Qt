@@ -138,6 +138,30 @@ QJsonArray definitions(bool mcp)
     add("scene_resources", "Resolve dependencies of one layer or the entire scene.", {{"id", id}});
     add("scene_controls", "Read project user controls and their defaults.");
     add("property_list", "List ordered properties with inert display labels, stored definitions and live update eligibility.");
+    const QJsonObject real{{"type", "number"}};
+    const QJsonObject option{{"type","object"},{"properties",QJsonObject{{"label",file},{"value",QJsonObject{{"type",QJsonArray{"string","number"}}}}}},
+        {"required",QJsonArray{"label","value"}},{"additionalProperties",false}};
+    const QJsonObject definition{{"type","object"},{"properties",QJsonObject{
+        {"type",QJsonObject{{"type","string"},{"enum",QJsonArray{"bool","slider","color","combo","textinput","text","group"}}}},
+        {"text",file},{"value",scalar},{"condition",str},{"min",real},{"max",real},{"step",real},
+        {"fraction",boolean},{"precision",QJsonObject{{"type","integer"},{"minimum",0},{"maximum",8}}},
+        {"options",QJsonObject{{"type","array"},{"items",option},{"minItems",1},{"maxItems",256}}}}},
+        {"additionalProperties",false}};
+    const QJsonObject opSpec{{"type","object"},{"properties",QJsonObject{
+        {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"add","edit","move","remove"}}}},
+        {"key",file},{"definition",definition},{"to",QJsonObject{{"type","integer"},{"minimum",0}}}}},
+        {"required",QJsonArray{"op","key"}},{"additionalProperties",false}};
+    const QJsonObject changes{{"type","array"},{"items",opSpec},{"minItems",1},{"maxItems",256}};
+    add("property_condition","Check a display condition using project values, optionally with temporary overrides. No JS runs.",
+        {{"condition",str},{"values",QJsonObject{{"type","object"},{"additionalProperties",scalar}}}},{"condition"});
+    add("property_plan","Preview ordered property changes without committing. The same steps work with property_design.",
+        {{"steps",changes}},{"steps"});
+    add("property_design","Create or change controls, groups and conditions, move by zero-based position or remove. One undo step.",
+        {{"steps",changes}},{"steps"});
+    add("property_targets","List supported fields on a layer, including effect values and nested script inputs.",
+        {{"id",id}},{"id"});
+    add("property_bind","Bind a supported target to a type-compatible control, combo choice or null. Preserve the fallback.",
+        {{"id",id},{"path",pointer},{"user",user}},{"id","path","user"});
     add("property_values", "Change one or more project defaults as one undo step. Update a compatible active preview in place. Save via project_export.",
         {{"values", QJsonObject{{"type","object"},{"additionalProperties",scalar}}}}, {"values"});
     add("scene_bindings", "List user, script and animation bindings with resolution status.", {{"id", id}});
@@ -158,7 +182,6 @@ QJsonArray definitions(bool mcp)
         {{"output", file}, {"title", str}, {"preview", boolean}, {"markSaved",boolean},
          {"format", QJsonObject{{"type","string"}, {"enum",QJsonArray{"packed","loose"}}}}}, {"output"});
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
-    const QJsonObject real{{"type", "number"}};
     const QJsonObject layer{{"type","integer"},{"minimum",0},{"description","Layer ID. Editing defaults to current selection."}};
     add("canvas_guides", "Read or update session design guides for the Qt workspace and live edit view. No document changes.",
         {{"grid",boolean},{"thirds",boolean},{"smart",boolean},{"snap",boolean},
@@ -544,19 +567,47 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return result;
     }
     if (name=="property_list") return scene::controlIndex(m_doc->controls());
+    if (name=="property_condition") {
+        const auto values=args.value("values").toObject();
+        auto controls=m_doc->controls();
+        if (!values.isEmpty()) controls=scene::changedControls(controls,values);
+        return scene::displayCondition(controls,args.value("condition").toString());
+    }
+    if (name=="property_plan") return scene::controlIndex(scene::authorControls(m_doc->controls(),
+        args.value("steps").toArray(),m_doc->get({},"").toObject()));
+    if (name=="property_targets" || name=="property_bind") {
+        const auto layer=args.value("id").toInteger();
+        if (name=="property_targets")
+            return {{"id",layer},{"locked",m_doc->locked(layer)},{"targets",scene::propertyTargets(m_doc->get(layer,"").toObject())}};
+        if (m_mask) throw Error("Finish the mask draft first");
+        const bool live=m_native.current(*m_doc);
+        if (m_surface && (!m_surface->editing() || !live)) throw Error("Enter a current live edit view first");
+        const auto before=m_doc->get(layer,"");
+        m_doc->bindProperty(layer,args.value("path").toString(),args.value("user"));
+        auto result=m_doc->status();
+        const bool changed=before!=m_doc->get(layer,"");
+        result.insert("changed",changed);
+        if (changed && live) {
+            result.insert("preview","reload-required");
+            if (m_surface) try { refresh(); result.insert("preview","reloaded"); }
+            catch (const Error &e) { result.insert("previewError",QString::fromUtf8(e.what())); }
+        }
+        return result;
+    }
     const bool propertyUndo=name=="scene_undo" && m_doc->status().value("undoProperties").toBool();
     const bool propertyRedo=name=="scene_redo" && m_doc->status().value("redoProperties").toBool();
-    if (name=="property_values" || propertyUndo || propertyRedo) {
+    if (name=="property_values" || name=="property_design" || propertyUndo || propertyRedo) {
         if (m_mask) throw Error("Finish the mask draft first");
         const bool live=m_native.current(*m_doc);
         if (m_surface && (!m_surface->editing() || !live)) throw Error("Enter a current live edit view first");
         const auto before=m_doc->controls();
         if (propertyUndo) m_doc->undo();
         else if (propertyRedo) m_doc->redo();
+        else if (name=="property_design") m_doc->editControls(args.value("steps").toArray());
         else m_doc->setControlValues(args.value("values").toObject());
         auto result=m_doc->status();
         const bool changed=before!=m_doc->controls();
-        if (name=="property_values") result.insert("changed",changed);
+        if (!propertyUndo && !propertyRedo) result.insert("changed",changed);
         if (live && changed) {
             try {
                 if (m_native.syncValues(*m_doc)) result.insert("preview","dispatched");

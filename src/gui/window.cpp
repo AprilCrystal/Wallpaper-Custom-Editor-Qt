@@ -7,6 +7,7 @@
 #include "projectiondialog.h"
 #include "layerdialog.h"
 #include "propertydialog.h"
+#include "propertydesign.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include "exportdialog.h"
@@ -67,7 +68,7 @@ struct Reply {
     bool videoImported=false, sameImage=false;
     bool structural = false;
     std::optional<QList<qint64>> newSelection;
-    QJsonObject history, projectControls;
+    QJsonObject history, projectControls, sceneRoot;
     Layout layout;
     QJsonArray nodes, textures;
     QHash<qint64, QImage> thumbnails;
@@ -690,6 +691,26 @@ void Window::menus()
         if (changes) changeControls([v=*changes](scene::Document &doc){doc.setControlValues(v);});
     });
     propertiesAction->setObjectName("projectProperties");
+    designAction=edit->addAction(tr("设计用户属性…"),QKeySequence("Ctrl+F8"),this,[this] {
+        const quint64 ticket=serial;
+        const auto steps=designProperties(this,projectControls,sceneRoot);
+        if (steps && ticket==serial)
+            changeControls([steps=*steps](scene::Document &doc){ doc.editControls(steps); });
+    });
+    designAction->setObjectName("designProperties");
+    bindingAction=layerMenu->addAction(tr("绑定用户属性…"),QKeySequence("Ctrl+Shift+B"),this,[this] {
+        const auto *layer=canvas->selection();
+        if (!layer || !selected || layer->id!=*selected) return;
+        const auto id=*selected;
+        const quint64 ticket=serial;
+        const auto link=bindProperty(this,projectControls,layer->object);
+        if (link && ticket==serial && selected && *selected==id)
+            change([id,link=*link](scene::Document &doc){
+                doc.bindProperty(id,link.value("path").toString(),link.value("user"));
+            });
+    });
+    bindingAction->setObjectName("bindProperty");
+    layers->addAction(bindingAction);
     play->addSeparator();
     playerAction = play->addAction(tr("选择 Wallpaper Engine 播放器…"), this, &Window::choosePlayer);
     clearPlayer = play->addAction(tr("清除播放器路径"), this, [this] {
@@ -1844,6 +1865,8 @@ void Window::updateActions()
     styleAction->setEnabled(writable && (text || image=="models/util/solidlayer.json" || image=="models/util/composelayer.json"));
     editor->styleEnabled(styleAction->isEnabled());
     effectAction->setEnabled(writable && (text || !image.isEmpty()));
+    designAction->setEnabled(canAdd);
+    bindingAction->setEnabled(writable);
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     inspectorTabs->setTabEnabled(1,!editor->hasDraft());
@@ -2239,6 +2262,7 @@ void Window::load(const QString &path, Command command, Factory create)
         if (worker->doc) {
             reply.history=worker->doc->status();
             reply.projectControls=worker->doc->controls();
+            reply.sceneRoot=worker->doc->get({},"").toObject();
         }
         if (worker->renderer) reply.cache = worker->renderer->textures.status();
         QMetaObject::invokeMethod(this, [this, ticket, reply, path] {
@@ -2328,6 +2352,7 @@ void Window::apply(Reply reply)
     }
     history = reply.history;
     projectControls=reply.projectControls;
+    sceneRoot=reply.sceneRoot;
     updateActions();
     const bool ok = reply.error.isEmpty();
     const bool composite = !m_id && m_entry.isEmpty();
