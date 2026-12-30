@@ -5,6 +5,7 @@ import filecmp
 import ctypes
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,7 +48,19 @@ def main():
                  "licenses/tree-sitter-css/LICENSE", "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
     check(not (release / "Qt6Test.dll").exists(), "Qt Test must not be shipped")
-    check(not any(release.rglob("*.pkg")), "Unexpected input package in release")
+    for file in release.rglob("*"):
+        check(file.suffix.lower() not in {".pkg", ".tex", ".mp4", ".mdmp", ".pdb"} and
+              file.name.lower() not in {"scene.json", "project.json", "wpe-package.json"},
+              f"Unexpected project or debug data in release: {file.name}")
+    for doc in release.glob("*.md"):
+        for href in re.findall(r"\]\(([^)]+)\)", doc.read_text(encoding="utf-8")):
+            name = href.split("#", 1)[0]
+            if not name or name.startswith(("https://", "http://", "mailto:")):
+                continue
+            check(not name.startswith(("/", "\\")) and ":" not in name, f"Local link in {doc.name}")
+            target = (release / name).resolve()
+            check(target.is_relative_to(release) and target.is_file(), f"Broken link in {doc.name}: {name}")
+    print("Bundled document links and file exclusions OK", flush=True)
     with tempfile.TemporaryDirectory(dir=build) as directory:
         temp = Path(directory)
         cli = release / "wpe-tools.exe"

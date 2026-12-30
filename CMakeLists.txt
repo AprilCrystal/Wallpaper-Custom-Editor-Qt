@@ -143,7 +143,7 @@ wpe_deploy_runtime(WPE)
 install(TARGETS WPE wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.md docs/export.md docs/native-preview.md
     docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/blending.md docs/fonts.md docs/camera-paths.md docs/effects.md docs/puppet.md docs/recovery.md docs/standalone.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
-    docs/asset-validation.json DESTINATION .)
+    docs/asset-validation.json docs/ffmpeg-notice.md docs/sample-summary.json docs/phase10-validation.json DESTINATION .)
 if(WIN32)
     install(FILES tools/verify_portable.ps1 DESTINATION .)
     install(CODE "include(\"$<TARGET_FILE:wpe-pkg>.runtime.cmake\")")

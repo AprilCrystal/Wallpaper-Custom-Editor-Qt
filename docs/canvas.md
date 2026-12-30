@@ -86,7 +86,7 @@
 
 ## 阶段 4 验证
 
-在仓库根目录运行 [verify_canvas.py](../tools/verify_canvas.py)。需要 Python 3.9 或更高版本、完整的 Qt 工具目录和视频取帧后端。脚本使用 Python 标准库。将 `WPE_TEST_SAMPLES` 设为与[阶段 1 清单](sample-summary.json)对应的 31 包样本根目录，每个原包旁应保留对应的 `project.json`。
+在仓库根目录运行 [verify_canvas.py](https://github.com/AprilCrystal/Wallpaper-Custom-Editor-Qt/blob/main/tools/verify_canvas.py)。需要 Python 3.9 或更高版本、完整的 Qt 工具目录和视频取帧后端。脚本使用 Python 标准库。将 `WPE_TEST_SAMPLES` 设为与[阶段 1 清单](sample-summary.json)对应的 31 包样本根目录，每个原包旁应保留对应的 `project.json`。
 
 ```powershell
 python -B tools/verify_canvas.py "$env:WPE_TEST_SAMPLES" --exe .\dist\wpe-tools\wpe-tools.exe --report .\build\canvas-report.json

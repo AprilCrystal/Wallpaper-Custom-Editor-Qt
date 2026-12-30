@@ -1,6 +1,6 @@
-# Optional video decoder
+# Optional video support
 
-WPE calls the adjacent FFmpeg executable in a separate process to read a single video frame.
+WPE calls the adjacent FFmpeg executable in a separate process for video frame extraction and video editing, including trimming and re-encoding.
 The optional program is independent of WPE's source license. It is not stored in the WPE repository.
 
 The local Windows validation build used the unmodified 64-bit FFmpeg 7.1 essentials build
