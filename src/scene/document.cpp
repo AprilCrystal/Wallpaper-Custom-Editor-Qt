@@ -411,6 +411,13 @@ void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteA
            "Add layer " + QString::number(id), &files,false,streams);
 }
 
+void Document::appendAsset(const QString &target,const QByteArray &bytes)
+{
+    if (bytes.isEmpty()) throw Error("Empty assets are not supported");
+    auto tail=m_archive->prepareAppend({{target,bytes}},m_raw.size());
+    m_history.push(new Edit(*this,{},-3,"Restore "+target,std::move(tail)));
+}
+
 void Document::appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files)
 {
     const int i = order(id);

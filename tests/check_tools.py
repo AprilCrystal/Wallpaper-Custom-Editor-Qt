@@ -405,6 +405,12 @@ def authoring_requests(work):
         "nudge_second": request("canvas_select",id=1,toggle=True),
         "nudge_undo": request("scene_undo"),
         "nudge_back": request("canvas_state"),
+        "old_source": request("scene_get",id=1),
+        "new_source": request("media_replace",id=1,path="scene.png"),
+        "asset_checked": request("asset_check",id=1,root="authoring/assets"),
+        "reject_bad_repair": request("asset_restore",target="materials/undeclared.tex",path="scene.png",root="authoring/assets"),
+        "replace_undo": request("scene_undo"),
+        "restored_source": request("scene_get",id=1),
         "replace": request("scene_new", discard=True, **fresh),
         "reset_new": request("canvas_state"),
         "reject_fake_video": request("video_import",path="scene.png"),
@@ -438,6 +444,9 @@ def authoring_requests(work):
 
 
 def check_authoring(results, png_hash):
+    assert results["new_source"]["previousModel"] == results["old_source"]["value"]["image"]
+    assert results["old_source"] == results["restored_source"]
+    assert "missingAssets" in results["asset_checked"]
     assert "fonts" in results["font_options"]
     assert results["new_title"]["id"] == 1 and results["new_title"]["created"]
     assert results["title_style"]["changed"] and results["title_view"]["truncated"]
@@ -549,7 +558,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 88
+    assert len(advertised) == len(tools) == 91
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -566,7 +575,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 88
+        assert len(server) == len(remote) == 91
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

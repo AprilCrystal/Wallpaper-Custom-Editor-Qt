@@ -34,6 +34,7 @@ public:
     void open(const QString &path);
     void importPicture(const QString &path);
     void importVideo(const QString &path);
+    void replaceMediaFile(const QString &path);
     bool busy() const { return m_busy; }
     const QImage &image() const { return nativeMode ? liveFrame.pixels : m_preview.pixels; }
     bool nativeActive() const { return nativeMode; }
@@ -126,7 +127,7 @@ private:
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;
     QWidget *propertyPage;
-    QAction *componentAction, *stackAction, *styleAction;
+    QAction *componentAction, *stackAction, *styleAction, *replaceAction;
     QList<QAction *> createLayerActions;
     QPushButton *createLayerButton;
     scene::ObjectId requestedStack;

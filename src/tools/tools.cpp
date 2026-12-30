@@ -182,6 +182,12 @@ QJsonArray definitions(bool mcp)
     add("canvas_opacity", "Change local opacity from 0 to 1.",
         {{"id",layer},{"opacity",QJsonObject{{"type","number"},{"minimum",0},{"maximum",1}}}}, {"opacity"});
     add("canvas_text", "Edit the text default and keep bindings.", {{"id",layer},{"text",str}}, {"text"});
+    add("media_replace","Use a new local picture, MP4 or Video descriptor for one selected image layer. Keep its ID, effects and transforms.",
+        {{"id",id},{"path",file}},{"id","path"});
+    add("asset_check","Inspect references and group missing dependencies by path, including affected layers and locks. Check a manual engine root before restoration.",
+        {{"id",id},{"root",file}});
+    add("asset_restore","Supply one unresolved dependency at its declared path for all referring layers. No overwrites. Use asset_check first.",
+        {{"target",file},{"path",file},{"root",file}},{"target","path","root"});
     add("asset_list", "Inspect layer assets and inline scripts. Optionally specify an explicit loose assets root.",
         {{"id",id},{"root",file}});
     add("asset_extract", "Export a layer manifest and linked files to a new directory. Optional explicit loose assets root.",
@@ -584,14 +590,22 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name=="font_list") return scene::fontList(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString());
     const bool design=name=="text_create" || name=="text_style" || name=="solid_create" ||
                       name=="compose_create" || name=="surface_style";
-    const bool component=design || name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+    const bool component=design || name=="asset_restore" || name=="media_replace" ||
+                         name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
         const auto revision = m_doc->revision();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
-        if (design) {
+        if (name=="media_replace" || name=="asset_restore") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            const auto source=path(args.value("path").toString());
+            if (name=="media_replace") {
+                result=replaceMedia(*m_doc,*id,source);
+                select(id);
+            } else result=restoreAsset(*m_doc,path(args.value("root").toString()),args.value("target").toString(),source);
+        } else if (design) {
             if (m_mask) throw Error("Finish the mask draft first");
             auto options=args;
             if (options.contains("font") && options.contains("fontPath"))
@@ -662,6 +676,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name.startsWith("asset_")) {
         const auto root = args.contains("root") ? path(args.value("root").toString()) : QString();
         scene::AssetCatalog catalog(*m_doc, root);
+        if (name=="asset_check") return catalog.check(id);
         return name == "asset_list" ? catalog.list(id) : catalog.extract(*id, output());
     }
     if (name=="canvas_selection") {

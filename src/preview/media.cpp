@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "media.h"
 #include "scene/authoring.h"
+#include "scene/assets.h"
+#include <QRawFont>
 #include "texture/texture.h"
 #include <QDir>
 #include <QFileInfo>
@@ -128,27 +130,17 @@ VideoInput VideoInput::read(const QString &input)
     return result;
 }
 
-QJsonObject VideoInput::insert(scene::Document &doc,const QString &overrideName) const
+QJsonObject VideoInput::insert(scene::Document &doc,const QString &overrideName,scene::ObjectId replace) const
 {
     const auto label=overrideName.isEmpty() ? name : overrideName.trimmed();
     if (label.isEmpty() || label.size()>255 || label.contains(QChar::Null)) throw Error("Invalid video layer name");
-    const auto id=scene::nextObjectId(doc);
+    const auto id=replace ? *replace : scene::nextObjectId(doc);
     const auto projection=doc.get({},"").toObject().value("general").toObject().value("orthogonalprojection").toObject();
     const auto width=projection.value("width").toInt(1920);
     const auto height=projection.value("height").toInt(1080);
     if (width<=0 || height<=0 || size.isEmpty()) throw Error("Invalid dimensions for video import");
     const auto scale=qMin(1.,qMin(double(width)/size.width(),double(height)/size.height()));
-    QSet<QString> occupied;
-    for (const auto &e : doc.assets().entries()) occupied.insert(e.path.toCaseFolded());
-    QString stem,model,material,tex;
-    for (int suffix=0;;++suffix) {
-        stem="wpe_video_"+QString::number(id);
-        if (suffix) stem+="_"+QString::number(suffix);
-        model="models/"+stem+".json";
-        material="materials/"+stem+".json";
-        tex="materials/"+stem+".tex";
-        if (!occupied.contains(model) && !occupied.contains(material) && !occupied.contains(tex)) break;
-    }
+    const auto [stem,model,material,tex]=scene::visualPaths(doc,"wpe_video_",id);
     const QJsonObject pass{{"shader","genericimage2"},{"textures",QJsonArray{stem}},
         {"blending","translucent"},{"cullmode","nocull"},{"combos",QJsonObject{{"VERSION",2}}},
         {"depthtest","disabled"},{"depthwrite","disabled"}};
@@ -157,12 +149,80 @@ QJsonObject VideoInput::insert(scene::Document &doc,const QString &overrideName)
         {material,compact({{"passes",QJsonArray{pass}}})}};
     const auto origin=QString("%1 %2 0").arg(width/2.).arg(height/2.);
     const auto scaleText=QString::number(scale,'g',15);
-    doc.appendLayer({{"id",id},{"name",label},{"image",model},{"origin",origin},{"castshadow",false},
+    scene::assignVisual(doc,replace,{{"id",id},{"name",label},{"image",model},{"origin",origin},{"castshadow",false},
                      {"size",QString("%1 %2").arg(size.width()).arg(size.height())},
                      {"scale",scaleText+" "+scaleText+" 1"}},files,{{tex,payload}});
     return {{"id",id},{"name",label},{"texture",tex},{"material",material},{"model",model},
             {"width",size.width()},{"height",size.height()},{"scale",scale},{"bytes",payload.length},
             {"sourceType",projectDirectory.isEmpty() ? "mp4" : "video"},{"transcoded",false}};
+}
+
+QJsonObject replaceMedia(scene::Document &doc,qint64 id,const QString &source)
+{
+    const auto old=scene::replacementTarget(doc,id);
+    const auto previous=doc.get(id,"").toObject();
+    const auto video=source.endsWith(".mp4",Qt::CaseInsensitive) || !descriptor(source).isEmpty();
+    auto result=video ? VideoInput::read(source).insert(doc,"Video",id) : scene::importImage(doc,source,"Image",id);
+    result.remove("scale"); // Scale remains whatever the original layer stored.
+    result.insert("name",previous.value("name"));
+    result.insert("previousModel",old);
+    result.insert("media",video ? "video" : "image");
+    return result;
+}
+
+QJsonObject restoreAsset(scene::Document &doc,const QString &root,const QString &target,const QString &source)
+{
+    // Re-resolve immediately before staging. Never let the caller nominate
+    // an arbitrary archive path or shadow an existing engine component.
+    if (root.isEmpty()) throw Error("Check the selected engine asset library first");
+    scene::AssetCatalog catalog(doc,root);
+    QJsonObject item;
+    for (const auto &v : catalog.gaps(catalog.list())) {
+        if (v.toObject().value("path")==target) { item=v.toObject(); break; }
+    }
+    if (item.isEmpty()) throw Error("Not a missing project dependency");
+    if (!item.value("restorable").toBool()) throw Error("Cannot restore this asset: "+item.value("reason").toString());
+    const auto format=item.value("format").toString();
+    const auto ext=QFileInfo(source).suffix().toLower();
+    QByteArray bytes;
+    if (format=="texture" && ext!="tex") {
+        bytes=scene::maskTexture(source); // same lossless RGBA8 TEX encoder as a new image
+    } else {
+        QFile file(source);
+        pkg::openAssetInput(file);
+        const int limit=(format=="font" ? 32 : format=="json" ? 16 : 256)*1024*1024;
+        if (file.size()<=0 || file.size()>limit) throw Error("Invalid asset size");
+        bytes=file.read(limit);
+        if (file.size()!=bytes.size()) throw Error("Incomplete asset");
+    }
+    if (format=="font") {
+        if (QFileInfo(target).suffix().toLower()!=ext || !QRawFont(bytes,16).isValid())
+            throw Error("Expected a matching TTF or OTF font");
+    } else if (format=="json") {
+        if (ext!="json") throw Error("Expected a JSON resource");
+        const auto obj=scene::json::object(bytes,target);
+        if (target.startsWith("models/") && !obj.value("material").isString())
+            throw Error("Expected a model with a material");
+        if ((target.startsWith("materials/") || target.startsWith("effects/")) && obj.value("passes").toArray().isEmpty())
+            throw Error("Expected resource passes");
+        if (target.startsWith("scripts/") && !obj.value("paths").isArray())
+            throw Error("Expected a camera path file");
+        if (target.startsWith("particles/") && !(obj.contains("emitter") || obj.contains("children") ||
+            obj.contains("operator") || obj.contains("material"))) throw Error("Expected a particle definition");
+    } else if (format=="texture") {
+        pkg::Archive temporary("PKGV0024","{}");
+        temporary.prepareAppend({{target,bytes}},2).apply(true);
+        texture::Store check(temporary);
+        const auto info=check.info(target);
+        if (check.image(target).isNull()) throw Error("Cannot decode replacement texture");
+        item.insert("codec",info.codec);
+    } else throw Error("Unsupported dependency format");
+    doc.appendAsset(target,bytes);
+    item.remove("restorable");
+    item.remove("reason");
+    item.insert("resolution","package");
+    item.insert("bytes",bytes.size());
+    return item;
 }
 
 OpenedDocument openEditable(const QString &source,const QString &project)

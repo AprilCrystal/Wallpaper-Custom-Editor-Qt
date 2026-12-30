@@ -6,5 +6,6 @@
 class QWidget;
 
 namespace wpe::gui {
-QString showAssets(QWidget *parent, const QJsonObject &report, const QString &root);
+struct AssetChoice { QString output,target,source; };
+AssetChoice showAssets(QWidget *parent, const QJsonObject &report, const QString &root);
 } // namespace wpe::gui

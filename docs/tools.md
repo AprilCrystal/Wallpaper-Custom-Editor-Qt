@@ -1,6 +1,6 @@
 # WPE Tools 0.12.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **88 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **91 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -288,9 +288,14 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
 | `asset_list` | id?, root? | 省略 ID 时检查整个场景。返回 `layers`、`links`、`counts`、`issues`、`libraryEnabled`。每层列出特征 `kinds` 、脚本位置 `scriptPointers` 和读取光标的脚本位置 `cursorPointers` |
+| `media_replace` | id, path | 单层替换 PNG、JPEG、BMP、MP4 或 Video 工程。保留变换和其他共享引用，返回原模型、新模型、材质、贴图、像素尺寸和媒体类型 |
+| `asset_check` | id?, root? | 在 `asset_list` 基础上返回 `missingAssets`，含路径、分类、格式、所有受影响层 ID、锁定层 ID、能否补入和原因。仅查单层时仍列出所有共用者 |
+| `asset_restore` | target, path, root | 指定 `asset_check` 返回的包内缺失路径、用户选择的输入文件和引擎资产目录。重新检查后仅新增文件，不改引用。可撤销 |
 | `asset_extract` | id, output, root? | 导出一层的 `asset.json` 和 `files/`，返回 `id`、实际文件数 `files`、资源字节数 `bytes`、来源计数 `counts` 和诊断 `issues` |
 
 外部资产目录默认关闭。每次需要查找外部文件时，把 `root` 指向包含 `materials`、`models` 等子目录的本地 `assets` 文件夹，也可指定其上级 `wallpaper_engine` 目录。若该目录在 MCP 工作区之外，请通过 `--read-root` 授予读取权限。工具参数 `root` 只在当前调用内生效，MCP 的 `--root` 仍决定可写目录。
+
+修复接受对应扩展名的 TTF／OTF（32 MiB 以内）、可解码的 TEX（256 MiB 以内）或可导入的静态图片，另支持基本结构检查通过的模型、材质、效果、粒子和相机路径 JSON（16 MiB 以内）。初步检查不保证原生着色器、脚本和递归依赖可用。请使用可信文件。MCP 的 `path` 与 `root` 需要在授权目录内，`target` 使用包内相对路径。
 
 同路径优先使用包内文件。`asset_extract` 只复制 `package` 和 `engine` 两类可读文件，`missing` 和 `runtime` 仍保留在清单中。遇到 `blocked` 引用、路径冲突、输出目录已存在或提取资源超过 4 GiB 时会拒绝提取。外部库仅用于资产查找和单层提取。`project_export` 不会将库文件补入项目。详见[资产说明](assets.md)。
 

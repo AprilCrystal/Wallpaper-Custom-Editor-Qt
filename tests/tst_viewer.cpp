@@ -27,6 +27,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QTabBar>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QtTest>
 #include <cmath>
@@ -832,6 +833,89 @@ private slots:
         QTest::addColumn<QString>("theme");
         QTest::newRow("studio-dark") << QString("studio") << QString("dark");
         QTest::newRow("classic-light") << QString("classic") << QString("light");
+    }
+
+    void repairDialog_data() { nativePreview_data(); }
+    void repairDialog()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        const auto fmt=QSettings::defaultFormat();
+        const auto restore=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto root=dir.filePath("assets");
+        QVERIFY(QDir().mkpath(root));
+        QSettings().setValue("assetRoot",root);
+        auto rootScene=scene::blankScene(640,360,"#101010");
+        QJsonArray items;
+        for (int i=1;i<3;++i) {
+            items.append(QJsonObject{{"id",i},{"name",i==1 ? "左侧灯光" : "右侧灯光"},
+                {"image","models/light.json"},{"size","48 48"},{"origin",i==1 ? "160 180 0" : "480 180 0"}});
+        }
+        rootScene.insert("objects",items);
+        const auto raw=json(rootScene);
+        pkg::Archive archive("PKGV0024",raw);
+        archive.prepareAppend({{"models/light.json",R"({"material":"materials/light.json"})"},
+            {"materials/light.json",R"({"passes":[{"textures":["light"]}]})"}},raw.size()).apply(true);
+        const auto path=dir.filePath("source.pkg");
+        archive.saveWithEntry("scene.json",raw,path);
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280,820);
+        w.show();
+        auto act=[&](const char *name){return w.findChild<QAction *>(name);};
+        w.open(path);
+        QTRY_VERIFY(!w.busy());
+        QImage image(48,48,QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(dir.filePath("red.png")));
+        image.fill(Qt::blue);
+        QVERIFY(image.save(dir.filePath("blue.png")));
+        bool done=false;
+        QTimer poll;
+        connect(&poll,&QTimer::timeout,&w,[&] {
+            auto *d=w.findChild<QDialog *>("assetDialog");
+            if (!d || !d->isVisible()) return;
+            poll.stop();
+            QTimer::singleShot(5000,d,&QDialog::reject);
+            auto *tabs=d->findChild<QTabWidget *>("assetTabs");
+            auto *list=d->findChild<QTreeView *>("missingAssets");
+            auto *file=d->findChild<QLineEdit *>("repairPath");
+            auto *apply=d->findChild<QPushButton *>("restoreAsset");
+            QVERIFY(tabs && list && file && apply);
+            QCOMPARE(tabs->count(),4);
+            tabs->setCurrentIndex(3);
+            QCOMPARE(list->model()->rowCount(),1);
+            QCOMPARE(list->model()->index(0,2).data().toString(),QString("1, 2"));
+            QVERIFY(file->isEnabled() && !apply->isEnabled());
+            capture(*d,"repair-"+layout+"-"+theme);
+            file->setText(dir.filePath("red.png"));
+            QVERIFY(apply->isEnabled());
+            done=true;
+            apply->click();
+        });
+        poll.start(30);
+        act("sceneAssets")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(done && !w.busy(),10000);
+        QCOMPARE(w.image().pixelColor(160,180),QColor(Qt::red));
+        QCOMPARE(w.image().pixelColor(480,180),QColor(Qt::red));
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image().pixelColor(160,180),QColor("#101010"));
+        act("redo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTRY_VERIFY(act("replaceMedia")->isEnabled());
+        w.replaceMediaFile(dir.filePath("blue.png"));
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image().pixelColor(160,180),QColor(Qt::blue));
+        QCOMPARE(w.image().pixelColor(480,180),QColor(Qt::red));
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(w.image().pixelColor(160,180),QColor(Qt::red));
     }
 
     void layerAuthoring_data() { nativePreview_data(); }

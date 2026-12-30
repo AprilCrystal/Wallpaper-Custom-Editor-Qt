@@ -717,6 +717,14 @@ void Window::menus()
         });
     });
     projectionAction->setObjectName("sceneProjection");
+    replaceAction=assets->addAction(tr("替换选中图层的素材…"),QKeySequence("Ctrl+Shift+R"),this,[this] {
+        const auto file=QFileDialog::getOpenFileName(this,tr("替换素材，保留图层变换和效果"),{},
+            tr("图片与视频 (*.png *.jpg *.jpeg *.bmp *.mp4 project.json);;图片 (*.png *.jpg *.jpeg *.bmp);;视频 (*.mp4 project.json)"));
+        if (!file.isEmpty()) replaceMediaFile(file);
+    });
+    replaceAction->setObjectName("replaceMedia");
+    replaceAction->setToolTip(tr("仅替换当前图层。沿用原变换和效果，宽高采用新素材的像素尺寸。"));
+    layers->addAction(replaceAction);
     assetAction = assets->addAction(tr("查看场景资产…"), this, [this] { assetReport({}); });
     assetAction->setObjectName("sceneAssets");
     assets->addSeparator();
@@ -1697,7 +1705,9 @@ void Window::updateActions()
     layerActions.value("lock")->setText(layer && layer->locked ? tr("解锁图层") : tr("锁定图层"));
     undoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canUndo").toBool());
     redoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canRedo").toBool());
-    assetAction->setEnabled(ready);
+    replaceAction->setEnabled(writable && !image.isEmpty() && !image.startsWith("models/util/",Qt::CaseInsensitive)
+                              && !layer->object.value("size").isObject());
+    assetAction->setEnabled(ready && !editor->hasDraft());
     projectionAction->setEnabled(ready && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     clearRoot->setEnabled(!assetRoot.isEmpty());
     clearRoot->setToolTip(assetRoot.toHtmlEscaped());
@@ -1783,17 +1793,29 @@ void Window::exportProject()
     });
 }
 
+void Window::replaceMediaFile(const QString &path)
+{
+    if (!selected || !replaceAction->isEnabled() || path.isEmpty()) return;
+    change([id=*selected,path](scene::Document &doc) { replaceMedia(doc,id,path); });
+}
+
 void Window::assetReport(scene::ObjectId id)
 {
+    if (editor->hasDraft()) {status->setText(tr("请先应用文本    Ctrl+Enter"));return;}
     const auto root = assetRoot;
     status->setText(tr("正在读取资产引用…"));
     runJob([root, id](scene::Document &doc) {
-        auto report = scene::AssetCatalog(doc, root).list(id);
+        auto report = scene::AssetCatalog(doc, root).check(id);
         if (id) report.insert("selectedId", *id);
         return report;
     }, [this, id, root](const QJsonObject &report) {
         status->setText(tr("已读取资产引用"));
-        const auto output = showAssets(this, report, root);
+        const auto choice = showAssets(this, report, root);
+        if (!choice.target.isEmpty()) {
+            change([root,choice](scene::Document &doc){restoreAsset(doc,root,choice.target,choice.source);});
+            return;
+        }
+        const auto output=choice.output;
         if (output.isEmpty() || !id) return;
         status->setText(tr("正在提取图层资产…"));
         runJob([root, id, output](scene::Document &doc) {

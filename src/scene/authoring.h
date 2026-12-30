@@ -8,5 +8,10 @@ QJsonObject blankScene(int width, int height, const QString &background);
 QByteArray maskTexture(const QString &path);
 QByteArray maskTexture(const QImage &pixels);
 qint64 nextObjectId(const Document &doc);
-QJsonObject importImage(Document &doc, const QString &path, const QString &name = {});
+QJsonObject importImage(Document &doc, const QString &path, const QString &name = {}, ObjectId replace = {});
+struct VisualPaths { QString stem, model, material, texture; };
+VisualPaths visualPaths(Document &doc, const QString &prefix, qint64 id);
+QString replacementTarget(Document &doc, qint64 id);
+void assignVisual(Document &doc, ObjectId replace, const QJsonObject &layer,
+                  const QMap<QString,QByteArray> &files, const pkg::FilePayloads &streams = {});
 } // namespace wpe::scene

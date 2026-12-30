@@ -13,6 +13,8 @@ public:
     QByteArray supplement(const QString &path, qint64 limit) const;
     QByteArray fontData(const QString &path, QString &origin);
     QJsonObject list(ObjectId id = {});
+    QJsonObject check(ObjectId id = {});
+    QJsonArray gaps(const QJsonObject &report) const;
     QJsonObject extract(qint64 id, const QString &newDirectory);
 
 private:

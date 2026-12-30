@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <algorithm>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -366,6 +367,85 @@ QJsonObject AssetCatalog::list(ObjectId id)
         for (const auto &v : objects) resolver.layer(v.toObject());
     }
     return resolver.resolve();
+}
+
+QJsonArray AssetCatalog::gaps(const QJsonObject &report) const
+{
+    // Walk the reverse graph only for unresolved files. A dependency in a
+    // shared material can affect more than the row that was inspected.
+    QHash<QString,QSet<qint64>> direct;
+    QHash<QString,QSet<QString>> via;
+    QMap<QString,QString> missing;
+    QSet<QString> occupied;
+    for (const auto &entry : doc.assets().entries())
+        occupied.insert(entry.path.normalized(QString::NormalizationForm_C).toCaseFolded());
+    for (const auto &v : report.value("links").toArray()) {
+        const auto link=v.toObject();
+        const auto path=link.value("path").toString();
+        if (link.contains("id")) direct[path].insert(link.value("id").toInteger());
+        else via[path].insert(link.value("from").toString());
+        const auto state=link.value("resolution").toString();
+        if (state=="unresolved" || state=="library-unchecked") missing.insert(path,state);
+    }
+    int budget=500000;
+    QJsonArray gaps;
+    for (auto it=missing.cbegin();it!=missing.cend();++it) {
+        const auto &path=it.key();
+        QString format;
+        if (path.startsWith("materials/") && path.endsWith(".tex",Qt::CaseInsensitive)) format="texture";
+        if (path.startsWith("fonts/") && (path.endsWith(".ttf",Qt::CaseInsensitive) ||
+                                          path.endsWith(".otf",Qt::CaseInsensitive))) format="font";
+        if (path.endsWith(".json",Qt::CaseInsensitive) &&
+            QStringList{"models","materials","effects","particles","scripts"}.contains(path.section('/',0,0))) format="json";
+        QSet<QString> seen{path};
+        QStringList queue{path};
+        QSet<qint64> owners;
+        for (int i=0;i<queue.size() && budget>0;++i) {
+            const auto key=queue.at(i);
+            const auto sources=direct.value(key);
+            const auto refs=via.value(key);
+            budget-=int(1+sources.size()+refs.size());
+            if (budget<0) break;
+            owners.unite(sources);
+            for (const auto &parent : refs)
+                if (!seen.contains(parent)) {seen.insert(parent); queue.append(parent);}
+        }
+        auto ids=owners.values();
+        std::sort(ids.begin(),ids.end());
+        QJsonArray layers,locks;
+        for (const auto id : ids) {
+            layers.append(id);
+            if (doc.locked(id)) locks.append(id);
+        }
+        QString reason;
+        if (root.isEmpty() || it.value()!="unresolved") reason="library-unchecked";
+        else if (budget<=0 || ids.isEmpty()) reason="unverified";
+        else if (occupied.contains(path.normalized(QString::NormalizationForm_C).toCaseFolded())) reason="conflict";
+        else if (format.isEmpty()) reason="unsupported";
+        else if (!locks.isEmpty()) reason="locked";
+        gaps.append(QJsonObject{{"path",path},{"resolution",it.value()},{"layers",layers},{"locked",locks},
+                                 {"format",format},{"restorable",reason.isEmpty()},{"reason",reason}});
+    }
+    return gaps;
+}
+
+QJsonObject AssetCatalog::check(ObjectId id)
+{
+    auto report=list(id);
+    QJsonArray targets;
+    if (!id) targets=gaps(report);
+    else {
+        QSet<QString> names;
+        for (const auto &v : report.value("links").toArray()) {
+            const auto link=v.toObject();
+            const auto state=link.value("resolution").toString();
+            if (state=="unresolved" || state=="library-unchecked") names.insert(link.value("path").toString());
+        }
+        if (!names.isEmpty())
+            for (const auto &v : gaps(list())) if (names.contains(v.toObject().value("path").toString())) targets.append(v);
+    }
+    report.insert("missingAssets",targets);
+    return report;
 }
 
 QJsonObject AssetCatalog::extract(qint64 id, const QString &newDirectory)

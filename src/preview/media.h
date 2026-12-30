@@ -11,9 +11,11 @@ struct VideoInput {
     QString projectDirectory;
     QSize size;
     pkg::FilePayload payload;
-    QJsonObject insert(scene::Document &doc,const QString &overrideName = {}) const;
+    QJsonObject insert(scene::Document &doc,const QString &overrideName = {}, scene::ObjectId replace = {}) const;
     static VideoInput read(const QString &input);
 };
+QJsonObject replaceMedia(scene::Document &doc,qint64 id,const QString &source);
+QJsonObject restoreAsset(scene::Document &doc,const QString &root,const QString &target,const QString &source);
 struct OpenedDocument {
     std::unique_ptr<scene::Document> document;
     QJsonObject conversion;

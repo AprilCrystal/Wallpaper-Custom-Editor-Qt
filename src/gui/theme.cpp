@@ -141,6 +141,12 @@ QTabBar::tab { color:@secondary; padding:6px 10px; border:1px solid @line;
                border-top:2px solid @line; background:@control; font-size:@smallpt; }
 QTabBar::tab:selected { background:@surface; color:@primary; border-bottom-color:@surface;
                        border-top-color:@action; font-weight:500; }
+QDialog#assetDialog QTreeView { background:@control; border:1px solid @line;
+    selection-background-color:@selection; selection-color:@accent; }
+QDialog#assetDialog QTreeView::item { padding:3px 5px; min-height:24px; }
+QDialog#assetDialog QTreeView::item:hover { background:@hover; }
+QDialog#assetDialog QTreeView::item:selected { background:@selection; color:@accent; }
+QDialog#assetDialog QPushButton#restoreAsset:enabled { background:@selection; color:@accent; border-color:@action; }
 QTreeWidget, QListWidget { background:@control; alternate-background-color:@surface; border:0;
                            selection-background-color:@selection; selection-color:@accent; }
 QHeaderView::section { color:@secondary; background:@raised; border:0;

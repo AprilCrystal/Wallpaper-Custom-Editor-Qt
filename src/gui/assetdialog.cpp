@@ -182,13 +182,15 @@ public:
 };
 } // namespace
 
-QString showAssets(QWidget *parent, const QJsonObject &report, const QString &root)
+AssetChoice showAssets(QWidget *parent, const QJsonObject &report, const QString &root)
 {
     const auto selected = report.value("selectedId").toInteger(-1);
     const auto links = report.value("links").toArray();
     const auto counts = report.value("counts").toObject();
     QDialog dialog(parent);
     dialog.setObjectName("assetDialog");
+    dialog.setProperty("authoring",true);
+    if (parent->testAttribute(Qt::WA_DontShowOnScreen)) dialog.setAttribute(Qt::WA_DontShowOnScreen);
     dialog.setWindowTitle(selected >= 0 ? QString("图层 %1 的资产").arg(selected) : "场景资产");
     dialog.resize(940, 600);
     auto *layout = new QVBoxLayout(&dialog);
@@ -209,8 +211,11 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
         layout->addWidget(label);
     };
     QStringList totals;
-    for (auto key : {"package", "engine", "runtime", "missing", "blocked"})
-        totals.append(title(key) + " " + QString::number(counts.value(key).toInteger()));
+    const auto resolved=report.value("resolutionCounts").toObject();
+    for (auto key : {"package","engine","runtime","compiled","library-unchecked","unresolved","blocked"}) {
+        if (resolved.value(key).toInt() || QString(key)=="package")
+            totals.append(title(key)+" "+QString::number(resolved.value(key).toInteger()));
+    }
     note("引用统计    " + totals.join("     "));
     totals.clear();
     for (auto key : {"mouse", "cursorPosition", "cursorOrigin", "audio", "audioBars", "particle", "effect"})
@@ -261,6 +266,82 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
     tabs->addTab(layers, QString("图层 (%1)").arg(layers->model->rowCount()));
     tabs->addTab(refs, QString("引用 (%1)").arg(refs->model->rowCount()));
     tabs->addTab(issues, QString("检查与说明 (%1)").arg(issues->model->rowCount()));
+    auto *repairs=new Page("missingAssets",{"类型","未定位的文件","相关图层 ID","状态"},
+                           "按文件名或图层 ID 筛选",{90,340,165});
+    auto *line=new QHBoxLayout;
+    auto *input=new QLineEdit;
+    input->setObjectName("repairPath");
+    input->setAccessibleName("补入文件的本机路径");
+    input->setPlaceholderText("选择本机文件，保留工程中的引用路径");
+    auto *choose=new QPushButton("浏览…");
+    auto *restore=new QPushButton("补入工程");
+    restore->setObjectName("restoreAsset");
+    restore->setAutoDefault(false);
+    choose->setAutoDefault(false);
+    line->addWidget(input,1);
+    line->addWidget(choose);
+    line->addWidget(restore);
+    static_cast<QVBoxLayout *>(repairs->layout())->addLayout(line);
+    auto *detail=new QLabel;
+    detail->setObjectName("repairScope");
+    detail->setTextFormat(Qt::PlainText);
+    detail->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    repairs->layout()->addWidget(detail);
+    const auto missing=report.value("missingAssets").toArray();
+    for (const auto &v : missing) {
+        const auto gap=v.toObject();
+        QStringList ids;
+        for (const auto &id : gap.value("layers").toArray()) ids.append(QString::number(id.toInteger()));
+        const auto format=gap.value("format").toString(),reason=gap.value("reason").toString();
+        const auto type=format=="json" ? "JSON" : format=="texture" ? "贴图" : format=="font" ? "字体" : "其他";
+        const auto status=reason=="library-unchecked" ? "请先指定资产目录" : reason=="locked" ? "含锁定图层"
+            : reason=="conflict" ? "文件名冲突" : reason=="unverified" ? "引用未确认"
+            : reason=="unsupported" ? "暂不支持补入" : "可补入";
+        repairs->add({type,gap.value("path").toString(),ids.join(", "),status},{format});
+    }
+    repairs->refresh();
+    auto current=[=]{
+        const auto row=repairs->view->currentIndex().row();
+        if (row<0 || row>=repairs->model->visible.size()) return QJsonObject{};
+        return missing.at(repairs->model->visible.at(row)).toObject();
+    };
+    auto refresh=[=]{
+        const auto gap=current();
+        const bool enabled=gap.value("restorable").toBool();
+        input->setEnabled(enabled);
+        choose->setEnabled(enabled);
+        restore->setEnabled(enabled && !input->text().trimmed().isEmpty());
+        QString explanation="选择要补回的资源。只会更新新工程，不改动源文件。";
+        if (enabled) {
+            const auto format=gap.value("format").toString();
+            explanation=QString("影响 %1 个图层，可撤销。").arg(gap.value("layers").toArray().size());
+            explanation+=format=="texture" ? "支持原始 TEX 或 PNG、JPEG、BMP 图片。" :
+                         format=="font" ? "请选择获准嵌入且格式相同的字体。" : "只选择可信 JSON，补入后请重新检查依赖。";
+        } else if (gap.value("reason")=="library-unchecked") explanation="请先到「资源」菜单指定 Wallpaper Engine 目录，再检查此文件。";
+        else if (gap.value("reason")=="locked") explanation="此资源由锁定的图层引用，请先检查相关图层。";
+        detail->setText(explanation);
+        detail->setToolTip(explanation);
+    };
+    QObject::connect(repairs->view->selectionModel(),&QItemSelectionModel::currentChanged,&dialog,[=]{
+        input->clear();
+        refresh();
+    });
+    QObject::connect(repairs->model,&QAbstractItemModel::modelReset,&dialog,[=]{input->clear();refresh();});
+    QObject::connect(input,&QLineEdit::textChanged,&dialog,refresh);
+    QObject::connect(choose,&QPushButton::clicked,&dialog,[current,input,&dialog]{
+        const auto format=current().value("format").toString();
+        const auto file=QFileDialog::getOpenFileName(&dialog,"补回工程依赖",{},format=="texture" ?
+            "贴图 (*.tex *.png *.jpg *.jpeg *.bmp)" : format=="font" ? "字体 (*.ttf *.otf)" : "工程资源 (*.json)");
+        if (!file.isEmpty()) input->setText(file);
+    });
+    if (!missing.isEmpty()) {
+        tabs->addTab(repairs,QString("依赖修复 (%1)").arg(missing.size()));
+        repairs->view->setCurrentIndex(repairs->model->index(0,0));
+    } else {
+        repairs->setParent(&dialog);
+        repairs->hide();
+    }
+    refresh();
     if (selected >= 0 && !links.isEmpty()) tabs->setCurrentWidget(refs);
     QObject::connect(scope, &QComboBox::currentIndexChanged, refs, [=] {
         refs->model->selectLayer(links, scope->currentData().toLongLong());
@@ -270,24 +351,29 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
         scope->setCurrentIndex(layers->model->visible.at(index.row()) + 1);
         tabs->setCurrentWidget(refs);
     });
-    note("双击图层可查看直接与间接引用。鼠标和音频特征来自静态分析，绑定脚本不会执行。"
-         "运行时引用 (runtime) 表示渲染目标或系统字体别名，没有对应的可提取文件。");
+    note("双击图层查看引用。检查时不执行脚本。运行时目标和系统字体别名没有可提取的文件。");
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     buttons->button(QDialogButtonBox::Close)->setText("关闭");
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
-    QString output;
+    AssetChoice choice;
+    QObject::connect(restore,&QPushButton::clicked,&dialog,[&] {
+        const auto gap=current();
+        if (!gap.value("restorable").toBool() || input->text().trimmed().isEmpty()) return;
+        choice.target=gap.value("path").toString();
+        choice.source=input->text().trimmed();
+        dialog.accept();
+    });
     if (selected >= 0) {
         auto *extract = buttons->addButton("提取到新目录…", QDialogButtonBox::ActionRole);
         extract->setObjectName("assetExtract");
         extract->setAutoDefault(false);
         QObject::connect(extract, &QPushButton::clicked, &dialog, [&] {
-            output = QFileDialog::getSaveFileName(&dialog, "输入尚未创建的目录名", {}, {}, nullptr,
+            choice.output = QFileDialog::getSaveFileName(&dialog, "输入尚未创建的目录名", {}, {}, nullptr,
                                                   QFileDialog::DontConfirmOverwrite);
-            if (output.isEmpty()) dialog.reject();
-            else dialog.accept();
+            if (!choice.output.isEmpty()) dialog.accept();
         });
     }
-    return dialog.exec() == QDialog::Accepted ? output : QString();
+    return dialog.exec()==QDialog::Accepted ? choice : AssetChoice{};
 }
 } // namespace wpe::gui

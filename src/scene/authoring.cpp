@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "authoring.h"
+#include "assets.h"
 
 #include <QColor>
 #include <QFileInfo>
@@ -121,12 +122,54 @@ qint64 nextObjectId(const Document &doc)
     return largest + 1;
 }
 
-QJsonObject importImage(Document &doc, const QString &path, const QString &name)
+QString replacementTarget(Document &doc,qint64 id)
+{
+    if (doc.locked(id)) throw pkg::Error("Layer is locked");
+    const auto obj=doc.get(id,"").toObject();
+    const auto value=obj.value("image");
+    const auto path=value.isObject() ? value.toObject().value("value").toString() : value.toString();
+    if (path.isEmpty() || path.startsWith("models/util/",Qt::CaseInsensitive) || obj.value("size").isObject())
+        throw pkg::Error("Expected a replaceable image layer with unbound size");
+    return path;
+}
+
+VisualPaths visualPaths(Document &doc, const QString &prefix, qint64 id)
+{
+    // Reserve unresolved names as well. A new private asset must never repair
+    // another layer by coincidence, even if that layer is locked.
+    QSet<QString> occupied;
+    for (const auto &entry : doc.assets().entries()) occupied.insert(entry.path.toCaseFolded());
+    const auto links=AssetCatalog(doc).list().value("links").toArray();
+    for (const auto &v : links) occupied.insert(v.toObject().value("path").toString().toCaseFolded());
+    const auto base=prefix+QString::number(id);
+    for (int suffix=0;;++suffix) {
+        const auto stem=suffix ? base+"_"+QString::number(suffix) : base;
+        const auto model="models/"+stem+".json";
+        const auto material="materials/"+stem+".json";
+        const auto texture="materials/"+stem+".tex";
+        if (!occupied.contains(model) && !occupied.contains(material) && !occupied.contains(texture))
+            return {stem,model,material,texture};
+    }
+}
+
+void assignVisual(Document &doc,ObjectId replace,const QJsonObject &layer,
+                  const QMap<QString,QByteArray> &files,const pkg::FilePayloads &streams)
+{
+    if (!replace) {
+        doc.appendLayer(layer,files,streams);
+        return;
+    }
+    // Never mutate a model or material shared by another layer.
+    replacementTarget(doc,*replace);
+    doc.design(*replace,{{"image",layer.value("image")},{"size",layer.value("size")}},files,streams);
+}
+
+QJsonObject importImage(Document &doc, const QString &path, const QString &name, ObjectId replace)
 {
     const QString label = name.isEmpty() ? QFileInfo(path).completeBaseName() : name.trimmed();
     if (label.isEmpty() || label.size() > 255 || label.contains(QChar::Null))
         throw pkg::Error("Invalid layer name");
-    const auto id = nextObjectId(doc);
+    const auto id = replace ? *replace : nextObjectId(doc);
     const auto image = readImage(path);
     const auto w = image.width(), h = image.height();
     const auto projection = doc.get({}, "").toObject().value("general").toObject()
@@ -135,17 +178,7 @@ QJsonObject importImage(Document &doc, const QString &path, const QString &name)
     if (cw <= 0 || ch <= 0) throw pkg::Error("Invalid canvas dimensions");
     const double scale = qMin(1., qMin(double(cw) / w, double(ch) / h));
 
-    QSet<QString> occupied;
-    for (const auto &entry : doc.assets().entries()) occupied.insert(entry.path.toCaseFolded());
-    QString stem, model, material, texture;
-    for (int suffix = 0;; ++suffix) {
-        stem = "wpe_image_" + QString::number(id);
-        if (suffix) stem += "_" + QString::number(suffix);
-        model = "models/" + stem + ".json";
-        material = "materials/" + stem + ".json";
-        texture = "materials/" + stem + ".tex";
-        if (!occupied.contains(model) && !occupied.contains(material) && !occupied.contains(texture)) break;
-    }
+    const auto [stem,model,material,texture]=visualPaths(doc,"wpe_image_",id);
 
     const QJsonObject pass{{"shader", "genericimage4"}, {"textures", QJsonArray{stem}},
                            {"blending", "translucent"}, {"cullmode", "nocull"}, {"combos", QJsonObject{}},
@@ -153,7 +186,7 @@ QJsonObject importImage(Document &doc, const QString &path, const QString &name)
     const QMap<QString, QByteArray> files{
         {model, jsonBytes({{"material", material}, {"autosize", true}})},
         {material, jsonBytes({{"passes", QJsonArray{pass}}})}, {texture, encodeTexture(image)}};
-    doc.appendLayer({{"id", id}, {"image", model}, {"name", label}, {"castshadow", false},
+    assignVisual(doc,replace,{{"id", id}, {"image", model}, {"name", label}, {"castshadow", false},
                      {"origin", triple(cw / 2., ch / 2., 0)}, {"scale", triple(scale, scale, 1)},
                      {"size", QString("%1 %2").arg(w).arg(h)}}, files);
     return {{"id", id}, {"name", label}, {"texture", texture}, {"material", material},
