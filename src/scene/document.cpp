@@ -16,6 +16,22 @@ namespace {
 constexpr qint64 MaxDocument = 32 * 1024 * 1024;
 const QString SceneFile = QStringLiteral("scene.json");
 
+// A title, text layer or material name can contain the API name too.
+bool declaresAudio(const QJsonValue &value)
+{
+    if (value.isObject()) {
+        const auto data=value.toObject();
+        static const QRegularExpression registration(R"(\bengine\s*\.\s*registerAudioBuffers\s*\()");
+        if (registration.match(data.value("script").toString()).hasMatch()) return true;
+        for (const auto &child : data)
+            if (declaresAudio(child)) return true;
+    } else if (value.isArray()) {
+        for (const auto &child : value.toArray())
+            if (declaresAudio(child)) return true;
+    }
+    return false;
+}
+
 QString projectTitle(const QString &requested)
 {
     const auto name = requested.trimmed();
@@ -741,6 +757,8 @@ QJsonObject Document::publish(const QString &newDirectory,const QString &format,
         }
         general.insert("properties",properties);
     }
+    if (!general.value("supportsaudioprocessing").toBool() && sceneBytes.contains("registerAudioBuffers") &&
+        declaresAudio(m_scene)) general.insert("supportsaudioprocessing",true);
     for (const auto &layer : m_scene.value("objects").toArray()) {
         for (const auto &effect : layer.toObject().value("effects").toArray()) {
             if (effect.toObject().value("file")=="effects/wpe/Simple_Audio_Bars/effect.json")

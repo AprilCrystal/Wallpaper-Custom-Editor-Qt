@@ -63,7 +63,7 @@ class Session:
                     "missing native MCP tools")
 
     def __call__(self, name, /, **args):
-        if name in ("native_start", "script_watch", "timeline_seek"):
+        if name in ("native_start", "script_watch", "timeline_seek", "native_spectrum"):
             require(self.player is not None, "Do not launch a native window during offline checks")
             if not self.mcp:
                 args["player"] = str(self.player)

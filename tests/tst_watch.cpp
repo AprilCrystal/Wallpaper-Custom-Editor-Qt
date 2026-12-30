@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "native/watch.h"
+#include "native/spectrum.h"
+#include <QtEndian>
 #include "scene/scripts.h"
 #include "scene/watchpoints.h"
 #include <QtTest>
@@ -33,6 +35,76 @@ export function init(value) {
     }
 
 private slots:
+    void audioProtocol()
+    {
+        QJsonObject input{{"listen",false}};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,SpectrumProbe{input});
+        input={{"listen",true},{"bands",24}};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,SpectrumProbe{input});
+        input={{"listen",true},{"samples",64},{"intervalMs",500}};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,SpectrumProbe{input});
+        for (int bands : {16,32,64}) {
+            SpectrumProbe probe({{"listen",true},{"bands",bands}});
+            const auto script=probe.document.get(1,"/color/script").toString();
+            QVERIFY(script.contains("engine.AUDIO_RESOLUTION_"+QString::number(bands)));
+            QVERIFY(!script.contains('@'));
+            QTemporaryDir scratch;
+            const auto folder=scratch.filePath("project");
+            probe.document.exportProject(folder,"packed","Audio");
+            QFile metadata(folder+"/project.json");
+            QVERIFY(metadata.open(QFile::ReadOnly));
+            const auto general=QJsonDocument::fromJson(metadata.readAll()).object().value("general").toObject();
+            QVERIFY(general.value("supportsaudioprocessing").toBool());
+            QVERIFY(general.value("properties").isObject());
+            scene::Document opened(folder+"/project.json");
+            QCOMPARE(opened.get(1,"/color/script"),script);
+
+            // Protocol fixture only. No test signal or substitute audio renderer.
+            QByteArray bytes(24+bands*12,0);
+            qToLittleEndian<quint32>(probe.signature,bytes.data());
+            qToLittleEndian<quint32>(20,bytes.data()+4);
+            qToLittleEndian<quint64>(0x3ff0000000000000ull,bytes.data()+8);
+            qToLittleEndian<quint32>(bands,bytes.data()+16);
+            const auto data=bytes.size()-12;
+            qToLittleEndian<quint32>(0x40000000u,bytes.data()+data);
+            qToLittleEndian<quint32>(0x3f800000u,bytes.data()+data+8);
+            const int rows=(bytes.size()/3+15)/16;
+            auto paint=[&]() {
+                QImage frame(probe.size(),QImage::Format_RGB32);
+                frame.fill(Qt::black);
+                QPainter p(&frame);
+                for (int i=0;i<bytes.size()/3;++i) {
+                    const int x=int((i%16+.5)*frame.width()/16);
+                    const int y=frame.height()-1-int((i/16+.5)*frame.height()/rows);
+                    p.fillRect(x-3,y-3,7,7,QColor(quint8(bytes[i*3]),quint8(bytes[i*3+1]),quint8(bytes[i*3+2])));
+                }
+                p.end();
+                return frame;
+            };
+            auto seal=[&](){
+                quint32 hash=2166136261u;
+                for (int i=0;i<bytes.size();++i) if (i<20 || i>=24) hash=(hash^quint8(bytes[i]))*16777619u;
+                qToLittleEndian<quint32>(hash,bytes.data()+20);
+            };
+            seal();
+            auto image=paint();
+            const auto result=probe.decode(image);
+            QCOMPARE(result.value("sequence"),20);
+            QCOMPARE(result.value("seconds"),1);
+            QCOMPARE(result.value("left").toArray().size(),bands);
+            QCOMPARE(result.value("left").toArray().last(),2);
+            QCOMPARE(result.value("right").toArray().last(),0);
+            QCOMPARE(result.value("average").toArray().last(),1);
+            image.setPixelColor(20,image.height()-1-int(.5*image.height()/rows),Qt::black);
+            QVERIFY(probe.decode(image).isEmpty());
+            bytes[25]=1;
+            QVERIFY(probe.decode(paint()).isEmpty());
+            qToLittleEndian<quint32>(0x7fc00000u,bytes.data()+24);
+            seal();
+            QVERIFY(probe.decode(paint()).isEmpty());
+        }
+    }
+
     void points()
     {
         const auto found=scene::script::callbacks(code);

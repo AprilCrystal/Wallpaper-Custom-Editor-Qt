@@ -350,6 +350,14 @@ QJsonArray definitions(bool mcp)
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
                         "Set interactive=true for a Qt canvas. Only use trusted local projects. This executes scene scripts and may play audio. " + player,
         native, required);
+    QJsonObject spectrum{{"listen",boolean},{"samples",bounded(1,160,30)},{"intervalMs",bounded(0,500,50)},
+        {"bands",QJsonObject{{"type","integer"},{"enum",QJsonArray{16,32,64}},{"default",32}}}};
+    QJsonArray spectrumRequired{"listen"};
+    if (!mcp) {spectrum.insert("player",file); spectrumRequired.append("player");}
+    add("native_spectrum","Read left, right and average bands from Wallpaper Engine AudioBuffers in an isolated "
+        "generated scene. No project needed. Requires listen=true with permission to read the player's current "
+        "spectrum. Stop previews first. No audio recording, device selection or volume changes. "+player,
+        spectrum,spectrumRequired);
     QJsonObject watch{{"id",id},{"path",pointer},{"event",file},{"expectedHash",file},
         {"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"entry","before","return"}}}},
         {"line",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",262144}}},
@@ -581,8 +589,13 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return result;
     }
     if (name == "native_stop") return stopNative();
-    if ((name == "native_start" || name=="native_check" || name=="script_watch" || name=="timeline_seek") && !m_root.isEmpty() && m_player.isEmpty())
+    if ((name == "native_start" || name=="native_check" || name=="script_watch" || name=="timeline_seek" || name=="native_spectrum") && !m_root.isEmpty() && m_player.isEmpty())
         throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
+    if (name=="native_spectrum") {
+        if (!args.value("listen").toBool()) throw Error("Explicit listen=true required to read the native spectrum");
+        if (m_surface) throw Error("Stop the interactive preview first");
+        return m_native.spectrum(playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player),args,m_root);
+    }
     if (name=="native_check")
         return NativePreview::checkPlayer(playerFile(m_root.isEmpty()?args.value("player").toString():m_player));
     if (name.startsWith("pkg_")) {

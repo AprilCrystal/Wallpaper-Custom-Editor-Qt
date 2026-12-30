@@ -508,6 +508,7 @@ def authoring_requests(work):
         "script_read": request("script_get",id=1,path="/visible"),
         "watchpoints": request("script_watchpoints",source="export function update(value) { const f=()=>{return value}; return f(); }"),
         "reject_broken_points": request("script_watchpoints",source="export function update( {"),
+        "reject_spectrum": request("native_spectrum",listen=False),
         "reject_untrusted": request("script_watch",id=1,path="/visible",expressions=["value"],trusted=False),
         "reject_script": request("script_edit",id=1,path="/visible",source="export function broken( {"),
         "reject_script_hash": request("script_edit",id=1,path="/visible",source=None,expectedHash="stale"),
@@ -689,9 +690,12 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 120
+    assert len(advertised) == len(tools) == 121
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
+    spectrum = tools.pop("native_spectrum")["inputSchema"]
+    assert spectrum["required"]==["listen","player"]
+    assert spectrum["properties"]["bands"]["enum"]==[16,32,64]
     seek = tools.pop("timeline_seek")["inputSchema"]
     assert seek["required"]==["id", "path", "frame", "trusted", "player"]
     watch = tools.pop("script_watch")["inputSchema"]
@@ -712,6 +716,9 @@ def check_catalog(advertised, calls, server=None):
         remote = {t["name"]: t for t in server}
         assert len(server) == len(remote) == len(advertised)
         assert not remote.pop("native_check")["inputSchema"]["properties"]
+        spectrum_api = remote.pop("native_spectrum")["inputSchema"]
+        assert spectrum_api["required"]==["listen"]
+        assert spectrum_api["properties"]=={k:v for k,v in spectrum["properties"].items() if k!="player"}
         seek_api = remote.pop("timeline_seek")["inputSchema"]
         assert seek_api["required"]==seek["required"][:-1]
         assert seek_api["properties"]=={k:v for k,v in seek["properties"].items() if k!="player"}

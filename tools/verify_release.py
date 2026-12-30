@@ -75,7 +75,7 @@ with os.add_dll_directory(str(root)):
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
                     "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
                     "script_list", "script_targets", "script_get", "script_edit", "script_check", "script_find",
-                    "script_complete", "script_templates", "script_watchpoints", "script_watch",
+                    "script_complete", "script_templates", "script_watchpoints", "script_watch", "native_spectrum",
                     "timeline_list", "timeline_targets", "timeline_get", "timeline_sample", "timeline_edit", "timeline_seek",
                     "property_list", "property_values", "property_targets", "property_bind",
                     "property_condition", "property_plan", "property_design", "camera_edit", "scene_projection", "video_import",

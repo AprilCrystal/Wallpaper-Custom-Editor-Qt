@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.16.0 LANGUAGES CXX C)
+project(WallpaperCustomEditor VERSION 0.16.1 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -111,7 +111,7 @@ target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared 
 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
-add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/media.cpp src/preview/projection.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/preview/mask.cpp src/native/preview.cpp src/native/watch.cpp src/native/seek.cpp)
+add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/media.cpp src/preview/projection.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/preview/mask.cpp src/native/preview.cpp src/native/watch.cpp src/native/seek.cpp src/native/spectrum.cpp)
 target_link_libraries(wpe_preview PUBLIC wpe_scene wpe_texture)
 if(WIN32)
     target_link_libraries(wpe_preview PRIVATE user32 dwmapi)

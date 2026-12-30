@@ -25,6 +25,8 @@ public:
                       const QString &scratchRoot = {}, bool borderless = false);
     QJsonObject watch(scene::Document &doc,const QString &player,const QJsonObject &request,
                       const QString &scratchRoot={},const std::function<void(const QJsonObject &)> &onSample={});
+    QJsonObject spectrum(const QString &player,const QJsonObject &request,const QString &scratchRoot={},
+                         const std::function<void(const QJsonObject &)> &onSample={});
     Preview seek(scene::Document &doc,const QString &player,const QJsonObject &request,
                  const QString &scratchRoot={});
     NativeTarget target() const;
