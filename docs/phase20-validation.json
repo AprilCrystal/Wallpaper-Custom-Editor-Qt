@@ -1,0 +1,417 @@
+{
+  "version": "0.20.3",
+  "platform": "Windows x64",
+  "build": "Release",
+  "commit": "86146f7f4a23f7eea9516fbe4a83c54b3de52c12",
+  "archive": {
+    "name": "wpe-tools-0.20.3-Windows-AMD64.zip",
+    "bytes": 70017400,
+    "sha256": "f765f56f7947d1ee1346a5dec3893e330fc1f076931f8829b1450ed419d51338",
+    "files": 148,
+    "dlls": 33,
+    "executables": {
+      "ffmpeg.exe": "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3",
+      "wpe-capture.exe": "494858088a5faf9921c68b348ac8760252d742c6d38db8ad5e4ee81ce3bf454e",
+      "wpe-pkg.exe": "ba141759a0300aaf1202b2f282fe3c615235b9ecd0cdfca4be82019ac931482b",
+      "wpe-tools.exe": "360169a11eb945789d96a6eba0ac082b57f1fed15e639ab45cc1255f75b2e826",
+      "WPE.exe": "7a85a0c88f1cf68823a272c6f06256b91e426362a8563e1164902c677074702c"
+    }
+  },
+  "localChecks": {
+    "ctestPassed": 14,
+    "qtReleasePassed": 69,
+    "qtReleaseFailed": 0,
+    "qtReleaseSkipped": 0,
+    "tools": 172,
+    "cleanPath": true,
+    "otherWindowsHost": false,
+    "layouts": [
+      "studio",
+      "classic"
+    ],
+    "cameraThemes": [
+      "system",
+      "dark",
+      "light"
+    ],
+    "qtVersion": "6.12.1"
+  },
+  "nativeCamera": {
+    "pathsFixed": {
+      "interface": "cli",
+      "observations": 12,
+      "maxSizeError": 0,
+      "maxError": 0,
+      "editHistory": {
+        "edit": [
+          [
+            240,
+            180,
+            24,
+            24
+          ],
+          [
+            400,
+            180,
+            24,
+            24
+          ]
+        ],
+        "undo": [
+          [
+            152,
+            204,
+            36,
+            36
+          ],
+          [
+            392,
+            204,
+            36,
+            36
+          ]
+        ],
+        "redo": [
+          [
+            240,
+            180,
+            24,
+            24
+          ],
+          [
+            400,
+            180,
+            24,
+            24
+          ]
+        ]
+      }
+    },
+    "pathsMotion": {
+      "interface": "mcp",
+      "observations": 72,
+      "maxSizeError": 0.875,
+      "zoomMin": 1,
+      "zoomMax": 1.5,
+      "moving": 29,
+      "maxCenterError": 0.4547008547008602
+    },
+    "pathsQueue": {
+      "interface": "cli",
+      "observations": 72,
+      "maxSizeError": 0,
+      "visits": [
+        -20,
+        20,
+        -20,
+        20
+      ]
+    },
+    "pathsLoop": {
+      "interface": "mcp",
+      "observations": 73,
+      "maxSizeError": 0.875,
+      "zoomMin": 1,
+      "zoomMax": 1.5,
+      "moving": 19,
+      "maxCenterError": 0.40322580645161565,
+      "plateaus": [
+        0,
+        1,
+        0,
+        1,
+        0
+      ]
+    },
+    "fiveProjectionChecksMaxError": 1,
+    "scriptAndPath": {
+      "case": "S24-controlled-path",
+      "defaultMarkers": [
+        [
+          240,
+          180,
+          24,
+          24
+        ],
+        [
+          400,
+          180,
+          24,
+          24
+        ]
+      ],
+      "pathMarkers": [
+        [
+          152,
+          204,
+          36,
+          36
+        ],
+        [
+          392,
+          204,
+          36,
+          36
+        ]
+      ],
+      "unboundPathMarkers": [
+        [
+          152,
+          204,
+          36,
+          36
+        ],
+        [
+          392,
+          204,
+          36,
+          36
+        ]
+      ],
+      "agreesWithUnbound": true
+    },
+    "scriptedPointer": {
+      "case": "S24-pointer",
+      "observations": 6,
+      "maxCoordinateError": 0
+    }
+  },
+  "nativePicking": {
+    "baselineCommit": "78c3252",
+    "before": {
+      "points": 64,
+      "missed": 26,
+      "false": 14,
+      "coverMismatch": 2
+    },
+    "release": {
+      "points": 64,
+      "missed": 0,
+      "false": 0,
+      "coverMismatch": 0
+    },
+    "byCase": {
+      "blocked": {
+        "cli": 4,
+        "mcp": 4,
+        "missed": 0,
+        "false": 0
+      },
+      "hidden": {
+        "cli": 3,
+        "mcp": 3,
+        "missed": 0,
+        "false": 0
+      },
+      "rotated": {
+        "cli": 5,
+        "mcp": 5,
+        "missed": 0,
+        "false": 0
+      },
+      "resized": {
+        "cli": 5,
+        "mcp": 5,
+        "missed": 0,
+        "false": 0
+      },
+      "mirrored": {
+        "cli": 5,
+        "mcp": 5,
+        "missed": 0,
+        "false": 0
+      },
+      "camera": {
+        "cli": 5,
+        "mcp": 5,
+        "missed": 0,
+        "false": 0
+      },
+      "pulse": {
+        "cli": 5,
+        "mcp": 5,
+        "missed": 0,
+        "false": 0
+      }
+    },
+    "maxAnchorError": 1,
+    "maxCornerError": 0.9761,
+    "shapeChecks": 24,
+    "maskedProbesMax": 117,
+    "legacyCases": 10,
+    "legacyMaxOffsetError": 0.39504
+  },
+  "cameraRecovery": {
+    "verified": 31,
+    "clipsPerProject": 2,
+    "byteIdentical": 31,
+    "layerUnchanged": 31
+  },
+  "screenHistory": {
+    "original": {
+      "mode": 7,
+      "checked": 81,
+      "passthrough": 41
+    },
+    "normal": {
+      "mode": 0,
+      "checked": 81,
+      "passthrough": 0
+    },
+    "undo": {
+      "mode": 7,
+      "checked": 81,
+      "passthrough": 41
+    },
+    "redo": {
+      "mode": 0,
+      "checked": 81,
+      "passthrough": 0
+    },
+    "moved": {
+      "mode": 7,
+      "checked": 81,
+      "passthrough": 41
+    },
+    "dragUndo": {
+      "mode": 7,
+      "checked": 81,
+      "passthrough": 41
+    },
+    "dragRedo": {
+      "mode": 7,
+      "checked": 81,
+      "passthrough": 41
+    },
+    "reopened": {
+      "mode": 7,
+      "checked": 81,
+      "passthrough": 41
+    }
+  },
+  "camera_edits": {
+    "new": 20,
+    "preserved": 2800,
+    "loose": 2,
+    "scenes": 31,
+    "originScripts": 11,
+    "zoomBindings": 11,
+    "existing": 11
+  },
+  "projection": {
+    "engine": 1492,
+    "package": 4753,
+    "runtime": 53,
+    "audioBars": 37,
+    "parseErrors": 0,
+    "scenes": 31,
+    "resolved": 250,
+    "runtimeOrigins": 35,
+    "compiled": 18,
+    "camera.empty": 11,
+    "pointer.black": 41,
+    "pointer.color": 40,
+    "pointer.atlasFrames": 3
+  },
+  "picking": {
+    "scenes": 31,
+    "points": 124,
+    "candidates": 494,
+    "overlap": 79,
+    "clock": 1
+  },
+  "blend_layers": {
+    "drawn": 419,
+    "surfaces": 915,
+    "locks": 24,
+    "changes": 137,
+    "image": 112,
+    "nonzero": 84,
+    "preservedAssets": 2800,
+    "scenes": 31,
+    "text": 25,
+    "explicitUnlocks": 7
+  },
+  "textures": {
+    "checks": {
+      "static": 636,
+      "tex": 686,
+      "layerChains": 451,
+      "scenes": 31,
+      "texturesDrawn": 293,
+      "videoSeeks": 25,
+      "video": 25,
+      "atlas": 25
+    },
+    "formats": {
+      "JPEG": 7,
+      "PNG": 123,
+      "RGBA8": 63,
+      "h264": 24,
+      "R8": 191,
+      "BC3": 210,
+      "RG8": 51,
+      "BC1": 12,
+      "BC2": 4,
+      "hevc": 1
+    },
+    "pixels": {
+      "exact": 686
+    },
+    "lastFrames": {
+      "exact": 25
+    }
+  },
+  "videoToScene": {
+    "videos": 15,
+    "bytes": 4173223534,
+    "seekChanged": 15
+  },
+  "videoDirect": {
+    "videos": 15,
+    "bytes": 4173223534,
+    "covers": {
+      ".gif": 8,
+      ".jpg": 7
+    },
+    "tracks": {
+      "0": 4,
+      "1": 11
+    },
+    "cutRangeMs": [
+      1000,
+      1000
+    ],
+    "maxSeekBackMs": 42
+  },
+  "webOffline": {
+    "projects": 1,
+    "assets": 5,
+    "playersStarted": 0
+  },
+  "publication": {
+    "tag": "v0.20.3",
+    "url": "https://github.com/AprilCrystal/Wallpaper-Custom-Editor-Qt/releases/tag/v0.20.3",
+    "publishedAt": "2026-12-30T17:47:33Z",
+    "releaseId": 504306145,
+    "assetId": 973150651,
+    "verifiedAnonymousDownloads": true,
+    "windowsZipByteIdentical": true,
+    "gitBlobFilesCompared": 319,
+    "gitBlobMismatches": 0
+  },
+  "nativePlayer": {
+    "fileVersion": "2.8.0.52",
+    "serialSuites": [
+      "pathsFixed",
+      "pathsMotion",
+      "pathsQueue",
+      "pathsLoop",
+      "projection",
+      "pickingTransform",
+      "picking"
+    ],
+    "sameProcessAfterEach": true,
+    "remainingPreviews": 0
+  }
+}

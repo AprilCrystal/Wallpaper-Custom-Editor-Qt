@@ -4,7 +4,9 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 ## 当前进度
 
-**WPE 0.20.3 支持[相机路径与关键帧](docs/camera-paths.md)，共 172 个 CLI 和 MCP 工具。** 按 `Ctrl+Shift+F10` 编辑正交相机的位置、缩放和播放队列。按 `F5` 用本机 Wallpaper Engine 预览。动态编辑可根据当前帧定位部分脚本移动、旋转或缩放的图层，重叠时用 `Shift+左键` [选择候选](docs/phase13.md)。
+**WPE 0.20.3 · Windows x64**　[下载 ZIP](https://github.com/AprilCrystal/Wallpaper-Custom-Editor-Qt/releases/download/v0.20.3/wpe-tools-0.20.3-Windows-AMD64.zip) · [源码与发行说明](https://github.com/AprilCrystal/Wallpaper-Custom-Editor-Qt/releases/tag/v0.20.3) · [验收记录](docs/release-0.20.3.md)
+
+支持[相机路径与关键帧](docs/camera-paths.md)，共 172 个 CLI 和 MCP 工具。 按 `Ctrl+Shift+F10` 编辑正交相机的位置、缩放和播放队列。按 `F5` 用本机 Wallpaper Engine 预览。动态编辑可根据当前帧定位部分脚本移动、旋转或缩放的图层，重叠时用 `Shift+左键` [选择候选](docs/phase13.md)。
 
 [字体检查与图层定位](docs/fonts.md)支持在“资源 → 字体检查”查看实际来源、静态排版后备字体及缺字，双击结果可定位图层。按 F5 查看原生效果。
 
