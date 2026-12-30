@@ -79,3 +79,17 @@ CLI 与 MCP 各导出的同设置测试包逐字节相同。两种绑定和各�
 - `dist/wpe-tools-0.16.1-Windows-AMD64/WPE.exe` 直接运行。ZIP 的 SHA-256 为 `40775da3d11f92a6f9cca309f91d3c29206f41947542fdd7f081124c0cb9dab9`。
 - 9 组 CTest 通过。独立目录有 5 个 EXE、32 个 DLL。干净 PATH 验证 123 个工具、编辑、导出、重开及三种主题启动。Qt 发行环境 27 项通过。
 - 发行目录重新运行音频和粒子保护回归，31 个场景通过。686 个 TEX 的像素和 25 个内嵌视频末帧均与参考解码吻合。15 个独立 Video 工程转换和重开通过。原生测量与上述文件回归分开进行。
+
+## 0.20.0 · 原生外部纹理与圆形音频条
+
+### 设计依据
+
+本轮仅参考上游实现和交互，没有将其源码、二进制或示例素材引入发行包。
+
+| 资料 | 许可 | 用于本轮的判断 |
+| --- | --- | --- |
+| [CAVA · orion_circle.frag](https://github.com/karlstav/cava/blob/b193611252eb6a8d5a74eb5b227ec61ecce973a6/output/shaders/orion_circle.frag#L36-L100) 和 [sdl_glsl.c](https://github.com/karlstav/cava/blob/b193611252eb6a8d5a74eb5b227ec61ecce973a6/output/sdl_glsl.c#L193-L232) | [MIT](https://github.com/karlstav/cava/blob/b193611252eb6a8d5a74eb5b227ec61ecce973a6/LICENSE) | 将半径、角度、条间距分开检验。只对已经由 Wallpaper Engine 画出的像素采样，分别核对内外圆、非正方形画布和角度接缝。 |
+| [Godot 4.4 · ShaderMaterial](https://github.com/godotengine/godot/blob/4.4-stable/scene/resources/material.cpp#L241-L470) 和 [资源选择器](https://github.com/godotengine/godot/blob/4.4-stable/editor/editor_properties.cpp#L3239-L3268) | [MIT](https://github.com/godotengine/godot/blob/4.4-stable/LICENSE.txt) | 先识别着色器公开的参数及类型，再显示相应的资源选择。材质默认值、实例覆盖和解除覆盖分开处理。 |
+| [Wallpaper Engine 变量和采样器](https://docs.wallpaperengine.io/en/scene/shader/variables.html) | 官方格式文档 | 频谱数组、纹理编号、选项开关和额外采样器是不同机制。着色器声明只证明能读某项输入，不能单凭声明判定正在使用。 |
+
+31 个包中的六对音频条着色器里，仅一对明确声明了 `externalAudioBuffer`、纹理槽 1、`HasExternalAudioBuffer` 与 `SOURCE` 的关系。S23 图层 571 的实例请求外部输入，实例和材质均未提供该槽的纹理。保留原始设置并揭示缺少绑定，不改写作者的其他选项。只从用户提供的样本中临时读取已核对的着色器对，不随代码发布。
