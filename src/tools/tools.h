@@ -3,6 +3,7 @@
 
 #include "gui/livesurface.h"
 #include "scene/recovery.h"
+#include "project/wallpaper.h"
 #include "preview/layout.h"
 #include "preview/preview.h"
 #include "preview/mask.h"
@@ -35,6 +36,8 @@ private:
     scene::Recovery m_recovery{[this](const QString &name){return path(name);}};
     std::unique_ptr<Renderer> m_renderer;
     std::unique_ptr<MaskDraft> m_mask;
+    std::unique_ptr<project::Wallpaper> m_wallpaper;
+    bool m_wallpaperPlaying=false;
     QString m_player;
     NativePreview m_native;
     std::unique_ptr<gui::LiveSurface> m_surface;

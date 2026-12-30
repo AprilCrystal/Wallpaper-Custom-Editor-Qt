@@ -134,7 +134,7 @@ QJsonObject NativePreview::spectrum(const QString &player,const QJsonObject &req
     QJsonArray samples;
     int frames=0,rejected=0;
     qint64 last=-1,sequence=0;
-    startSession(probe.document,player,probe.size(),scratchRoot,false,[&](const QTemporaryDir &dir){
+    startSession(&probe.document,player,probe.size(),scratchRoot,false,[&](const QTemporaryDir &dir){
         probe.document.exportProject(dir.filePath("project"),"packed","WPE AudioBuffers");
     });
     try {

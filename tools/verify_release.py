@@ -41,7 +41,7 @@ def main():
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "imageformats/qgif.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
                  "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md", "phase14.md",
-                 "recovery.md", "verify_portable.ps1", "puppet.md", "particles.md", "effects.md", "audio.md",
+                 "standalone.md", "recovery.md", "verify_portable.ps1", "puppet.md", "particles.md", "effects.md", "audio.md",
                  "scenescript.md", "timeline.md", "licenses/tree-sitter/LICENSE", "licenses/tree-sitter/unicode/LICENSE",
                  "licenses/tree-sitter-javascript/LICENSE", "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
@@ -79,7 +79,9 @@ with os.add_dll_directory(str(root)):
                     "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
                     "script_list", "script_targets", "script_get", "script_edit", "script_check", "script_find",
                     "script_complete", "script_templates", "script_watchpoints", "script_watch", "native_spectrum", "audio_list", "audio_bind",
-                    "recovery_configure", "recovery_status", "recovery_save", "recovery_check", "recovery_list",
+                    "wallpaper_open", "wallpaper_status", "wallpaper_update", "wallpaper_cover", "wallpaper_replace",
+                    "wallpaper_trim", "wallpaper_preview", "wallpaper_undo", "wallpaper_redo", "wallpaper_save",
+                    "wallpaper_close", "wallpaper_play", "recovery_configure", "recovery_status", "recovery_save", "recovery_check", "recovery_list",
                     "recovery_restore", "recovery_remove", "recent_list", "recent_open", "recent_forget",
                     "rig_list", "rig_get", "rig_pose", "rig_mesh", "rig_edit", "rig_preview", "rig_source", "rig_create",
                     "timeline_list", "timeline_targets", "timeline_get", "timeline_sample", "timeline_edit", "timeline_seek",

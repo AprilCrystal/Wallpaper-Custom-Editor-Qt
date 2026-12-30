@@ -470,6 +470,36 @@ QJsonArray definitions(bool mcp)
     const QString player = mcp
         ? "Requires an operator-authorized player at MCP startup (--player)."
         : "Supply the full local path to wallpaper64.exe or wallpaper32.exe in player.";
+    add("wallpaper_open","Open a Video project directory, project.json or MP4 for direct editing alongside the scene. "
+        "Reading never launches the player. Use scene_open instead to convert a video to a Scene layer.",
+        {{"input",file},{"discard",boolean}},{"input"});
+    add("wallpaper_status","Inspect the independent wallpaper, revision, video tracks, trim range and user settings.");
+    add("wallpaper_update","Edit title, description, tags and/or existing property values as one undo step.",
+        {{"title",file},{"description",str},{"tags",QJsonObject{{"type","array"},{"items",file},{"maxItems",128}}},
+         {"values",QJsonObject{{"type","object"},{"additionalProperties",scalar}}}});
+    add("wallpaper_cover","Replace the wallpaper preview with a PNG, JPG, GIF or BMP, or set remove=true.",
+        {{"path",file},{"remove",boolean}});
+    add("wallpaper_replace","Replace the source MP4, resetting the selected range. Keep the project-relative filename.",
+        {{"path",file}},{"path"});
+    add("wallpaper_trim","Cut from the original MP4, in milliseconds, exclusive out. audioTrack defaults to -2 "
+        "(all), -1 mutes, 0 selects the first audio track. Full range with all tracks restores original bytes.",
+        {{"inMs",number(2147483647)},{"outMs",number(2147483647)},{"audioTrack",bounded(-2,7,-2)}},{"inMs","outMs"});
+    add("wallpaper_preview","Inspect a decoded frame of the result (video), source, or cover (first frame)."+options,
+        {{"view",QJsonObject{{"type","string"},{"enum",QJsonArray{"video","source","cover"}}}},
+         {"timeMs",number(2147483647)},{"maxEdge",number(8192)},{"output",file},{"metadataOnly",boolean}});
+    add("wallpaper_undo","Undo one independent wallpaper edit.");
+    add("wallpaper_redo","Redo one independent wallpaper edit.");
+    add("wallpaper_save","Write a detached wallpaper to a new directory without modifying the original project.",
+        {{"output",file}},{"output"});
+    add("wallpaper_close","Close the independent wallpaper. Unsaved changes require discard=true.",{{"discard",boolean}});
+    auto playback=native;
+    playback.remove("interactive");
+    playback.insert("trusted",boolean);
+    QJsonArray playbackRequired{"trusted"};
+    if (!mcp) playbackRequired.append("player");
+    add("wallpaper_play","Preview a trusted independent wallpaper in an isolated native player window. "
+        "May play audio. Requires trusted=true. Read with native_frame and close with native_stop. "+player,
+        playback,playbackRequired);
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
                         "Set interactive=true for a Qt canvas. Only use trusted local projects. This executes scene scripts and may play audio. " + player,
         native, required);
@@ -624,6 +654,7 @@ QJsonObject Tools::stopNative()
     m_motion.reset();
     m_interactionError.clear();
     auto result = m_native.stop();
+    m_wallpaperPlaying=false;
     return result;
 }
 
@@ -734,14 +765,104 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         auto result = m_native.status();
         // Two imports can have identical JSON but different pixels. Both the
         // scene and the undoable asset version must match the live snapshot.
-        result.insert("stale", result.value("active").toBool() && stale());
+        result.insert("stale", result.value("active").toBool() && !m_wallpaperPlaying && stale());
         if (m_surface) result.insert("viewport", m_surface->state());
         if (!m_interactionError.isEmpty()) result.insert("interactionError",m_interactionError);
         return result;
     }
     if (name == "native_stop") return stopNative();
-    if ((name == "native_start" || name=="native_check" || name=="script_watch" || name=="timeline_seek" || name=="native_spectrum") && !m_root.isEmpty() && m_player.isEmpty())
+    const auto previewPath=[&] {
+        if (args.value("metadataOnly").toBool() && args.contains("output")) throw Error("Choose output or metadataOnly");
+        return args.contains("output") ? output() : QString();
+    };
+    const auto deliver=[&](const Preview &preview,const QString &dest) {
+        const bool metadata=args.value("metadataOnly").toBool();
+        auto result = preview.meta;
+        const auto &image = preview.pixels;
+        if (image.isNull() || image.depth()!=32) throw Error("Invalid preview image");
+        QCryptographicHash digest(QCryptographicHash::Sha256);
+        for (int y = 0; y < image.height(); ++y)
+            digest.addData(QByteArrayView(reinterpret_cast<const char *>(image.constScanLine(y)), image.width() * 4));
+        result.insert("renderWidth", image.width());
+        result.insert("renderHeight", image.height());
+        result.insert("rgbaSha256", QString::fromLatin1(digest.result().toHex()));
+        if (!dest.isEmpty()) {
+            pkg::writeNewFile(dest, preview.png());
+            result.insert("output", args.value("output"));
+        } else if (!metadata) {
+            result.insert("pngBase64", QString::fromLatin1(preview.png().toBase64()));
+        }
+        return result;
+    };
+    if (name=="native_frame") {
+        const auto dest=previewPath();
+        const auto preview=m_native.frame(args.value("timeoutMs").toInt(10000));
+        if (preview.pixels.isNull()) throw Error("No frame from native preview");
+        if (m_surface) m_surface->present(preview);
+        return deliver(preview,dest);
+    }
+    if (m_wallpaperPlaying && name!="wallpaper_status" && name!="wallpaper_preview" &&
+        (name.startsWith("wallpaper_") || (name.startsWith("native_") && name!="native_check") ||
+         name=="script_watch" || name=="timeline_seek" || name=="scene_open" || name=="scene_new" ||
+         name=="scene_close" || name=="recovery_restore" || name=="recent_open"))
+        throw Error("Use native_stop before changing a playing wallpaper or switching sessions");
+    if ((name=="wallpaper_play" || name == "native_start" || name=="native_check" || name=="script_watch" || name=="timeline_seek" || name=="native_spectrum") && !m_root.isEmpty() && m_player.isEmpty())
         throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
+    if (name=="wallpaper_open" || name=="wallpaper_close") {
+        if (m_wallpaper && m_wallpaper->dirty() && !discard)
+            throw Error("Unsaved wallpaper changes. Save first or explicitly discard.");
+        if (name=="wallpaper_close") {
+            m_wallpaper.reset();
+            return {{"closed",true}};
+        }
+        m_wallpaper=std::make_unique<project::Wallpaper>(input());
+        return m_wallpaper->status();
+    }
+    if (name.startsWith("wallpaper_")) {
+        if (!m_wallpaper) throw Error("Open an independent wallpaper first");
+        auto &doc=*m_wallpaper;
+        if (name=="wallpaper_update") doc.update(args);
+        else if (name=="wallpaper_cover") {
+            if (args.contains("path")==args.value("remove").toBool()) throw Error("Choose a path or remove=true");
+            if (args.contains("path")) doc.replaceCover(path(args.value("path").toString()));
+            else doc.removeCover();
+        } else if (name=="wallpaper_replace") doc.replaceVideo(path(args.value("path").toString()));
+        else if (name=="wallpaper_trim")
+            doc.trim({args.value("inMs").toInt(),args.value("outMs").toInt(),args.value("audioTrack").toInt(-2)});
+        else if (name=="wallpaper_undo") doc.undo();
+        else if (name=="wallpaper_redo") doc.redo();
+        else if (name=="wallpaper_save") {
+            auto result=doc.saveAs(output());
+            result.insert("output",args.value("output"));
+            return result;
+        } else if (name=="wallpaper_play") {
+            if (!args.value("trusted").toBool()) throw Error("Only play explicitly trusted wallpaper projects");
+            if (m_surface || m_mask) throw Error("Finish interactive playback or masking first");
+            const auto player=playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
+            const QSize size(args.value("width").toInt(640),args.value("height").toInt(360));
+            const auto result=m_native.startWallpaper(doc,player,size,m_root);
+            m_wallpaperPlaying=true;
+            return result;
+        } else if (name=="wallpaper_preview") {
+            const auto dest=previewPath();
+            const auto view=args.value("view").toString("video");
+            const auto time=args.value("timeMs").toInt();
+            const auto edge=args.value("maxEdge").toInt(1600);
+            if (view=="cover" && args.contains("timeMs")) throw Error("Cover preview only supports the first frame");
+            int seek=0;
+            auto image=view=="cover" ? doc.cover() : doc.frame(time,view=="source",&seek);
+            QJsonObject meta{{"view",view},{"width",image.width()},{"height",image.height()}};
+            if (view!="cover") {
+                meta.insert("timeMs",time);
+                meta.insert("seekMs",seek);
+            }
+            if (edge && qMax(image.width(),image.height())>edge)
+                image=image.scaled(edge,edge,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+            if (image.isNull()) throw Error("Unable to scale wallpaper preview");
+            return deliver({image.convertToFormat(QImage::Format_RGBA8888),meta},dest);
+        } else if (name!="wallpaper_status") throw Error("Unsupported wallpaper command");
+        return doc.status();
+    }
     if (name=="native_spectrum") {
         if (!args.value("listen").toBool()) throw Error("Explicit listen=true required to read the native spectrum");
         if (m_surface) throw Error("Stop the interactive preview first");
@@ -851,7 +972,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         auto result = m_native.start(*m_doc, player, size, m_root);
         return result;
     }
-    if (name.startsWith("native_") && name != "native_frame") return interact(name,args);
+    if (name.startsWith("native_")) return interact(name,args);
     if (name == "project_export") {
         auto result = m_renderer->exportProject(output(), args.value("format").toString("packed"),
                                                  args.value("title").toString(), args.value("preview").toBool(true));
@@ -1251,12 +1372,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto entry = args.value("entry").toString();
     if (name == "tex_list") return {{"entries", textures.list()}};
     if (name == "tex_info") return textures.info(entry).json();
-    if (name.endsWith("_preview") || name == "native_frame" || name=="timeline_seek") {
+    if (name.endsWith("_preview") || name=="timeline_seek") {
         const int edge = args.value("maxEdge").toInt(1600);
         const int frame = args.value("frame").toInt(), time = args.value("timeMs").toInt();
-        const bool metadata = args.value("metadataOnly").toBool();
-        if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
-        const auto dest = args.contains("output") ? output() : QString();
+        const auto dest=previewPath();
         QScopedValueRollback<QString> fonts(m_renderer->assetRoot);
         if (args.contains("root")) m_renderer->assetRoot=path(args.value("root").toString());
         Preview preview;
@@ -1285,10 +1404,6 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             if (m_surface || m_mask) throw Error("Finish interactive playback or masking before seeking a track");
             const auto player=playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
             preview=m_native.seek(*m_doc,player,args,m_root);
-        } else if (name == "native_frame") {
-            preview = m_native.frame(args.value("timeoutMs").toInt(10000));
-            if (preview.pixels.isNull()) throw Error("No frame from native preview");
-            if (m_surface) m_surface->present(preview);
         } else if (name == "ui_preview") {
             preview = gui::Window::snapshot(*m_doc, *m_renderer, m_filename,
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),
@@ -1300,21 +1415,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         } else {
             preview = m_renderer->texture(entry, edge, frame, time);
         }
-        auto result = preview.meta;
-        const auto &image = preview.pixels;
-        QCryptographicHash digest(QCryptographicHash::Sha256);
-        for (int y = 0; y < image.height(); ++y)
-            digest.addData(QByteArrayView(reinterpret_cast<const char *>(image.constScanLine(y)), image.width() * 4));
-        result.insert("renderWidth", image.width());
-        result.insert("renderHeight", image.height());
-        result.insert("rgbaSha256", QString::fromLatin1(digest.result().toHex()));
-        if (!dest.isEmpty()) {
-            pkg::writeNewFile(dest, preview.png());
-            result.insert("output", args.value("output"));
-        } else if (!metadata) {
-            result.insert("pngBase64", QString::fromLatin1(preview.png().toBase64()));
-        }
-        return result;
+        return deliver(preview,dest);
     }
     const auto pointer = args.value("path").toString();
     if (name == "scene_tree") return m_doc->tree();

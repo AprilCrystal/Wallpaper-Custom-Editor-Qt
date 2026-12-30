@@ -882,11 +882,77 @@ def check_recovery(rows, work):
     assert len(paired.pop("key")) == 32 and paired["available"]
 
 
+def wallpaper_requests(exe, work, mcp):
+    name = "潮汐.mp4"
+    for target, color in [(name, "steelblue"), ("swap.mp4", "gold")]:
+        subprocess.run([exe.with_name("ffmpeg.exe"), "-loglevel", "error", "-n", "-f", "lavfi", "-i",
+                        f"color={color}:s=320x180:d=2:r=25", "-f", "lavfi", "-i", "anullsrc=d=2",
+                        "-c:v", "libx264", "-threads", "1", "-c:a", "aac", work/target],
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15)
+    player = {} if mcp else {"player": str(work / "wallpaper64.exe")}
+    return {
+        "scene_guard": request("scene_status"),
+        "reject_no_direct": request("wallpaper_status"),
+        "direct": request("wallpaper_open", input=name),
+        "reject_replace_unsaved": request("wallpaper_open", input=name),
+        "reject_stop_unsaved": request("wallpaper_close"),
+        "reject_direct_bad": request("wallpaper_open", input="scene.png", discard=True),
+        "reject_play_untrusted": request("wallpaper_play", trusted=False, **player),
+        "reject_play_player": request("wallpaper_play", trusted=True, **player),
+        "reject_wrong_track": request("wallpaper_trim", inMs=0, outMs=1500, audioTrack=1),
+        "reject_empty_cut": request("wallpaper_trim", inMs=0, outMs=0),
+        "reject_broken_update": request("wallpaper_update", title="a", values={"missing": 4}),
+        "reject_cover_ambiguous": request("wallpaper_cover", path="scene.png", remove=True),
+        "reject_no_cover": request("wallpaper_preview", view="cover"),
+        "direct_intact": request("wallpaper_status"),
+        "direct_fields": request("wallpaper_update", title="夜航", description="19", tags=["Blue"],
+                                 values={"schemecolor": "0 0 1"}),
+        "direct_cover": request("wallpaper_cover", path="scene.png"),
+        "cover_frame": request("wallpaper_preview", view="cover", metadataOnly=True),
+        "source_frame": request("wallpaper_preview", view="source", timeMs=250, maxEdge=160),
+        "direct_cut": request("wallpaper_trim", inMs=400, outMs=1400, audioTrack=-1),
+        "direct_frame": request("wallpaper_preview", timeMs=100, output="video.png"),
+        "reject_direct_frame": request("wallpaper_preview", timeMs=1000),
+        "reject_direct_conflict": request("wallpaper_preview", output="never.png", metadataOnly=True),
+        "direct_swap": request("wallpaper_replace", path="swap.mp4"),
+        "direct_undo": request("wallpaper_undo"),
+        "direct_redo": request("wallpaper_redo"),
+        "direct_save": request("wallpaper_save", output="movie-folder"),
+        "reject_direct_overwrite": request("wallpaper_save", output="movie-folder"),
+        "direct_close": request("wallpaper_close"),
+        "direct_reopen": request("wallpaper_open", input="movie-folder"),
+        "direct_done": request("wallpaper_close"),
+        "scene_after_movie": request("scene_status"),
+    }
+
+
+def check_wallpaper(rows, work, png_digest):
+    assert rows["direct"] == rows["direct_intact"]
+    assert rows["scene_guard"] == rows["scene_after_movie"]
+    assert rows["direct_fields"]["undoCount"] == 1
+    assert rows["cover_frame"]["rgbaSha256"] == png_digest
+    assert rows["source_frame"]["renderWidth"] == 160
+    assert base64.b64decode(rows["source_frame"]["pngBase64"]).startswith(b"\x89PNG")
+    assert rows["direct_cut"]["video"]["durationMs"] == 1000
+    assert rows["direct_cut"]["video"]["audioTracks"] == 0
+    assert rows["direct_cut"]["video"] == rows["direct_undo"]["video"]
+    assert rows["direct_swap"]["video"] == rows["direct_redo"]["video"] == rows["direct_reopen"]["video"]
+    assert rows["direct_reopen"]["title"] == "夜航"
+    assert rows["direct_reopen"]["properties"]["schemecolor"]["value"] == "0 0 1"
+    assert rows["direct_save"]["files"] == 3
+    assert (work/"movie-folder/潮汐.mp4").read_bytes() == (work/"swap.mp4").read_bytes()
+    assert (work/"movie-folder/preview.png").read_bytes() == (work/"scene.png").read_bytes()
+    assert (work/"video.png").read_bytes().startswith(b"\x89PNG")
+    assert not (work/"never.png").exists()
+
+
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 143
+    assert len(advertised) == len(tools) == 155
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
+    play = tools.pop("wallpaper_play")["inputSchema"]
+    assert play["required"] == ["trusted", "player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]
     assert spectrum["required"]==["listen","player"]
     assert spectrum["properties"]["bands"]["enum"]==[16,32,64]
@@ -910,6 +976,9 @@ def check_catalog(advertised, calls, server=None):
         remote = {t["name"]: t for t in server}
         assert len(server) == len(remote) == len(advertised)
         assert not remote.pop("native_check")["inputSchema"]["properties"]
+        play_api = remote.pop("wallpaper_play")["inputSchema"]
+        assert play_api["required"] == ["trusted"]
+        assert play_api["properties"] == {k: v for k, v in play["properties"].items() if k != "player"}
         spectrum_api = remote.pop("native_spectrum")["inputSchema"]
         assert spectrum_api["required"]==["listen"]
         assert spectrum_api["properties"]=={k:v for k,v in spectrum["properties"].items() if k!="player"}
@@ -989,6 +1058,7 @@ def exercise(exe, root, mcp):
     editor.update(authoring_requests(work))
     editor.update(rig_requests(work))
     editor.update(recovery_requests(exe, work))
+    editor.update(wallpaper_requests(exe, work, mcp))
     calls.extend(editor.values())
     advertised = run(exe, "tools")[0]["tools"]
     check_catalog(advertised, calls)
@@ -1002,7 +1072,8 @@ def exercise(exe, root, mcp):
                           rpc(None, "notifications/initialized"), rpc(2, "tools/list"),
                           rpc(3, "ping"), rpc(4, "unknown")]
             # The preceding CLI run produced valid inputs outside this MCP root.
-            limited = [request("recovery_configure", directory="..", intervalSeconds=5),
+            limited = [request("wallpaper_open", input="../命令/movie-folder"),
+                       request("recovery_configure", directory="..", intervalSeconds=5),
                        request("rig_list", root=".."),
                        request("image_import", path="../命令/scene.png"),
                        request("effect_list", root="../命令/authoring/assets"),
@@ -1062,6 +1133,7 @@ def exercise(exe, root, mcp):
         check_editor(edits, work, files, entry)
         check_authoring(edits, results[35]["rgbaSha256"])
         check_recovery(edits, work)
+        check_wallpaper(edits, work, results[35]["rgbaSha256"])
         check_native(edits, dict(zip(editor, errors[-len(editor):])), work, mcp)
         results = results[:-len(editor)]
         assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49, 52, 53]

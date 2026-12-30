@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
+#include "project/wallpaper.h"
 #include "seek.h"
 #include "shaderdiagnostics.h"
 #include "scene/properties.h"
@@ -181,7 +182,7 @@ struct NativePreview::Session {
     int updates=0;
     DWORD pid = 0;
     HWND window = nullptr;
-    bool requested = false;
+    bool requested = false, standalone = false;
     std::unique_ptr<QTemporaryDir> scratch;
     QByteArray buffer, latest;
     qint64 serial = 0, lastTime = -1;
@@ -294,7 +295,7 @@ QJsonObject NativePreview::status() const
 bool NativePreview::current(const scene::Document &doc) const
 {
 #ifdef Q_OS_WIN
-    return session && !session->timeline && session->active() && session->assets==doc.assetVersion() &&
+    return session && !session->standalone && !session->timeline && session->active() && session->assets==doc.assetVersion() &&
            session->scene==doc.get({},"") && session->controls==doc.controls();
 #else
     Q_UNUSED(doc);
@@ -305,7 +306,7 @@ bool NativePreview::current(const scene::Document &doc) const
 bool NativePreview::syncValues(const scene::Document &doc)
 {
 #ifdef Q_OS_WIN
-    if (!session || session->timeline || !session->active() || cancelled) return false;
+    if (!session || session->standalone || session->timeline || !session->active() || cancelled) return false;
     auto &s=*session;
     if (s.assets!=doc.assetVersion() || s.scene!=doc.get({},"")) return false;
     const auto next=doc.controls();
@@ -354,10 +355,19 @@ QJsonObject NativePreview::stop()
 QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QSize size,
                                  const QString &scratchRoot, bool borderless)
 {
-    return startSession(doc,player,size,scratchRoot,borderless,nullptr);
+    return startSession(&doc,player,size,scratchRoot,borderless,nullptr);
 }
 
-QJsonObject NativePreview::startSession(scene::Document &doc,const QString &player,QSize size,
+QJsonObject NativePreview::startWallpaper(const project::Wallpaper &wallpaper,const QString &player,
+                                          QSize size,const QString &scratchRoot)
+{
+    if (session) throw Error("Stop the active player session before previewing this wallpaper");
+    return startSession(nullptr,player,size,scratchRoot,false,[&](const QTemporaryDir &dir) {
+        wallpaper.previewProject(dir.filePath("project"));
+    });
+}
+
+QJsonObject NativePreview::startSession(scene::Document *doc,const QString &player,QSize size,
                                         const QString &scratchRoot,bool borderless,
                                         const std::function<void(const QTemporaryDir &)> &prepare)
 {
@@ -375,10 +385,13 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
     // Check before any open, including script sampling and timeline seeks.
     // Missing particle JSON has caused a real player crash. Resolve only the
     // indexed snapshot and the assets adjacent to the selected executable.
-    const auto assets=QFileInfo(path).dir().filePath("assets");
-    scene::AssetCatalog catalog(doc,QFileInfo(assets).isDir() ? assets : QString());
-    catalog.requireNativeParticles();
-    catalog.requireNativeRigs();
+    if (!doc && !prepare) throw Error("Missing preview document");
+    if (doc) {
+        const auto assets=QFileInfo(path).dir().filePath("assets");
+        scene::AssetCatalog catalog(*doc,QFileInfo(assets).isDir() ? assets : QString());
+        catalog.requireNativeParticles();
+        catalog.requireNativeRigs();
+    }
     const auto pid = runningPlayer(path);
     if (!pid) {
         const auto other=checkPlayer(path).value("alternative").toString();
@@ -400,10 +413,13 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
         if (!s.scratch->isValid()) throw Error(s.scratch->errorString());
         const auto project = s.scratch->filePath("project");
         if (prepare) prepare(*s.scratch);
-        else doc.exportProject(project, "packed", "WPE Preview");
-        s.scene=doc.get({},"");
-        s.controls=doc.controls();
-        s.assets=doc.assetVersion();
+        else doc->exportProject(project, "packed", "WPE Preview");
+        s.standalone=!doc;
+        if (doc) {
+            s.scene=doc->get({},"");
+            s.controls=doc->controls();
+            s.assets=doc->assetVersion();
+        }
         PlayerCommand guard(pid);
         if (cancelled || !matches(pid, path)) throw Error("Native preview cancelled or player exited");
         s.requested = true;
@@ -466,7 +482,7 @@ Preview NativePreview::seek(scene::Document &doc,const QString &player,const QJs
     try {
         if (!reuse) {
             auto seek=std::make_unique<TimelineSeek>(doc,request);
-            startSession(doc,player,seek->size(),scratchRoot,false,[&](const QTemporaryDir &dir){
+            startSession(&doc,player,seek->size(),scratchRoot,false,[&](const QTemporaryDir &dir){
                 seek->publish(doc,dir);
             });
             session->timeline=std::move(seek);

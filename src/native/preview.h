@@ -5,6 +5,7 @@
 #include <atomic>
 
 namespace wpe {
+namespace project { class Wallpaper; }
 // A value snapshot for UI-thread geometry checks. Never accepted from a client.
 struct NativeTarget {
     quintptr handle = 0;
@@ -23,6 +24,8 @@ public:
     NativePreview &operator=(const NativePreview &) = delete;
     QJsonObject start(scene::Document &doc, const QString &player, QSize size,
                       const QString &scratchRoot = {}, bool borderless = false);
+    QJsonObject startWallpaper(const project::Wallpaper &wallpaper,const QString &player,QSize size,
+                               const QString &scratchRoot={});
     QJsonObject watch(scene::Document &doc,const QString &player,const QJsonObject &request,
                       const QString &scratchRoot={},const std::function<void(const QJsonObject &)> &onSample={});
     QJsonObject spectrum(const QString &player,const QJsonObject &request,const QString &scratchRoot={},
@@ -39,7 +42,7 @@ public:
     QJsonObject stop();
     void cancel() { cancelled = true; }
 private:
-    QJsonObject startSession(scene::Document &doc,const QString &player,QSize size,
+    QJsonObject startSession(scene::Document *doc,const QString &player,QSize size,
                              const QString &scratchRoot,bool borderless,
                              const std::function<void(const QTemporaryDir &)> &prepare);
     struct Session;
