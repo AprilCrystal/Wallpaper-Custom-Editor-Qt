@@ -2,6 +2,7 @@
 #include "preview.h"
 #include "seek.h"
 #include "scene/properties.h"
+#include "scene/assets.h"
 #include <QJsonDocument>
 #include <QCoreApplication>
 #include <QDir>
@@ -369,6 +370,11 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
     if (!QFileInfo(helper).isFile()) throw Error("Missing wpe-capture.exe in the WPE directory");
     if (size.width() < 320 || size.height() < 180 || size.width() > 1920 || size.height() > 1080)
         throw Error("Native preview size must be within 320x180 to 1920x1080");
+    // Check before any open, including script sampling and timeline seeks.
+    // Missing particle JSON has caused a real player crash. Resolve only the
+    // indexed snapshot and the assets adjacent to the selected executable.
+    const auto assets=QFileInfo(path).dir().filePath("assets");
+    scene::AssetCatalog(doc,QFileInfo(assets).isDir() ? assets : QString()).requireNativeParticles();
     const auto pid = runningPlayer(path);
     if (!pid) {
         const auto other=checkPlayer(path).value("alternative").toString();

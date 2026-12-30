@@ -217,6 +217,10 @@ AssetChoice showAssets(QWidget *parent, const QJsonObject &report, const QString
             totals.append(title(key)+" "+QString::number(resolved.value(key).toInteger()));
     }
     note("引用统计    " + totals.join("     "));
+    const auto particles=report.value("particleCheck").toObject();
+    if (!particles.isEmpty() && !particles.value("ready").toBool())
+        note(QString("粒子依赖    图层 %1    %2    %3").arg(particles.value("id").toInteger())
+             .arg(particles.value("reason").toString(),particles.value("path").toString()));
     totals.clear();
     for (auto key : {"mouse", "cursorPosition", "cursorOrigin", "audio", "audioBars", "particle", "effect"})
         totals.append(title(key) + " " + QString::number(counts.value(key).toInteger()));

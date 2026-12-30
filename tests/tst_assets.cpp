@@ -76,6 +76,58 @@ uniform float y; // {"material":"speedy","default":0.2,"range":[-2,2]})");
 class AssetTest : public QObject {
     Q_OBJECT
 private slots:
+    void particleSnapshotGate()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        scene::Document doc("Check",640,360,"#000000");
+        const QString file="particles/original.json";
+        doc.appendLayer({{"particle",file},{"id",1}},{});
+        auto check=[&]{return scene::AssetCatalog(doc,dir.path()).particleCheck();};
+        auto fails=[&](const QString &what) {
+            const auto state=doc.status();
+            const auto result=check();
+            QCOMPARE(result["id"].toInt(),1);
+            QCOMPARE(result["path"].toString(),what);
+            QVERIFY(!result["ready"].toBool());
+            QVERIFY_EXCEPTION_THROWN(scene::AssetCatalog(doc,dir.path()).requireNativeParticles(),pkg::Error);
+            QCOMPARE(doc.status(),state);
+        };
+        fails(file);
+        doc.appendAsset(file,"{}");
+        fails(file);
+        doc.undo();
+        doc.appendAsset(file,R"({"material":"materials/r.json","children":[{"name":"particles/b.json"}]})");
+        fails("materials/r.json");
+        doc.appendAsset("materials/r.json",R"({"passes":[{"textures":[null,"_rt_image","rgb"]}]})");
+        fails("materials/rgb.tex");
+        QVERIFY(QDir().mkpath(dir.filePath("materials")));
+        pkg::writeNewFile(dir.filePath("materials/rgb.tex"),"fixture");
+        fails("particles/b.json");
+        doc.appendAsset("particles/b.json",R"({"material":"materials/r.json","children":[{"name":"particles/original.json"}]})");
+        fails(file);
+        doc.undo();
+        doc.appendAsset("particles/b.json",R"({"material":"materials/r.json","children":[{"name":"particles/../bad.json"}]})");
+        fails("particles/../bad.json");
+        doc.undo();
+        doc.appendAsset("particles/b.json",R"({"material":"materials/r.json"})");
+        doc.appendLayer({{"particle",file},{"id",2}},{});
+        const auto ok=check();
+        QVERIFY(ok["ready"].toBool());
+        QCOMPARE(ok["systems"].toInt(),2);
+        QCOMPARE(ok["instances"].toInt(),2);
+        QCOMPARE(ok["textures"].toInt(),1);
+        scene::AssetCatalog(doc,dir.path()).requireNativeParticles();
+        QVERIFY(!scene::AssetCatalog(doc).particleCheck()["ready"].toBool());
+        // A broken in-project definition must not fall through to a library copy.
+        QVERIFY(QDir().mkpath(dir.filePath("particles")));
+        pkg::writeNewFile(dir.filePath("particles/b.json"),R"({"material":"materials/r.json"})");
+        doc.undo();
+        doc.undo();
+        doc.appendAsset("particles/b.json","{");
+        fails("particles/b.json");
+    }
+
     void effectTemplateAndHistory()
     {
         QTemporaryDir dir;

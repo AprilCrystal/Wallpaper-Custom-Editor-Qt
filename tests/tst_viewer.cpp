@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "native/preview.h"
 #include "gui/timelineview.h"
 #include "gui/canvas.h"
 #include "gui/livesurface.h"
@@ -636,6 +637,28 @@ private slots:
         QCOMPARE(reopened.image(), edited);
         QVERIFY(!reopened.isWindowModified());
         QVERIFY(!reopened.findChild<QAction *>("undo")->isEnabled());
+    }
+
+    void blockBrokenParticles()
+    {
+#ifdef Q_OS_WIN
+        // An inert file in a new private directory cannot match a running
+        // player. Dependency failure must precede even the process lookup.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto exe=dir.filePath("wallpaper64.exe");
+        pkg::writeNewFile(exe,"not an executable");
+        scene::Document doc("Offline check",640,360,"#000000");
+        doc.appendLayer({{"particle","particles/missing.json"},{"id",31}},{});
+        const auto status=doc.status();
+        NativePreview preview;
+        QString message;
+        try { preview.start(doc,exe,QSize(640,360),dir.path()); }
+        catch (const pkg::Error &error) { message=QString::fromUtf8(error.what()); }
+        QVERIFY2(message.contains("particles/missing.json") && message.contains("31"),qPrintable(message));
+        QCOMPARE(doc.status(),status);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Dirs|QDir::NoDotAndDotDot).size(),0);
+#endif
     }
 
     void badPlayer()

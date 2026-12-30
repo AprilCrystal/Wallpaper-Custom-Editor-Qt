@@ -14,6 +14,8 @@ public:
     QByteArray fontData(const QString &path, QString &origin);
     QJsonObject list(ObjectId id = {});
     QJsonObject check(ObjectId id = {});
+    QJsonObject particleCheck(ObjectId id = {});
+    void requireNativeParticles();
     QJsonArray gaps(const QJsonObject &report) const;
     QJsonObject extract(qint64 id, const QString &newDirectory);
 

@@ -429,6 +429,117 @@ QJsonArray AssetCatalog::gaps(const QJsonObject &report) const
     return gaps;
 }
 
+QJsonObject AssetCatalog::particleCheck(ObjectId id)
+{
+    // Check exactly the package index the player will receive. A loose project
+    // may also contain unrelated files that are NOT in wpe-package.json.
+    QHash<QString,qint64> entries;
+    for (const auto &item : doc.assets().entries()) entries.insert(item.path,item.size);
+    QSet<QString> active,verified,textures;
+    qint64 owner=-1,bytes=0;
+    int instances=0,systems=0,materials=0,visits=0;
+    QString problem,reason;
+    auto status=[&](bool ok) {
+        QJsonObject result{{"ready",ok},{"instances",instances},{"systems",systems},
+                           {"materials",materials},{"textures",textures.size()}};
+        if (!ok) {
+            result.insert("id",owner);
+            result.insert("path",problem);
+            result.insert("reason",reason);
+        }
+        return result;
+    };
+    auto check=[&](bool ok,const QString &message) {
+        if (!ok) throw Error(message);
+    };
+    auto texture=[&](const QJsonValue &ref) {
+        if (ref.isNull()) return;
+        const auto name=fileValue(ref);
+        if (name.isEmpty() && ref.isString()) return;
+        const auto key="materials/"+name+".tex";
+        problem=key;
+        check(!name.isEmpty() && validPath(key),"粒子纹理路径无效");
+        if (name.startsWith("_rt_") || textures.contains(key)) return;
+        if (entries.contains(key)) check(entries.value(key)>0,"粒子纹理为空");
+        else {
+            const auto local=external(root,key);
+            check(!local.isEmpty() && QFileInfo(local).size()>0,root.isEmpty() ?
+                  "包内未收录，请核对清单或选择资产库" : "找不到粒子纹理");
+        }
+        textures.insert(key);
+    };
+    const auto visit=[&](auto &&self,const QString &key,bool material)->void {
+        problem=key;
+        check(++visits<=MaxLinks && active.size()<24,"粒子依赖超出检查上限");
+        check(validPath(key) && key.startsWith(material ? "materials/" : "particles/") &&
+              key.endsWith(".json",Qt::CaseInsensitive),"粒子或材质路径无效");
+        check(!active.contains(key),"粒子依赖循环");
+        if (verified.contains(key)) return;
+        active.insert(key);
+        QByteArray data;
+        if (entries.contains(key)) data=doc.assets().readEntry(key,MaxJson);
+        else {
+            check(!external(root,key).isEmpty(),root.isEmpty() ?
+                  "包内未收录，请核对清单或选择资产库" : "粒子或材质缺失，请检查资源和展开清单");
+            data=supplement(key,MaxJson);
+        }
+        bytes+=data.size();
+        check(bytes<=MaxTotalJson,"粒子依赖超出检查上限");
+        const auto object=json::object(data,key);
+        if (material) {
+            ++materials;
+            const auto passes=object.value("passes").toArray();
+            check(!passes.isEmpty(),"粒子材质缺少渲染通道");
+            for (const auto &p : passes) {
+                problem=key;
+                check(p.isObject(),"粒子材质通道无效");
+                const auto pass=p.toObject();
+                if (pass.contains("material")) self(self,fileValue(pass.value("material")),true);
+                for (const auto &t : pass.value("textures").toArray()) texture(t);
+            }
+        } else {
+            ++systems;
+            const auto ref=fileValue(object.value("material"));
+            check(!ref.isEmpty(),"粒子系统缺少材质引用");
+            self(self,ref,true);
+            problem=key;
+            const auto children=object.value("children");
+            check(children.isUndefined() || children.isNull() || children.isArray(),"粒子子系统格式无效");
+            for (const auto &v : children.toArray()) {
+                const auto name=fileValue(v.toObject().value("name"));
+                problem=key;
+                check(!name.isEmpty(),"子系统缺少粒子引用");
+                self(self,name,false);
+            }
+        }
+        active.remove(key);
+        verified.insert(key);
+    };
+    const auto layers=id ? QJsonArray{doc.get(id,"")} : doc.get({},"").toObject().value("objects").toArray();
+    try {
+        for (const auto &v : layers) {
+            const auto layer=v.toObject();
+            const auto asset=layer.value("particle");
+            if (asset.isUndefined() || asset.isNull()) continue;
+            ++instances;
+            owner=layer.value("id").toInteger(-1);
+            visit(visit,fileValue(asset),false);
+        }
+    } catch (const Error &e) {
+        reason=QString::fromUtf8(e.what());
+        return status(false);
+    }
+    return status(true);
+}
+
+void AssetCatalog::requireNativeParticles()
+{
+    const auto result=particleCheck();
+    if (!result.value("ready").toBool())
+        throw Error(QString("图层 %1    %2    %3").arg(result.value("id").toInteger())
+                    .arg(result.value("reason").toString(),result.value("path").toString()));
+}
+
 QJsonObject AssetCatalog::check(ObjectId id)
 {
     auto report=list(id);
@@ -445,6 +556,7 @@ QJsonObject AssetCatalog::check(ObjectId id)
             for (const auto &v : gaps(list())) if (names.contains(v.toObject().value("path").toString())) targets.append(v);
     }
     report.insert("missingAssets",targets);
+    report.insert("particleCheck",particleCheck(id));
     return report;
 }
 

@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase15",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase15patch",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -137,7 +137,7 @@ with os.add_dll_directory(str(root)):
             shutil.copyfile(build / filename, tools / filename)
         log = temp / "viewer.txt"
         try:
-            run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer",
+            run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer", "blockBrokenParticles",
                 "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
