@@ -93,3 +93,24 @@ CLI 与 MCP 各导出的同设置测试包逐字节相同。两种绑定和各�
 | [Wallpaper Engine 变量和采样器](https://docs.wallpaperengine.io/en/scene/shader/variables.html) | 官方格式文档 | 频谱数组、纹理编号、选项开关和额外采样器是不同机制。着色器声明只证明能读某项输入，不能单凭声明判定正在使用。 |
 
 31 个包中的六对音频条着色器里，仅一对明确声明了 `externalAudioBuffer`、纹理槽 1、`HasExternalAudioBuffer` 与 `SOURCE` 的关系。S23 图层 571 的实例请求外部输入，实例和材质均未提供该槽的纹理。保留原始设置并揭示缺少绑定，不改写作者的其他选项。只从用户提供的样本中临时读取已核对的着色器对，不随代码发布。
+
+### 使用与限制
+
+选中图层，按 F7，选择效果及通道。在支持的增强版音频条中，“频谱来源”可以选工程 TEX 或引擎频谱。“导入”把 PNG、BMP 或 JPEG 读成 RGBA 数据并放入工程，不会另建可见图层。推荐无损 PNG，透明像素的 RGB 也可能参与计算。“查看”在 TEX 侧栏打开槽 1 的数据。“清除”撤销这个实例的覆盖并返回引擎频谱，保留素材和材质默认值。想暂时停用覆盖，直接选“引擎频谱”。用 Ctrl+Z 和 Ctrl+Y 可撤销重做。F11 区分未绑定、未定位、引擎频谱和外部纹理。
+
+普通内置音频条没有外部采样器。播放器提供的渲染目标、效果通道间连线和动态绑定继续只读。没有将纹理视为系统音频设备。实际是否读入以原生渲染为准。勾选外部模式时若找不到已有数据，请明确选择一项来源。带有未绑定选项的原工程仍可按原状打开、编辑其他参数和导出。单独的 `HasExternalAudioBuffer` 不足以判断是否使用数据，原生试验中显式设为 0、1 和未写出都能读取已连接的槽 1。
+
+### 复核方法
+
+- 在当前 31 个样本中，34 个音频条里 11 个有这种输入声明，10 个默认走引擎。S24 的 118 和 232 均为正常的引擎输入。S23 的 571 是唯一选择了外部来源却未赋值的实例。离线试验在副本上为全部 11 个逐一接入现有 TEX，比较 CLI 和 MCP、拒绝未赋值启用、撤销重做并打包重开。保留 2,800 个原资源。没有把工坊场景交给原生播放器。
+- 安静环境下，`verify_spectrum.py` 对 16、32、64 段分别用 CLI 和 MCP 采 12 组，72 组的左、右和引擎平均数组都为零，校验拒收 0。随后 `verify_audio_pixels.py --expect-silence` 用安装目录的着色器测试向上和向下两种排列，12 组各 20 帧。黑灰白校准块均为 0、127、255。240 帧的 600 × 300 柱区完整全黑，8,960 个柱位和四排脚本参考读数均为零。没有操作系统音量或录音。这证明采样时段的引擎读数和输出，不能推断其他应用始终无声。
+- `verify_audio_inputs.py` 用已核对的原始着色器对、均匀四通道值、逐通道孤立值和全零输入生成独立工程。对照组用常规图层导入、隐藏图层，在展开的工程副本中写入已索引的纹理路径，省略辅助开关。试验组用新命令直接导入并打包重开。逐帧核对 WGC 与 PNG，要求稳态全帧 RGB 与对照组相同，CLI 与 MCP 输出的包和画面也要一致。仅用 Python 评估已渲染像素，没有将计算结果送入预览。
+- 直条高度由每个像素四通道算术平均值校准。内外圆按 600 × 300 的椭圆取样，报告与理想连续几何有差异的全部像素，以及其中跨两个扇区的 2 × 2 像素组和几何边缘的数量。外圆关闭下限裁切后，椭圆外的像素仍可能发亮，即使输入为零。显式启用“裁去低值”可裁切。16 段试验中椭圆外从 34,012 个亮点变为 0。64 段四通道初测，内圆与理想边界差 86 像素，外圆关闭和开启裁切分别差 99 和 95。对应 96 帧全部通过原生对照。未断言任意显卡与理想方程逐像素一致。
+- 原生测量按单窗口串行执行。路径必须由操作者选择。下例的 `$cli` 指向解压版的 `wpe-tools.exe`，`$player` 指向同一台电脑上已经在运行的播放器。只有获得读取原生频段数值的许可时才运行带 `--listen` 的命令。最后一项额外需要 NumPy。
+
+```powershell
+python -B tools/verify_audio.py --exe $cli --assets $assets --source $samples --report build/audio.json
+python -B tools/verify_spectrum.py --exe $cli --assets $assets --player $player --listen --report build/spectrum.json
+python -B tools/verify_audio_pixels.py --exe $cli --assets $assets --player $player --listen --expect-silence --report build/quiet.json
+python -B tools/verify_audio_inputs.py --exe $cli --assets $assets --source $samples --player $player --report build/inputs.json
+```

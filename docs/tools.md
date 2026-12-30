@@ -1,6 +1,6 @@
 # WPE Tools 0.19.2 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **165 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **166 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -119,6 +119,22 @@ CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` �
 ```
 
 使用 `asset_check` 的 `particleCheck` 查看粒子依赖。`ready=false` 时先核对返回的图层 id、path 和 reason，再修复或补齐清单。用与所选播放器相同的 assets 目录检查。参见[预览保护](native-preview.md#0151-启动前的粒子检查)。
+
+## 外部频谱纹理
+
+对已打开的增强版音频条先调用 `effect_stack`。只有选中通道返回 `audioInput` 且 `editable=true` 时才能切换来源。下例以图层 571、第一个效果和第一个通道为例，使用无损 PNG 数据。另可将 `path` 换成 `texture`，值取自 `audioTextures` 的完整工程路径。MCP 仅能读取服务允许的路径。
+
+```jsonl
+{"name":"effect_stack","arguments":{"id":571}}
+{"name":"effect_audio_source","arguments":{"id":571,"index":0,"pass":0,"mode":"external","path":"signal.png"}}
+{"name":"audio_list","arguments":{"id":571}}
+{"name":"effect_audio_source","arguments":{"id":571,"index":0,"mode":"internal"}}
+{"name":"effect_audio_source","arguments":{"id":571,"index":0,"mode":"external"}}
+{"name":"effect_audio_source","arguments":{"id":571,"index":0,"mode":"clear"}}
+{"name":"scene_undo","arguments":{}}
+```
+
+`binding=project` 表示在工程中找到对应条目，赋值时另做解码校验。返回 `unassigned` 时当前槽位没有纹理。只有选择了外部模式时才需要补齐。运行时目标、受控值及通道路由只读。详见 [原生输入复核](audio.md)。
 
 ## 编辑已有项目
 
@@ -441,6 +457,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `effect_update` | id, index, pass?, parameters?, combos?, visible? | 至少提供一项修改。保留原参数键的大小写和尾随空格。向量传空格分隔的字符串。着色器选项传 options 中对应的数值 |
 | `effect_move` | id, index, to | 将指定实例移动到目标序号 |
 | `effect_remove` | id, index | 移除该实例并保留共享资源 |
+| `effect_audio_source` | id, index, pass?, mode, path? / texture? | external 绑定数据图、本地工程纹理或复用已有纹理。internal 保留覆盖并切换至引擎频谱。clear 解除实例覆盖并返回引擎频谱。每次调用可单独撤销 |
 | `effect_mask` | id, index, pass?, slot, path? / texture? / clear? | 三选一。导入本机图片、引用 textures 列出的包内键，或传 clear=true 恢复默认。slot 取自当前通道 masks 列表 |
 
 效果 index、通道 pass 和目标序号 to 从 0 开始。省略 pass 取 0。效果顺序改变后需要重新查询。slot 沿用原生采样器编号，0 保留给输入图像。编辑工具返回图层 id 和 changed。类型错误、越界、未声明的选项、冲突依赖和锁定层会拒绝写入。MCP 的库目录与外部图片需要 `--read-root` 授权。
