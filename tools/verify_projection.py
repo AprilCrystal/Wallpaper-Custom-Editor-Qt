@@ -49,9 +49,15 @@ def fixture(api, script, zoom, camera_x):
                                      path="scripts/camera_paths_4.json"))
         (target/"scripts").mkdir(exist_ok=True)
         (target/"scripts/camera_paths_4.json").write_text('{"paths":[]}', encoding="utf-8")
+        descriptor=target/"wpe-package.json"
+        manifest=json.loads(descriptor.read_bytes())
+        manifest["entries"].append("scripts/camera_paths_4.json")
+        descriptor.write_text(json.dumps(manifest),encoding="utf-8")
     for name, data in (("project",project),("scene",scene)):
         (target/(name+".json")).write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
     api("scene_open",input=folder,discard=True)
+    if zoom>0:
+        require(api("scene_projection")["cameras"][0]["pathState"]=="empty","path missing from package")
     if zoom<0:
         api("camera_edit",zoom=-zoom,x=camera_x,y=-16)
 

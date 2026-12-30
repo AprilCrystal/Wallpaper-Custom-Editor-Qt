@@ -53,3 +53,7 @@ python -B tools/verify_font_alignment.py --exe $cli --assets $assets --report bu
 ```
 
 串行脚本用[命名互斥量](https://learn.microsoft.com/en-us/dotnet/api/system.threading.mutex)覆盖整轮采样，对专用测试进程、播放器身份和[属于该进程的预览窗口](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumwindows)做前后检查。只读检查不会启动预览。另一个进程持锁时，第二个只读检查实测已在启动前拒绝。互斥只覆盖使用该脚本的测试，不试图阻止用户操作其他程序。
+
+## 发行目录复验
+
+0.20.2 的 13 组 CTest 和干净 PATH 的 63 项 Qt 检查均通过，169 项 CLI 与 MCP 工具。解压版重新生成 12 张测试图，CLI 与 MCP 逐张比较静态像素、内容清单及打包字节后交替提交给单一原生播放器。192 项测量与最终构建的离线复算完全相同。额外 12 张混合模式图中，纯色及文字内部通道中位数误差最多 1 级。独立 Arial H 测试在保留小数字号后 IoU 为 0.9773、中心偏差 0.1195 px，早先中间构建的 1.0 不适用于发行版。

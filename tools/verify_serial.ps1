@@ -5,7 +5,7 @@
 param(
     [Parameter(Mandatory)][string]$Player,
     [Parameter(Mandatory)][string]$Exe,
-    [Parameter(Mandatory)][ValidateSet('fonts','surfaces','picking')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('fonts','surfaces','picking','camera','cameraMotion','cameraQueue')][string]$Suite,
     [string]$Report,
     [string]$Python = 'python.exe',
     [switch]$CheckOnly
@@ -23,6 +23,9 @@ $probe = switch ($Suite) {
     'fonts' { 'verify_font_alignment.py' }
     'surfaces' { 'verify_blend_surfaces.py' }
     'picking' { 'verify_picking.py' }
+    'camera' { 'verify_camera_paths.py' }
+    'cameraMotion' { 'verify_camera_paths.py' }
+    'cameraQueue' { 'verify_camera_paths.py' }
 }
 if (-not $CheckOnly) {
     if (-not $Report -or [IO.Path]::GetExtension($Report) -ne '.json' -or (Test-Path -LiteralPath $Report)) {
@@ -109,7 +112,10 @@ try {
     } else {
         $env:WPE_TEST_UNATTENDED = '1'
         $path = Join-Path $PSScriptRoot $probe
-        & $runtime.Source -B $path --exe $cli.FullName --player $playerFile.FullName --assets $assets --report $Report
+        $options = @()
+        if ($Suite -eq 'cameraMotion') { $options = @('--scenario','motion') }
+        if ($Suite -eq 'cameraQueue') { $options = @('--scenario','queue') }
+        & $runtime.Source -B $path --exe $cli.FullName --player $playerFile.FullName --assets $assets --report $Report @options
         if ($LASTEXITCODE -ne 0) { throw "Native test failed ($LASTEXITCODE). No retries." }
         $null = Assert-WpePlayerIdle $playerId
         Write-Output 'Test finished. Same player and no remaining preview.'
