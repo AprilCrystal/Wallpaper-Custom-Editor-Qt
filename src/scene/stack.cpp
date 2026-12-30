@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "components.h"
 #include "authoring.h"
+#include "assets.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -23,11 +24,16 @@ void assign(QJsonObject &object, const QString &key, QJsonValue value)
 
 struct Pass {
     QJsonObject values, ranges, combos, options, bindings;
-    QString definitionName;
+    QString definitionName, shaderName;
+    QSet<int> audioBands;
     QMap<int,QJsonObject> masks;
 
     void inspect(const QByteArray &shader)
     {
+        static const QRegularExpression spectrum(R"(\bg_AudioSpectrum(16|32|64)(?:Left|Right)\b)");
+        static const QRegularExpression comments(R"(/\*[\s\S]*?\*/|//[^\r\n]*)");
+        auto uses=spectrum.globalMatch(QString::fromUtf8(shader).replace(comments," "));
+        while (uses.hasNext()) audioBands.insert(uses.next().captured(1).toInt());
         static const QRegularExpression uniform(
             R"(^uniform\s+(float|vec[234]|sampler2D)\s+(\w+)\s*;\s*//\s*(\{.*\})$)");
         static const QRegularExpression combo(R"(^//\s*\[COMBO\]\s*(\{.*\})$)");
@@ -37,8 +43,10 @@ struct Pass {
             if (flag.hasMatch()) {
                 const auto meta=QJsonDocument::fromJson(flag.captured(1).toUtf8()).object();
                 const auto key=meta.value("combo").toString();
-                if (key.isEmpty() || !meta.value("default").isDouble() || meta.value("type")!="options") continue;
+                const bool audio=key=="AUDIOPROCESSING" && meta.value("type")=="audioprocessingoptions";
+                if (key.isEmpty() || !meta.value("default").isDouble() || (meta.value("type")!="options" && !audio)) continue;
                 auto choices=meta.value("options").toObject();
+                if (audio) choices={{"Off",0},{"Left",1},{"Right",2},{"Center",3}};
                 if (choices.isEmpty()) choices={{"关",0},{"开",1}};
                 options.insert(key,choices);
                 combos.insert(key,meta.value("default"));
@@ -71,17 +79,26 @@ struct Pass {
         }
     }
 
-    Pass(const Document &doc, const QJsonObject &effect, int index)
+    Pass(const Document &doc, const QJsonObject &effect, int index,const AssetCatalog *library=nullptr)
     {
         const auto pass=effect.value("passes").toArray().at(index).toObject();
-        // Metadata only. Resolve within the project, never the OS or the current template library.
-        auto read=[&](const QString &name){return doc.assets().readEntry(name,1024*1024);};
+        // Project data wins even if a local library provides a newer copy.
+        auto read=[&](const QString &name) {
+            if (library) {
+                bool present=false;
+                for (const auto &entry : doc.assets().entries())
+                    if (entry.path.compare(name,Qt::CaseInsensitive)==0) {present=true;break;}
+                if (!present) return library->supplement(name,1024*1024);
+            }
+            return doc.assets().readEntry(name,1024*1024);
+        };
         try {
             auto definition=QJsonDocument::fromJson(read(effect.value("file").toString())).object();
             definitionName=definition.value("name").toString();
             auto file=definition.value("passes").toArray().at(index).toObject().value("material").toString();
             auto material=QJsonDocument::fromJson(read(file)).object().value("passes").toArray().at(0).toObject();
-            const auto shader="shaders/"+material.value("shader").toString();
+            shaderName=material.value("shader").toString();
+            const auto shader="shaders/"+shaderName;
             for (auto suffix : {".frag",".vert"}) {
                 try { inspect(read(shader+suffix)); } catch (const Error &) {}
             }
@@ -113,7 +130,14 @@ struct Pass {
     {
         QJsonArray list;
         for (const auto &mask : masks) list.append(mask);
-        return {{"bindings",bindings},{"parameters",values},{"ranges",ranges},{"options",options},{"combos",combos},{"masks",list}};
+        QJsonObject info{{"bindings",bindings},{"parameters",values},{"ranges",ranges},{"options",options},{"combos",combos},{"masks",list}};
+        if (!audioBands.isEmpty()) {
+            QJsonArray choices;
+            for (int b : {16,32,64}) if (audioBands.contains(b)) choices.append(b);
+            info.insert("audioBands",choices);
+            info.insert("shader",shaderName);
+        }
+        return info;
     }
 
     void update(QJsonObject &pass, const QJsonObject &args) const
@@ -142,6 +166,21 @@ struct Pass {
             }
             assign(constants,key,it.value());
         }
+        if (options.contains("AUDIOPROCESSING") && (changes.contains("frequencymin") || changes.contains("frequencymax") ||
+            args.value("combos").toObject().value("AUDIOPROCESSING").toInt()>0)) {
+            const int first=changes.value("frequencymin").toInt(values.value("frequencymin").toInt(0));
+            const int last=changes.value("frequencymax").toInt(values.value("frequencymax").toInt(1));
+            for (auto key : {"frequencymin","frequencymax"}) {
+                const auto v=changes.contains(key) ? changes.value(key) : values.value(key);
+                if (!v.isUndefined() && (v.toInt(-1)<0 || v.toInt()>15)) throw Error("Expected audio band index 0..15");
+            }
+            if (first>last) throw Error("Audio start band cannot exceed end band");
+        }
+        if (options.contains("AUDIOPROCESSING") && changes.contains("audiobounds")) {
+            const auto b=changes.value("audiobounds").toString().simplified().split(' ');
+            if (b.size()!=2 || b[0].toDouble()<0 || b[1].toDouble()>1 || b[0].toDouble()>=b[1].toDouble())
+                throw Error("Expected increasing audio bounds within 0..1");
+        }
         if (!changes.isEmpty()) pass.insert("constantshadervalues",constants);
         const auto requested=args.value("combos").toObject();
         auto flags=pass.value("combos").toObject();
@@ -157,7 +196,7 @@ struct Pass {
 };
 } // namespace
 
-QJsonObject effectStack(const Document &doc, qint64 id)
+QJsonObject effectStack(const Document &doc, qint64 id,const AssetCatalog *library)
 {
     const auto layer=doc.get(id,"").toObject();
     QJsonArray result;
@@ -166,7 +205,7 @@ QJsonObject effectStack(const Document &doc, qint64 id)
         QJsonArray passes;
         QString definitionName;
         for (int i=0; i<e.value("passes").toArray().size(); ++i) {
-            const Pass pass(doc,e,i);
+            const Pass pass(doc,e,i,library);
             if (!i) definitionName=pass.definitionName;
             passes.append(pass.describe());
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "native/watch.h"
 #include "native/spectrum.h"
+#include "scene/audio.h"
 #include <QtEndian>
 #include "scene/scripts.h"
 #include "scene/watchpoints.h"
@@ -35,6 +36,50 @@ export function init(value) {
     }
 
 private slots:
+    void audioBinding()
+    {
+        scene::Document doc("Binding",640,360,"#000000");
+        doc.appendLayer({{"id",1},{"name","Test"},{"image","models/util/solidlayer.json"},{"solid",true},
+                         {"brightness",QJsonObject{{"value",1},{"user","power"}}},
+                         {"size","200 200"},{"origin","150 150 0"}},{});
+        const auto layer=doc.get(1,"");
+        const QJsonObject setup{{"bands",32},{"first",1},{"last",3},{"channel","average"},
+                                {"gain",2.25},{"low",.2},{"high",1},{"aggregate","peak"}};
+        const auto source=scene::audio::source(setup);
+        QCOMPARE(scene::audio::settings(source),setup);
+        QVERIFY(scene::audio::settings(source+"\n").isEmpty());
+        auto bad=setup;
+        bad.insert("channel","left; other");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::audio::bind(doc,1,"/alpha",bad));
+        bad=setup;
+        bad.insert("last",0);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::audio::bind(doc,1,"/alpha",bad));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::audio::bind(doc,1,"/brightness",setup));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::audio::bind(doc,1,"/origin",setup));
+        QCOMPARE(doc.get(1,""),layer);
+        scene::audio::bind(doc,1,"/alpha",setup);
+        QCOMPARE(doc.get(1,"/alpha/script"),source);
+        const auto info=scene::audio::inspect(doc);
+        QCOMPARE(info.value("targets").toArray().size(),2);
+        QCOMPARE(info.value("consumers").toArray().size(),1);
+        doc.undo();
+        QCOMPARE(doc.get(1,""),layer);
+        doc.redo();
+        QTemporaryDir temp;
+        doc.exportProject(temp.filePath("project"),"packed","Test");
+        scene::Document reopened(temp.filePath("project/project.json"));
+        QCOMPARE(scene::audio::inspect(reopened),info);
+        const auto modified=source+"\n// custom";
+        doc.editScript(1,"/alpha",modified);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::audio::bind(doc,1,"/alpha",setup));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::audio::bind(doc,1,"/alpha",QJsonValue::Null));
+        QCOMPARE(doc.get(1,"/alpha/script"),modified);
+        doc.undo();
+        scene::audio::bind(doc,1,"/alpha",QJsonValue::Null);
+        QCOMPARE(doc.get(1,"/alpha"),1);
+        QCOMPARE(doc.get(1,"/brightness/user"),"power");
+    }
+
     void audioProtocol()
     {
         QJsonObject input{{"listen",false}};

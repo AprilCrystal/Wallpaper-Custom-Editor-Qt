@@ -486,6 +486,23 @@ def authoring_requests(work):
         "same_defaults": request("scene_controls"),
         "design_new": request("scene_new",discard=True,**fresh),
         "design_shape": request("solid_create",width=48,height=48,color="#ff0000"),
+        "audio_initial": request("audio_list",id=1),
+        "reject_band": request("audio_bind",id=1,path="/alpha",response=dict(
+            bands=16,first=0,last=16,channel="left",aggregate="mean",low=0,high=1,gain=2)),
+        "reject_output": request("audio_bind",id=1,path="/alpha",response=dict(
+            bands=16,first=0,last=1,channel="left",aggregate="mean",low=0,high=1.5,gain=2)),
+        "audio_attach": request("audio_bind",id=1,path="/alpha",response=dict(
+            bands=16,first=0,last=1,channel="left",aggregate="mean",low=.1,high=1,gain=2)),
+        "audio_attached": request("audio_list"),
+        "audio_script": request("script_get",id=1,path="/alpha"),
+        "audio_undo": request("scene_undo"),
+        "audio_reverted": request("audio_list"),
+        "audio_redo": request("scene_redo"),
+        "audio_restored": request("audio_list"),
+        "reject_audio_stale": request("audio_bind",id=1,path="/alpha",response=None,expectedHash="old"),
+        "audio_detach": request("audio_bind",id=1,path="/alpha",response=None),
+        "audio_after": request("script_list"),
+        "reject_detach": request("audio_bind",id=1,path="/alpha",response=None),
         "trial_control": request("property_plan",steps=[
             dict(op="add",key="showmark",definition=dict(type="bool",text="Show",value=True))]),
         "new_control": request("property_design",steps=[
@@ -598,6 +615,14 @@ def check_authoring(results, png_hash):
     assert results["parts"]["components"][0]["name"] == "fixture/0"
     assert results["part_result"]["particle"]["size"] == 2
     assert results["element_library"]["templates"] == []
+    assert results["audio_initial"] == results["audio_reverted"]
+    assert not results["audio_initial"]["consumers"]
+    assert results["audio_attached"] == results["audio_restored"]
+    assert results["audio_attach"]["changed"] and results["audio_detach"]["changed"]
+    assert results["audio_after"] == results["empty_scripts"]
+    active = results["audio_attached"]["consumers"]
+    assert len(active)==1 and active[0]["managed"] and active[0]["bands"]==[16]
+    assert "buffers.left" in results["audio_script"]["script"]
     assert results["part_graph"] == results["part_unchanged"] == results["part_roundtrip"]
     assert any(p["key"] == "size" and p["value"] == 2 for p in results["part_fields"]["parameters"])
     assert results["part_system"]["addedFiles"] == 1 and results["part_system"]["changed"]
@@ -690,7 +715,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 121
+    assert len(advertised) == len(tools) == 123
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]

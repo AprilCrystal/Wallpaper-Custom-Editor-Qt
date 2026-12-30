@@ -11,7 +11,8 @@ void updateParticle(Document &doc, qint64 id, const QJsonObject &parameters);
 bool followsCursor(const QJsonObject &layer);
 void followCursor(Document &doc, qint64 id, bool enabled);
 
-QJsonObject effectStack(const Document &doc, qint64 id);
+class AssetCatalog;
+QJsonObject effectStack(const Document &doc, qint64 id,const AssetCatalog *library=nullptr);
 void editEffects(Document &doc,qint64 id,const QJsonArray &steps);
 void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args, const QImage &painted = {});
 } // namespace wpe::scene

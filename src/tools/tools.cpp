@@ -14,6 +14,7 @@
 #include "scene/effects.h"
 #include "scene/components.h"
 #include "scene/particles.h"
+#include "scene/audio.h"
 
 #include <QCryptographicHash>
 #include <QPainter>
@@ -102,6 +103,21 @@ QJsonArray definitions(bool mcp)
     add("component_add","Append and select a native component by catalog name.",{{"root",file},{"name",file}},{"root","name"});
     add("particle_update","Edit native particle instance overrides, keeping bindings.",
         {{"id",id},{"parameters",parameters}},{"id","parameters"});
+    add("audio_list","Inspect native shader, particle and script audio declarations plus numeric binding targets. "
+        "No script execution. Optional id limits the search and root supplies the selected asset library.",
+        {{"id",id},{"root",file}});
+    const QJsonObject bandIndex{{"type","integer"},{"minimum",0},{"maximum",63}};
+    const QJsonObject audioOptions{{"type",QJsonArray{"object","null"}},{"additionalProperties",false},
+        {"properties",QJsonObject{
+            {"bands",QJsonObject{{"type","integer"},{"enum",QJsonArray{16,32,64}}}},
+            {"channel",QJsonObject{{"type","string"},{"enum",QJsonArray{"average","left","right"}}}},
+            {"aggregate",QJsonObject{{"type","string"},{"enum",QJsonArray{"peak","mean"}}}},
+            {"first",bandIndex},{"last",bandIndex},{"gain",between(0,100)},
+            {"low",between(-10000,10000)},{"high",between(-10000,10000)}}},
+        {"required",QJsonArray{"bands","channel","first","last","gain","low","high","aggregate"}}};
+    add("audio_bind","Attach a native AudioBuffers response to a numeric target from audio_list. "
+        "Select inclusive bands. Map silence to low and full scale to high. response:null removes only an intact WPE binding.",
+        {{"id",id},{"path",pointer},{"response",audioOptions},{"expectedHash",file}},{"id","path","response"});
     add("particle_templates","List standalone emitter, initializer, operator and renderer presets from the chosen assets.",
         {{"root",file}},{"root"});
     const QJsonObject pSection{{"type","string"},{"enum",QJsonArray{"system","instance","children","controlpoint",
@@ -717,24 +733,30 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (name=="timeline_get") return desc;
         return scene::timeline::sample(desc,args.value("frame").toDouble());
     }
+    if (name=="audio_list") {
+        const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
+        return scene::audio::inspect(*m_doc,args.contains("id") ? scene::ObjectId(args.value("id").toInteger()) : scene::ObjectId{},root);
+    }
     if (name=="script_list") {
         scene::ObjectId id;
         if (args.contains("id")) id=args.value("id").toInteger();
         return scene::script::list(m_doc->get({},"").toObject(),id);
     }
-    if (name=="script_targets" || name=="script_get" || name=="script_edit") {
+    if (name=="script_targets" || name=="script_get" || name=="script_edit" || name=="audio_bind") {
         const auto id=args.value("id").toInteger();
         const auto pointer=args.value("path").toString();
         const auto layer=m_doc->get(id,"").toObject();
         if (name=="script_targets")
             return {{"id",id},{"locked",m_doc->locked(id)},{"targets",scene::script::targets(layer)}};
         if (name=="script_get") return scene::script::describe(layer,pointer);
-        if (!args.contains("source") && args.value("inputs").toObject().isEmpty())
+        if (name=="script_edit" && !args.contains("source") && args.value("inputs").toObject().isEmpty())
             throw Error("Supply script source, null, or input changes");
         if (m_mask) throw Error("Finish the mask draft first");
         if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
         const bool live=m_native.current(*m_doc);
-        m_doc->editScript(id,pointer,args.value("source"),args.value("inputs").toObject(),args.value("expectedHash").toString());
+        if (name=="audio_bind")
+            scene::audio::bind(*m_doc,id,pointer,args.value("response"),args.value("expectedHash").toString());
+        else m_doc->editScript(id,pointer,args.value("source"),args.value("inputs").toObject(),args.value("expectedHash").toString());
         const bool changed=layer!=m_doc->get(id,"");
         auto out=m_doc->status();
         out.insert("changed",changed);

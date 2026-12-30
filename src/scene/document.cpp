@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "document.h"
 #include "authoring.h"
+#include "audio.h"
 #include "properties.h"
 
 #include <QFileInfo>
@@ -759,12 +760,9 @@ QJsonObject Document::publish(const QString &newDirectory,const QString &format,
     }
     if (!general.value("supportsaudioprocessing").toBool() && sceneBytes.contains("registerAudioBuffers") &&
         declaresAudio(m_scene)) general.insert("supportsaudioprocessing",true);
-    for (const auto &layer : m_scene.value("objects").toArray()) {
-        for (const auto &effect : layer.toObject().value("effects").toArray()) {
-            if (effect.toObject().value("file")=="effects/wpe/Simple_Audio_Bars/effect.json")
-                general.insert("supportsaudioprocessing", true);
-        }
-    }
+    // Recover audio metadata when opening scene.pkg without its descriptor.
+    if (!general.value("supportsaudioprocessing").toBool() && audio::needsAudio(*this))
+        general.insert("supportsaudioprocessing",true);
     // Derive this from the actual TEX index, including a reopened standalone
     // package. Existing video control flags and unknown bits survive.
     if (!general.value("supportsvideo").toBool()) {

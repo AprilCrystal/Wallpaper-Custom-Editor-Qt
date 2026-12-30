@@ -27,7 +27,17 @@ QString label(QString key)
         {"ui_editor_properties_clamp_uvs","限制 UV"},{"消除锯齿模糊","边缘模糊"},
         {"Bar Color","颜色 RGB"},{"Bar Count","条数"},{"Bar Spacing","间距"},{"Lower/Upper Bar Bounds","上下限"},
         {"ui_editor_properties_opacity","不透明度"},{"Anti-alias blurring","边缘模糊"},{"Circle Start/End Angles","起止角度"},
+        {"AUDIOPROCESSING","音频响应"},{"Off","关"},{"Left","左"},{"Right","右"},{"Center","居中"},
+        {"frequencymin","起始频段"},{"frequencymax","结束频段"},{"audioamount","响应强度"},
+        {"audiobounds","音量上下限"},{"audioexponent","响应指数"},{"[Advanced] Render Target","渲染目标"},
+        {"Default","默认"},{"Bottom","底部"},{"Top","顶部"},{"Circle - Inner","内圆"},{"Circle - Outer","外圆"},
         {"SHAPE","排列"},{"RESOLUTION","频段"},{"TRANSPARENCY","透明方式"},{"ANTIALIAS","抗锯齿"},
+        {"Threshold of Hiding","隐藏阈值"},{"Dynamic Hiding Threshold","动态阈值"},
+        {"Volume Factor","音量倍率"},{"Segment Spacing","分段间距"},{"Segment Count","分段数"},
+        {"Segment Threshold","分段阈值"},{"Radius","半径"},{"Radius (Too small will become solid)","圆角半径"},
+        {"Border Width","边框宽度"},{"Minimum Height (Will be multiplied by the bar width)","最小高度"},
+        {"Curve Resolution","曲线精度"},{"SOURCE","频谱来源"},{"BAR_STYLE","形状"},{"HOLLOW","空心"},
+        {"HID_BTM","隐藏底部"},{"V_REMAPPING","纵向映射"},{"SEGMENT","分段"},{"BLENDMODE","混合模式"},
         {"A_SMOOTH_CURVE","平滑曲线"},{"CLIP_LOW","裁去低值"},{"CLIP_HIGH","裁去高值"},
         {"alpha","不透明度"},{"size","大小"},{"speed","速度"},{"count","数量"},{"rate","发射率"},
         {"lifetime","寿命"},{"colorn","颜色 RGB"},{"strength","强度"},{"friction","阻尼"},{"color","颜色 RGB"},
@@ -249,11 +259,12 @@ void EffectPanel::fields(QVBoxLayout *box, const QJsonObject &params, bool parti
         }
         if (!particle && !binding.isEmpty()) {
             const auto kind=binding=="script" ? QString("脚本") : QString("属性");
-            caption+=" · "+kind;
+            caption=label(caption)+" · "+kind;
             input->setToolTip(QString("%1 由%2控制。这里的值为绑定基础值，播放时可被覆盖。").arg(key,kind));
         }
         row(box,caption,input);
         if (caption!=key) input->setAccessibleName(caption+" ("+key+")");
+        if (key!=key.trimmed()) input->setToolTip(input->toolTip()+"\n"+label(key)+"    键名包含空格，单独保存");
         connect(input,&QLineEdit::returnPressed,this,[=,this]{
             QJsonValue v=input->text().simplified();
             if (before.isDouble()) {
@@ -328,7 +339,13 @@ void EffectPanel::showPass()
         auto *combo=choice();
         const auto key=it.key();
         const auto options=it.value().toObject();
-        for (auto opt=options.begin();opt!=options.end();++opt) combo->addItem(label(opt.key()),opt.value().toInt());
+        combo->setObjectName("combo_"+key);
+        if (key=="AUDIOPROCESSING") {
+            combo->addItems({"关","左声道","右声道","双声道平均"});
+            for (int i=0;i<4;++i) combo->setItemData(i,i);
+        } else {
+            for (auto opt=options.begin();opt!=options.end();++opt) combo->addItem(label(opt.key()),opt.value().toInt());
+        }
         combo->setCurrentIndex(combo->findData(pass.value("combos").toObject().value(key).toInt()));
         combo->setToolTip(combo->currentText());
         connect(combo,&QComboBox::activated,this,[=,this]{

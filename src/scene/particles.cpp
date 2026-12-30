@@ -145,6 +145,16 @@ void validatePairs(const Obj &row,const Obj &changes)
         if (key.startsWith("periodic")) pair("min"+key,"max"+key);
         else pair(key+"min",key+"max");
     }
+    if (changes.contains("audioprocessingfrequencystart") || changes.contains("audioprocessingfrequencyend")) {
+        const auto start=row.value("audioprocessingfrequencystart").toInt(0);
+        const auto end=row.value("audioprocessingfrequencyend").toInt(1);
+        ensure(start<=end,"Audio start band cannot exceed end band");
+    }
+    if (changes.contains("audioprocessingbounds")) {
+        const auto bounds=row.value("audioprocessingbounds").toString().simplified().split(' ');
+        ensure(bounds.size()==2 && bounds[0].toDouble()<bounds[1].toDouble(),
+               "Audio bounds must have a nonzero increasing range");
+    }
     pair("starttime","endtime");
     pair("minlength","maxlength");
     pair("distanceinner","distanceouter");
@@ -352,6 +362,13 @@ QString stageFile(const QByteArray &bytes,const Graph &g,Files &added)
     throw Error("Unable to allocate a separate particle resource");
 }
 } // namespace
+
+Arr hierarchy(Document &doc,qint64 id,const QString &assets)
+{
+    Graph graph(doc,assets);
+    graph.read(doc.get(id,"/particle").toString(),{},{});
+    return graph.nodes;
+}
 
 Obj inspect(Document &doc,qint64 id,const QString &assets)
 {

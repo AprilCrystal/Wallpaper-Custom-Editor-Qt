@@ -239,6 +239,16 @@ QJsonArray parameters(const QString &section,const QJsonObject &row)
             t.boolean("uvsmoothing","UV 平滑");
         }
     }
+    // These four element kinds carry the native audio fields in the
+    // inspected library and packages. Do not add them to unrelated rows.
+    if ((section=="emitter" && (name=="sphererandom" || name=="boxrandom")) ||
+        (section=="initializer" && name=="turbulentvelocityrandom") ||
+        (section=="operator" && name=="vortex")) {
+        t.whole("audioprocessingmode","音频模式",0,3);
+        t.whole("audioprocessingfrequencystart","起始频段",0,15);
+        t.whole("audioprocessingfrequencyend","结束频段",0,15);
+        t.add("audioprocessingbounds","音量上下限","vec2",0,1);
+    }
     return t.entries;
 }
 

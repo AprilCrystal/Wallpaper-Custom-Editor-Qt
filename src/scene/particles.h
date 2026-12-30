@@ -10,6 +10,7 @@ constexpr int MaxSteps=512;
 QJsonArray templates(const QString &assets);
 QString label(const QString &type);
 QJsonArray parameters(const QString &section,const QJsonObject &row);
+QJsonArray hierarchy(Document &doc,qint64 id,const QString &assets={});
 QJsonObject inspect(Document &doc,qint64 id,const QString &assets={});
 QJsonObject fields(const QJsonObject &state,const QString &node,const QString &section,int index=-1);
 QJsonObject preview(QJsonObject state,const QJsonArray &steps);
