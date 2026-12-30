@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase14script",
+    parser.add_argument("--build", type=Path, default=REPO / "build/phase14debug",
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -75,7 +75,7 @@ with os.add_dll_directory(str(root)):
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
                     "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
                     "script_list", "script_targets", "script_get", "script_edit", "script_check", "script_find",
-                    "script_complete", "script_templates",
+                    "script_complete", "script_templates", "script_watchpoints", "script_watch",
                     "property_list", "property_values", "property_targets", "property_bind",
                     "property_condition", "property_plan", "property_design", "camera_edit", "scene_projection", "video_import",
                     "text_create", "text_style", "solid_create", "compose_create", "asset_restore", "media_replace",

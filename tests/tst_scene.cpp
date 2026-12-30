@@ -27,6 +27,13 @@ private slots:
         using namespace scene::script;
         const QString source=QString::fromUtf8(
             "// 天空 🌤\r\nconst a = /[{}]/;\nexport function update(value) { return value + engine.runtime; }\n");
+        const auto early=check("const w=engine.canvasSize.x; export function update(v){ return w; }");
+        QVERIFY(early.value("ok").toBool());
+        const auto notes=early.value("diagnostics").toArray();
+        QCOMPARE(notes.size(),1);
+        QCOMPARE(notes.first().toObject().value("code"),"early-canvas");
+        const auto late=check("const w=()=>engine.canvasSize.x; export function update(v){ return w(); }");
+        QVERIFY(late.value("diagnostics").toArray().isEmpty());
         const auto report=check(source,true);
         QVERIFY(report.value("ok").toBool());
         QCOMPARE(report.value("events").toArray().first().toString(),QString("update"));

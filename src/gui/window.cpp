@@ -721,8 +721,26 @@ void Window::menus()
             if (QFileInfo(parent).fileName().compare("wallpaper_engine",Qt::CaseInsensitive)==0) installation=parent;
         }
         try {
+            WatchHost host;
+            host.player=playerPath;
+            host.cancel=[this] {worker->player.cancel();};
+            host.start=[this,ticket,player=playerPath](const QJsonObject &options,WatchHost::Reply sample,WatchHost::Reply done) {
+                if (ticket!=serial || m_busy || nativeMode || m_path.isEmpty() || player.isEmpty()) {
+                    done({{"error","场景已更改，或播放器正忙"}});
+                    return;
+                }
+                runJob([this,player,options,sample](scene::Document &doc) {
+                    try {
+                        return worker->player.watch(doc,player,options,{},[this,sample](const QJsonObject &row){
+                            QMetaObject::invokeMethod(this,[sample,row]{sample(row);},Qt::QueuedConnection);
+                        });
+                    } catch (const pkg::Error &e) {
+                        return QJsonObject{{"error",QString::fromUtf8(e.what())}};
+                    }
+                },done);
+            };
             const auto result=editScript(this,canvas->sceneLayout(),projectControls,selected,installation,nativeMode,
-                                         theme.surface.lightness()<=128);
+                                         theme.surface.lightness()<=128,host);
             if (!result || ticket!=serial) return;
             change([options=*result](scene::Document &doc) {
                 doc.editScript(options.value("id").toInteger(),options.value("path").toString(),

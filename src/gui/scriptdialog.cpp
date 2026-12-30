@@ -301,7 +301,8 @@ private:
 } // namespace
 
 std::optional<QJsonObject> editScript(QWidget *owner,const Layout &layout,const QJsonObject &projectControls,
-                                      scene::ObjectId selected,const QString &installation,bool playing,bool dark)
+                                      scene::ObjectId selected,const QString &installation,bool playing,bool dark,
+                                      const WatchHost &host)
 {
     DraftDialog d(owner);
     configure(d,"scriptEditor","SceneScript 编辑器");
@@ -373,12 +374,14 @@ std::optional<QJsonObject> editScript(QWidget *owner,const Layout &layout,const 
     templates->setMenu(templateMenu);
     auto *search=action("查找替换","scriptSearch","Ctrl+F 查找    Ctrl+H 替换");
     auto *inputs=action("输入参数","editScriptInputs");
+    auto *watch=action("监视…","watchScript","Ctrl+F9    在临时原生工程中监视已应用的脚本");
     auto *detach=new QCheckBox("解除脚本");
     detach->setObjectName("detachScript");
     bar->addWidget(functions,1);
     bar->addWidget(templates);
     bar->addWidget(search);
     bar->addWidget(inputs);
+    bar->addWidget(watch);
     bar->addSpacing(6);
     bar->addWidget(detach);
     right->addLayout(bar);
@@ -505,6 +508,11 @@ std::optional<QJsonObject> editScript(QWidget *owner,const Layout &layout,const 
             source->analyze({});
             message=QString::fromUtf8(e.what());
         }
+        const bool canWatch=attached && valid && !d.dirty && !playing && functions->count()>1;
+        watch->setEnabled(canWatch);
+        watch->setToolTip(playing ? "请先停止动态预览，采样将使用独立的原生窗口" :
+            d.dirty ? "请先应用当前草稿，再重新打开监视" :
+            canWatch ? "Ctrl+F9    在临时原生工程中监视已应用的脚本" : "请选择含有效导出函数的脚本");
         functions->setEnabled(functions->count()>1);
         diagnostics->setVisible(diagnostics->topLevelItemCount()>0);
         syntax->setText(message);
@@ -621,6 +629,7 @@ std::optional<QJsonObject> editScript(QWidget *owner,const Layout &layout,const 
     QObject::connect(source,&QPlainTextEdit::textChanged,&d,[&] {
         if (busy) return;
         d.dirty=source->source()!=loaded || detach->isChecked() || !changes.isEmpty();
+        watch->setEnabled(false);
         syntax->setText("正在检查…");
         idle.start();
     });
@@ -637,6 +646,22 @@ std::optional<QJsonObject> editScript(QWidget *owner,const Layout &layout,const 
         const auto block=source->document()->findBlockByNumber(line->value()-1);
         if (block.isValid()) source->locate(block.position());
     });
+    QObject::connect(watch,&QPushButton::clicked,&d,[&] {
+        update();
+        if (!watch->isEnabled()) return;
+        try {
+            const int row=watchScript(&d,current,projectControls,source->textCursor().blockNumber()+1,host);
+            if (row<0) {syntax->setText("没有可监视的同步导出函数");return;}
+            if (row>0) {
+                const auto target=source->document()->findBlockByNumber(row-1);
+                if (target.isValid()) source->locate(target.position());
+            }
+        } catch (const Error &e) {
+            syntax->setText("无法监视此脚本");
+            syntax->setToolTip(QString::fromUtf8(e.what()).toHtmlEscaped());
+        }
+    });
+    new QShortcut(QKeySequence("Ctrl+F9"),&d,[&]{if (watch->isEnabled()) watch->click();});
     QObject::connect(search,&QPushButton::clicked,&d,[&]{find->reveal(false);});
     new QShortcut(QKeySequence::Find,&d,[&]{find->reveal(false);});
     new QShortcut(QKeySequence("Ctrl+H"),&d,[&]{find->reveal(true);});

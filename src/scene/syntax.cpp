@@ -136,6 +136,19 @@ QJsonObject check(const QString &source,bool includeTokens)
             issue(node,"missing","缺少 "+QString(type));
         else if (ts_node_is_error(node))
             issue(node,"syntax","语法错误    "+input.token(node,48).simplified());
+        if (type=="member_expression"_L1 && input.token(node,48)=="engine.canvasSize") {
+            // In a native 2.8.52 isolation test, reading the canvas at module
+            // initialization prevented update from firing. Avoid guessing about
+            // getters and callbacks which the engine may invoke later.
+            auto parent=ts_node_parent(node);
+            while (!ts_node_is_null(parent) && !ts_node_eq(parent,root)) {
+                const auto t=QLatin1StringView(ts_node_type(parent));
+                if (t=="statement_block"_L1 || t=="arrow_function"_L1 || t=="class_body"_L1) break;
+                parent=ts_node_parent(parent);
+            }
+            if (ts_node_eq(parent,root))
+                issue(node,"early-canvas","模块初始化时画布可能尚不可用，建议在 init 或 update 中读取",true);
+        }
         if (type=="function_declaration"_L1 || type=="variable_declarator"_L1 ||
             type=="class_declaration"_L1 || type=="generator_function_declaration"_L1) {
             const auto id=ts_node_child_by_field_name(node,"name",4);

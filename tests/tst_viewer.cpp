@@ -929,11 +929,16 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
         QSettings().setValue("assetRoot",qEnvironmentVariable("WPE_TEST_ASSETS"));
+        const QString selectedPlayer=qEnvironmentVariable("WPE_TEST_WATCH");
+        if (!selectedPlayer.isEmpty()) {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QSettings().setValue("nativePlayer",selectedPlayer);
+        }
         scene::Document doc("Twilight",640,360,"#1b2638");
         const QString code=QString::fromUtf8(R"js('use strict';
 
 // 按画布宽度设置起点，保持原来的高度
-const center = engine.canvasSize.x / 2;
+let center;
 let elapsed = 0;
 
 export const scriptProperties = createScriptProperties()
@@ -942,7 +947,7 @@ export const scriptProperties = createScriptProperties()
     .finish();
 
 export function init(value) {
-    elapsed = 0;
+    center = engine.canvasSize.x / 2;
     return new Vec3(center, value.y, 0);
 }
 
@@ -962,6 +967,9 @@ export function update(value) {
                          {"image","models/util/solidlayer.json"},{"solid",true}}, {});
         const auto file=dir.filePath("scene.pkg");
         doc.save(file);
+        pkg::writeNewFile(dir.filePath("project.json"),R"({"type":"scene","file":"scene.json","general":{"properties":{
+            "amplitude":{"type":"slider","value":75,"min":0,"max":240,"text":"幅度"}
+        }}})");
         gui::Window w(layout,theme);
         w.setAttribute(Qt::WA_DontShowOnScreen);
         w.resize(1230,760);
@@ -979,7 +987,8 @@ export function update(value) {
         QTimer::singleShot(80,&w,[&] {
             auto *d=w.findChild<QDialog *>("scriptEditor");
             QVERIFY(d);
-            QTimer::singleShot(11000,d,[d]{d->done(QDialog::Rejected);});
+            auto closeEditor=qScopeGuard([&]{ if (d->isVisible()) d->done(QDialog::Rejected); });
+            QTimer::singleShot(46000,d,[d]{d->done(QDialog::Rejected);});
             auto *edit=d->findChild<QPlainTextEdit *>("scriptText");
             auto *apply=d->findChild<QPushButton *>("applyScript");
             auto *list=d->findChild<QTreeWidget *>("scriptFields");
@@ -995,6 +1004,75 @@ export function update(value) {
             QVERIFY(!edit->document()->findBlockByNumber(3).layout()->formats().isEmpty());
             edit->moveCursor(QTextCursor::Start);
             capture(*d,"script-"+suffix);
+            auto *watch=d->findChild<QPushButton *>("watchScript");
+            QVERIFY(watch && watch->isEnabled());
+            bool inspected=false;
+            QTimer::singleShot(90,d,[&] {
+                auto *dialog=d->findChild<QDialog *>("watchDialog");
+                QVERIFY(dialog);
+                auto closeMonitor=qScopeGuard([&]{ if (dialog->isVisible()) dialog->reject(); });
+                QTimer::singleShot(40000,dialog,&QDialog::reject);
+                auto *mode=dialog->findChild<QComboBox *>("watchMode");
+                auto *event=dialog->findChild<QComboBox *>("watchEvent");
+                auto *where=dialog->findChild<QComboBox *>("watchLine");
+                auto *start=dialog->findChild<QPushButton *>("watchStart");
+                auto *trust=dialog->findChild<QCheckBox *>("watchTrust");
+                auto *names=dialog->findChild<QTreeWidget *>("watchNames");
+                auto *history=dialog->findChild<QTreeWidget *>("watchHistory");
+                auto *state=dialog->findChild<QLabel *>("watchStatus");
+                QVERIFY(mode && event && where && start && trust && names && history && state);
+                QCOMPARE(event->currentText(),"update");
+                QVERIFY(!start->isEnabled() && !trust->isChecked() && !where->isEnabled());
+                mode->setCurrentIndex(2);
+                QVERIFY(where->isEnabled());
+                QCOMPARE(where->findData(19)>=0,true);
+                mode->setCurrentIndex(0);
+                auto *name=dialog->findChild<QComboBox *>("watchName1");
+                QVERIFY(name);
+                name->setEditText("elapsed");
+                QCOMPARE(names->topLevelItem(2)->text(1),"120");
+                QCOMPARE(names->topLevelItem(2)->text(2),"75");
+                QVERIFY(history->topLevelItemCount()==0);
+                trust->setChecked(true);
+                if (!selectedPlayer.isEmpty()) {
+                    QVERIFY(start->isEnabled());
+                    start->click();
+                    QVERIFY(!mode->isEnabled() && !name->isEnabled());
+                    QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
+                    QVERIFY2(history->topLevelItemCount()==8,qPrintable(state->text()));
+                    double previous=0;
+                    for (int i=0;i<8;++i) {
+                        const auto sample=history->topLevelItem(i)->data(0,Qt::UserRole).toJsonObject();
+                        const auto values=sample.value("values").toArray();
+                        QCOMPARE(values.size(),4);
+                        QCOMPARE(values[0].toObject().value("name"),"$return");
+                        const auto vec=values[0].toObject().value("value").toArray();
+                        QCOMPARE(vec.size(),3);
+                        const double elapsed=values[1].toObject().value("value").toDouble();
+                        QVERIFY(elapsed>previous);
+                        previous=elapsed;
+                        QCOMPARE(values[2].toObject().value("value").toDouble(),75.);
+                        QVERIFY(std::abs(values[3].toObject().value("value").toDouble()-.65)<.00001);
+                        QVERIFY(std::abs(vec[0].toDouble()-320.-std::sin(elapsed*.65)*75)<.001);
+                        QCOMPARE(vec[1].toDouble(),180.);
+                    }
+                    history->setCurrentItem(history->topLevelItem(2));
+                    history->scrollToTop();
+                    QVERIFY(mode->isEnabled());
+                    capture(*dialog,"watch-"+suffix);
+                    inspected=true;
+                    history->itemActivated(history->currentItem(),0);
+                } else {
+                    QVERIFY(!start->isEnabled());
+                    inspected=true;
+                    dialog->reject();
+                }
+            });
+            watch->click();
+            QVERIFY(inspected && !apply->isEnabled());
+            if (!selectedPlayer.isEmpty()) QCOMPARE(edit->textCursor().blockNumber(),22);
+            edit->moveCursor(QTextCursor::Start);
+
             outline->activated(2);
             QCOMPARE(edit->textCursor().blockNumber(),16);
             edit->moveCursor(QTextCursor::Start);
@@ -1022,7 +1100,7 @@ export function update(value) {
                 prompt->findChild<QPushButton *>("applyInputs")->click();
             });
             inputs->click();
-            QVERIFY(inputDone && apply->isEnabled());
+            QVERIFY(inputDone && apply->isEnabled() && !watch->isEnabled());
             d->findChild<QPushButton *>("scriptSearch")->click();
             d->findChild<QLineEdit *>("scriptQuery")->setText("elapsed");
             d->findChild<QLineEdit *>("scriptReplacement")->setText("seconds");
