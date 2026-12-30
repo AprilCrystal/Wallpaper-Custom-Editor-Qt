@@ -99,7 +99,7 @@ QJsonObject blankScene(int width, int height, const QString &background)
     return {{"version", 3}, {"camera", camera}, {"general", general}, {"objects", QJsonArray{}}};
 }
 
-QByteArray maskTexture(const QString &path)
+QByteArray imageTexture(const QString &path)
 {
     return encodeTexture(readImage(path));
 }

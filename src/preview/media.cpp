@@ -186,7 +186,7 @@ QJsonObject restoreAsset(scene::Document &doc,const QString &root,const QString 
     const auto ext=QFileInfo(source).suffix().toLower();
     QByteArray bytes;
     if (format=="texture" && ext!="tex") {
-        bytes=scene::maskTexture(source); // same lossless RGBA8 TEX encoder as a new image
+        bytes=scene::imageTexture(source); // same lossless RGBA8 TEX encoder as a new image
     } else {
         QFile file(source);
         pkg::openAssetInput(file);

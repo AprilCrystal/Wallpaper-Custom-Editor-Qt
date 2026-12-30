@@ -3,6 +3,8 @@
 #include "scene/effectprogram.h"
 #include "scene/components.h"
 #include "scene/authoring.h"
+#include "scene/audio.h"
+#include "audioinputfixture.h"
 #include <QJsonDocument>
 #include <QtTest>
 
@@ -45,6 +47,120 @@ void main() {}
 class EffectsTest : public QObject {
     Q_OBJECT
 private slots:
+    void audioSource()
+    {
+        scene::Document doc("Data",640,360,"#000000");
+        const Obj extra{{"script","function retained() {}"},{"value","other"}};
+        const Obj pass{{"id",4},{"textures",Arr{"keep",QJsonValue::Null,extra}},{"other",extra},
+                       {"combos",Obj{{"SOURCE",0},{"EXTRA",4}}}};
+        audiofixture::add(doc,pass);
+        doc.appendAsset("materials/bad.tex","invalid");
+        const auto start=doc.status();
+        const auto count=doc.assets().entries().size();
+        auto apply=[&](Obj args) {
+            args.insert("index",0);
+            scene::editEffect(doc,1,"effect_audio_source",args);
+        };
+        auto input=[&](){return scene::effectStack(doc,1)["effects"][0]["passes"][0]["audioInput"].toObject();};
+        auto state=[&](){return scene::audio::inspect(doc)["consumers"][0]["state"].toString();};
+        auto read=[&](){return doc.get(1,"/effects/0/passes/0").toObject();};
+        QCOMPARE(input().value("binding").toString(),"unassigned");
+        QCOMPARE(state(),"external-requested");
+        const Obj change{{"index",0},{"combos",Obj{{"SOURCE",0}}}};
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::editEffect(doc,1,"effect_update",change));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::editEffects(doc,1,Arr{Obj{{"index",0},{"visible",false}},change}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply({{"mode","external"}}));
+        for (auto name : {"materials/bad.tex","materials/missing.tex","materials/../test.tex","../outside.tex"})
+            QVERIFY_THROWS_EXCEPTION(pkg::Error,apply({{"mode","external"},{"texture",name}}));
+        const auto tex="materials/meters.tex";
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply({{"mode","clear"},{"texture",tex}}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply({{"mode","external"},{"texture",tex},{"path","img.png"}}));
+        QCOMPARE(doc.status(),start);
+        QTemporaryDir dir;
+        const auto path=dir.filePath("buffer.png");
+        QImage data(32,1,QImage::Format_RGBA8888);
+        data.fill(QColor(100,0,200,0));
+        QVERIFY(data.save(path));
+        const Obj fromImage{{"mode","external"},{"path",path}};
+        apply(fromImage);
+        const auto bound=input();
+        QCOMPARE(bound.value("binding").toString(),"project");
+        QCOMPARE(state(),"external-bound");
+        QVERIFY(bound.value("overridden").toBool());
+        QVERIFY(bound.value("entry").toString().startsWith("materials/wpe_audio/"));
+        QCOMPARE(read().value("textures").toArray(),(Arr{"keep",bound.value("texture"),extra}));
+        QCOMPARE(read().value("other").toObject(),extra);
+        scene::Document orphan("Missing",640,360,"#000000");
+        audiofixture::add(orphan,read());
+        const auto assets=orphan.assets().entries().size();
+        scene::editEffect(orphan,1,"effect_audio_source",{{"index",0},{"mode","external"},{"path",path}});
+        QCOMPARE(orphan.assets().entries().size(),assets+1);
+        QCOMPARE(orphan.get(1,"/effects/0/passes/0").toObject(),read());
+        orphan.undo();
+        QCOMPARE(orphan.assets().entries().size(),assets);
+        orphan.redo();
+        QCOMPARE(orphan.assets().entries().size(),assets+1);
+        QCOMPARE(read().value("combos")["EXTRA"].toInt(),4);
+        QCOMPARE(read().value("combos")["HasExternalAudioBuffer"].toInt(),1);
+        QCOMPARE(doc.assets().entries().size(),count+1);
+        const auto stamp=doc.revision();
+        apply(fromImage);
+        QCOMPARE(doc.revision(),stamp);
+        doc.undo();
+        QCOMPARE(doc.assets().entries().size(),count);
+        QCOMPARE(read(),pass);
+        doc.redo();
+        QCOMPARE(input(),bound);
+        apply({{"mode","internal"}});
+        QCOMPARE(input().value("mode").toString(),"internal");
+        QCOMPARE(input().value("texture"),bound.value("texture"));
+        apply({{"mode","external"}});
+        QCOMPARE(input(),bound);
+        apply({{"mode","external"},{"texture",tex}});
+        QCOMPARE(input().value("texture").toString(),"meters");
+        apply({{"mode","clear"}});
+        QCOMPARE(input().value("binding").toString(),"unassigned");
+        QCOMPARE(input().value("mode").toString(),"internal");
+        QVERIFY(!read().value("combos").toObject().contains("HasExternalAudioBuffer"));
+        QCOMPARE(read().value("textures"),pass.value("textures"));
+        QCOMPARE(doc.assets().entries().size(),count+1);
+        doc.arrange({1},"lock");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,apply(fromImage));
+    }
+
+    void audioSourceProtection()
+    {
+        const Obj select{{"index",0},{"mode","external"},{"texture","materials/meters.tex"}};
+        const Obj change{{"index",0},{"combos",Obj{{"SOURCE",1}}}};
+        const Obj controlled{{"value","meters"},{"user","data"}};
+        const Obj scripted{{"value",1},{"script","protected"}};
+        for (const auto &bad : {Obj{{"textures",Arr{QJsonValue::Null,controlled}}},
+                                Obj{{"textures",Arr{QJsonValue::Null,"_rt_source"}}},
+                                Obj{{"combos",Obj{{"SOURCE",scripted}}}},
+                                Obj{{"combos",Obj{{"HasExternalAudioBuffer",scripted}}}},
+                                Obj{{"textures",controlled}},Obj{}}) {
+            scene::Document doc("Protected",640,360,"#000000");
+            audiofixture::add(doc,bad,{},bad.isEmpty());
+            const auto info=scene::effectStack(doc,1)["effects"][0]["passes"][0]["audioInput"].toObject();
+            QVERIFY(!info.isEmpty() && !info.value("editable").toBool());
+            const auto original=doc.status();
+            QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::editEffect(doc,1,"effect_audio_source",select));
+            QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::editEffect(doc,1,"effect_update",change));
+            QCOMPARE(doc.status(),original);
+        }
+        scene::Document plain("Plain",640,360,"#000000");
+        audiofixture::add(plain,{},{},false,false);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,scene::editEffect(plain,1,"effect_audio_source",select));
+        scene::editEffect(plain,1,"effect_update",change);
+        scene::Document fallback("Default",640,360,"#000000");
+        audiofixture::add(fallback,{},{{"textures",Arr{QJsonValue::Null,"meters"}}});
+        scene::editEffect(fallback,1,"effect_audio_source",{{"index",0},{"mode","external"}});
+        const auto input=scene::effectStack(fallback,1)["effects"][0]["passes"][0]["audioInput"].toObject();
+        QCOMPARE(input.value("entry").toString(),"materials/meters.tex");
+        QVERIFY(!input.value("overridden").toBool());
+        QVERIFY(!fallback.get(1,"/effects/0/passes/0").toObject().contains("textures"));
+    }
+
     void nativeSyntax()
     {
 #ifndef Q_MOC_RUN

@@ -495,7 +495,14 @@ void Document::editComponent(qint64 id, const QString &key, const QJsonValue &va
         throw Error("Unsupported component field");
     const int i = order(id);
     const auto existing = layer(i).value(key);
-    if (existing == value) return;
+    if (existing == value) {
+        // Reimporting a missing file can restore a content-addressed
+        // reference without changing a single byte of the scene.
+        if (files.isEmpty()) return;
+        auto tail=m_archive->prepareAppend(files,m_raw.size());
+        m_history.push(new Edit(*this,{},-3,"Restore component assets",std::move(tail)));
+        return;
+    }
     const QStringList base{"objects", QString::number(i)};
     const auto path = base + QStringList{key};
     auto patch = existing.isUndefined() ? json::insertMembers(m_raw, base, {{key, value}})

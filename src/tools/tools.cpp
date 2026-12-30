@@ -265,6 +265,10 @@ QJsonArray definitions(bool mcp)
     add("effect_move","Move the effect at index to a zero-based destination.",
         {{"id",id},{"index",index},{"to",index}},{"id","index","to"});
     add("effect_remove","Remove an effect instance. Keep all assets.",{{"id",id},{"index",index}},{"id","index"});
+    add("effect_audio_source","Set a supported spectrum sampler. External accepts a data image path or materials/<name>.tex, "
+        "or reuses a bound texture. Internal keeps overrides. Clear removes the instance binding and returns to engine audio.",
+        {{"id",id},{"index",index},{"pass",index},{"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"internal","external","clear"}}}},
+         {"path",file},{"texture",file}},{"id","index","mode"});
     add("effect_mask","Assign a local image path, reuse a project mask texture or clear one declared mask slot.",
         {{"id",id},{"index",index},{"pass",index},{"slot",index},{"path",file},{"texture",file},{"clear",boolean}},
         {"id","index","slot"});

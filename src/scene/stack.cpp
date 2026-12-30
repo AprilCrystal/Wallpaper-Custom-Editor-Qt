@@ -2,6 +2,7 @@
 #include "components.h"
 #include "effects.h"
 #include "authoring.h"
+#include "audiosource.h"
 #include "assets.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -29,6 +30,8 @@ struct Pass {
     QJsonObject definition;
     QJsonArray materialTextures;
     QSet<int> audioBands;
+    bool external=false;
+    QJsonObject audioInput;
     QMap<int,QJsonObject> masks;
 
     void inspect(const QByteArray &shader)
@@ -62,6 +65,7 @@ struct Pass {
             if (type=="sampler2D") {
                 const auto mode=meta.value("mode").toString();
                 const auto var=match.captured(2);
+                if (audio::externalSampler(var,meta)) external=true;
                 const int slot=var.mid(9).toInt();
                 if (var.startsWith("g_Texture") && slot>0 && slot<16 && (mode=="opacitymask" || mode=="flowmask"))
                     masks.insert(slot,{{"slot",slot},{"mode",mode},{"combo",meta.value("combo").toString()},
@@ -95,13 +99,14 @@ struct Pass {
             }
             return doc.assets().readEntry(name,1024*1024);
         };
+        QJsonObject material;
         try {
             const auto name=effect.value("file").toString();
             definition=effectDefinition(read(name),name);
             definitionName=definition.value("name").toString();
             materialName=definition.value("passes").toArray().at(index).toObject().value("material").toString();
             if (!materialName.isEmpty()) {
-                const auto material=QJsonDocument::fromJson(read(materialName)).object().value("passes").toArray().at(0).toObject();
+                material=QJsonDocument::fromJson(read(materialName)).object().value("passes").toArray().at(0).toObject();
                 shaderName=material.value("shader").toString();
                 materialTextures=material.value("textures").toArray();
                 const auto shader="shaders/"+shaderName;
@@ -128,9 +133,11 @@ struct Pass {
         const auto flags=pass.value("combos").toObject();
         for (auto it=flags.begin(); it!=flags.end(); ++it)
             if (options.contains(it.key())) combos.insert(it.key(),plain(it.value()));
+        if (external && !audioBands.isEmpty() && options.contains("SOURCE") && !masks.contains(1))
+            audioInput=audio::sourceInfo(doc,pass,material,definition.value("passes").toArray().at(index).toObject(),combos);
         const auto textures=pass.value("textures").toArray();
         for (int slot=1; slot<textures.size() && slot<16; ++slot)
-            if (!masks.contains(slot) && textures.at(slot).toString().startsWith("masks/"))
+            if ((slot!=1 || audioInput.isEmpty()) && !masks.contains(slot) && textures.at(slot).toString().startsWith("masks/"))
                 masks.insert(slot,{{"slot",slot},{"mode","mask"}});
         for (auto it=masks.begin(); it!=masks.end(); ++it) {
             const auto tex=textures.at(it.key()).toString();
@@ -149,13 +156,14 @@ struct Pass {
             for (int b : {16,32,64}) if (audioBands.contains(b)) choices.append(b);
             info.insert("audioBands",choices);
         }
+        if (!audioInput.isEmpty()) info.insert("audioInput",audioInput);
         if (!materialTextures.isEmpty()) info.insert("materialTextures",materialTextures);
         if (!materialName.isEmpty()) info.insert("material",materialName);
         if (!shaderName.isEmpty()) info.insert("shader",shaderName);
         return info;
     }
 
-    void update(QJsonObject &pass, const QJsonObject &args) const
+    void update(const Document &doc, QJsonObject &pass, const QJsonObject &args) const
     {
         const auto changes=args.value("parameters").toObject();
         auto constants=pass.value("constantshadervalues").toObject();
@@ -204,6 +212,8 @@ struct Pass {
             for (const auto &choice : options.value(it.key()).toObject())
                 if (choice==it.value() && it.value().isDouble()) valid=true;
             if (!valid) throw Error("Invalid shader option: "+it.key());
+            if (it.key()=="SOURCE" && !audioInput.isEmpty())
+                audio::validateSwitch(doc,audioInput,it.value().toInt(-1));
             assign(flags,it.key(),it.value());
         }
         if (!requested.isEmpty()) pass.insert("combos",flags);
@@ -215,6 +225,7 @@ QJsonObject effectStack(const Document &doc, qint64 id,const AssetCatalog *libra
 {
     const auto layer=doc.get(id,"").toObject();
     QJsonArray result;
+    bool hasAudioInput=false;
     for (const auto &v : layer.value("effects").toArray()) {
         const auto e=v.toObject();
         QJsonArray passes;
@@ -236,17 +247,23 @@ QJsonObject effectStack(const Document &doc, qint64 id,const AssetCatalog *libra
                     }
                 }
             }
+            if (!pass.audioInput.isEmpty()) hasAudioInput=true;
             passes.append(pass.describe());
         }
         item.insert("passes",passes);
         result.append(item);
     }
-    QJsonArray textures;
-    for (const auto &entry : doc.assets().entries())
+    QJsonArray textures,audioTextures;
+    for (const auto &entry : doc.assets().entries()) {
         if (entry.path.startsWith("materials/masks/") && entry.path.endsWith(".tex"))
             textures.append(entry.path.mid(10,entry.path.size()-14));
-    return {{"id",id},{"image",plain(layer.value("image")).isString()},{"text",plain(layer.value("text")).isString()},{"textures",textures},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
+        if (hasAudioInput && entry.path.startsWith("materials/") && entry.path.endsWith(".tex")
+            && !entry.path.startsWith("materials/_rt_",Qt::CaseInsensitive)) audioTextures.append(entry.path);
+    }
+    QJsonObject stack{{"id",id},{"image",plain(layer.value("image")).isString()},{"text",plain(layer.value("text")).isString()},{"textures",textures},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
             {"canFollow",!layer.contains("parent") && (layer.value("origin").isString() || followsCursor(layer))}};
+    if (hasAudioInput) stack.insert("audioTextures",audioTextures);
+    return stack;
 }
 
 static void updateStack(Document &doc,QJsonArray &stack,QMap<QString,QByteArray> &files,
@@ -263,7 +280,7 @@ static void updateStack(Document &doc,QJsonArray &stack,QMap<QString,QByteArray>
     } else {
         auto effect=stack.at(index).toObject();
         if (op=="effect_update" && args.contains("visible")) assign(effect,"visible",args.value("visible"));
-        if (op=="effect_mask" || !args.value("parameters").toObject().isEmpty() || !args.value("combos").toObject().isEmpty()) {
+        if (op=="effect_mask" || op=="effect_audio_source" || !args.value("parameters").toObject().isEmpty() || !args.value("combos").toObject().isEmpty()) {
             const int p=args.value("pass").toInt(0);
             auto passes=effect.value("passes").toArray();
             if (!passes.at(p).isObject()) throw Error("Invalid effect pass");
@@ -274,7 +291,8 @@ static void updateStack(Document &doc,QJsonArray &stack,QMap<QString,QByteArray>
                     throw Error("Malformed shader override: "+QString(key));
             }
             const Pass spec(doc,effect,p);
-            if (op=="effect_update") spec.update(pass,args);
+            if (op=="effect_update") spec.update(doc,pass,args);
+            else if (op=="effect_audio_source") audio::changeSource(doc,pass,spec.audioInput,args,files);
             else if (op=="effect_mask") {
                 const int slot=args.value("slot").toInt(-1);
                 const auto mask=spec.masks.value(slot);
@@ -285,7 +303,7 @@ static void updateStack(Document &doc,QJsonArray &stack,QMap<QString,QByteArray>
                 QString texture=mask.value("default").toString();
                 if (!clear) {
                     if (!painted.isNull() || args.contains("path")) {
-                        auto data=painted.isNull() ? maskTexture(args.value("path").toString()) : maskTexture(painted);
+                        auto data=painted.isNull() ? imageTexture(args.value("path").toString()) : maskTexture(painted);
                         const auto hash=QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();
                         texture="masks/wpe_"+QString::fromLatin1(hash.left(24));
                         const auto key="materials/"+texture+".tex";

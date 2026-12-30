@@ -109,6 +109,12 @@ bool usesShader(const Arr &effects,Arr *out=nullptr,const Obj &layer={})
             row.insert("mode",mode);
             row.insert("state",!enabled ? "off" : !mode.isUndefined() ? "configured" :
                        combos.value("SOURCE").toInt(-1)==0 ? "external-requested" : "declared");
+            const auto input=p.value("audioInput").toObject();
+            if (!input.isEmpty()) {
+                row.insert("audioInput",input);
+                if (enabled && input.value("mode")=="external" && input.value("binding")=="project"
+                    && input.value("editable").toBool()) row.insert("state","external-bound");
+            }
             row.insert("bands",p.value("audioBands"));
             row.insert("resolution",p.value("combos").toObject().value("RESOLUTION"));
             row.insert("shape",p.value("combos").toObject().value("SHAPE"));

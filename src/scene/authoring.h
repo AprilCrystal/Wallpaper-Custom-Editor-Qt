@@ -5,7 +5,7 @@
 
 namespace wpe::scene {
 QJsonObject blankScene(int width, int height, const QString &background);
-QByteArray maskTexture(const QString &path);
+QByteArray imageTexture(const QString &path);
 QByteArray maskTexture(const QImage &pixels);
 // Native template images tile by default. Two-channel normal maps store R,G.
 QByteArray effectTexture(const QImage &pixels, bool normalMap);

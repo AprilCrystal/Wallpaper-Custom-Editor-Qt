@@ -384,6 +384,7 @@ def authoring_requests(work):
         "draft_erase": request("mask_stroke",points=[dict(x=1,y=1)],erase=True,radius=1),
         "draft_cancel": request("mask_cancel"),
         "draft_restore": request("scene_undo"),
+        "reject_external_missing": request("effect_audio_source", id=1, index=0, mode="external", texture="materials/test.tex"),
         "reject_bad_slot": request("effect_mask", id=1, index=0, slot=2, clear=True),
         "reject_bad_combo": request("effect_update", id=1, index=0, combos={"MASK":1}),
         "reject_bad_value": request("effect_update", id=1, index=0, parameters={"speedx":10}),
@@ -993,7 +994,7 @@ def check_wallpaper(rows, work, png_digest):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 165
+    assert len(advertised) == len(tools) == 166
     for name, tool in tools.items():
         if name.startswith(("recovery_", "recent_")):
             assert tool["inputSchema"]["properties"]["type"] == {
