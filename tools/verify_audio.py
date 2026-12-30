@@ -94,6 +94,37 @@ def effects(api, layer, rows, total):
     api("scene_undo")
     require(api("scene_get",id=id_)["value"]["effects"]==before["effects"],"effect undo")
     api("scene_redo")
+    for entry in rows:
+        if "audioInput" not in entry:
+            continue
+        source = entry["audioInput"]
+        total["requestedExternal"] += source["mode"]=="external"
+        require(source["binding"]=="unassigned" and source["editable"],
+                "recheck the external input fixture before replacing a binding")
+        address = {"id":id_, "index":entry["index"], "pass":entry["pass"]}
+        catalog = api("effect_stack",id=id_)
+        require(catalog["effects"][entry["index"]]["passes"][entry["pass"]]["audioInput"] == source,
+                "an unrelated parameter edit changed the external input")
+        # Reuse an indexed texture solely to test round-trip wiring. Do not
+        # execute the workshop scene or claim it is actual signal data.
+        texture = catalog["audioTextures"][0]
+        api("effect_audio_source",**address,mode="external",fail=True)
+        api("effect_audio_source",**address,mode="external",texture=texture)
+        consumers = api("audio_list",id=id_)["consumers"]
+        require(any(c.get("state")=="external-bound" and all(c.get(k)==v for k,v in address.items())
+                    for c in consumers), "external binding")
+        api("scene_undo")
+        require(api("scene_get",id=id_)["value"]["effects"] == layer["effects"],"external undo")
+        api("scene_redo")
+        base = layer["effects"][entry["index"]]["passes"][entry["pass"]]
+        inputs = base.get("textures") or []
+        while len(inputs) < 2:
+            inputs.append(None)
+        inputs[1] = texture[10:-4]
+        base["textures"] = inputs
+        base["combos"]["SOURCE"] = 0
+        base["combos"]["HasExternalAudioBuffer"] = 1
+        total["externalSlots"] += 1
     if locked:
         api("layer_lock",id=id_,locked=True)
     require(api("scene_get",id=id_)["value"]==layer,"effect redo or lock")
@@ -194,6 +225,7 @@ def run(args):
             total["scenes"]+=1
             print(f"S{i:02d}  {len(entries)} declarations, {len(edits)} edited layers",flush=True)
     require(total["bars"]==34 and total["audioOptions"]==236 and total["keyPairs"]>0,"sample coverage")
+    require(total["externalSlots"]==11 and total["requestedExternal"]==1,"unexpected external sampler population")
     return dict(total)
 
 

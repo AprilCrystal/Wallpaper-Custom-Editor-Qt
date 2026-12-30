@@ -170,11 +170,14 @@ def measure(im,bands,shape):
 
 def validate(api,bands,shape,frames):
     samples=[]
+    black=0
     try:
         api("native_start",width=640,height=580)
         for _ in range(frames+25):
-            row=measure(capture(api),bands,shape)
+            image=capture(api)
+            row=measure(image,bands,shape)
             if row:
+                black+=all(hi==0 for _,hi in image.crop((20,30,620,330)).getextrema())
                 samples.append(row)
             if len(samples)>=frames:
                 break
@@ -187,6 +190,10 @@ def validate(api,bands,shape,frames):
             for pair in [(generated,plain),(lr,combined)] for a,b in zip(*pair)]
     errors=[abs(a-b*300/255) for _,bars,_,_,_,combined in samples for a,b in zip(bars,combined)]
     return dict(bands=bands,shape=shape,reference=levels,frames=frames,comparisons=len(errors),
+                blackFrames=black,
+                silentFrames=sum(all(max(strip)==0 for strip in frame[1:]) for frame in samples),
+                highestBar=max(max(s[1]) for s in samples),
+                highestReference=max(max(strip) for s in samples for strip in s[2:]),
                 unique=len({tuple(x[1]) for x in samples}),active=sum(x>1 for s in samples for x in s[1]),
                 medianError=median(errors),maxError=max(errors),over2=sum(d>2 for d in errors),
                 scriptMaxDelta=max(direct),scriptMismatches=sum(v!=0 for v in direct),
@@ -224,14 +231,23 @@ if __name__=="__main__":
     parser.add_argument("--source",type=Path,help="use the six reviewed pairs in local Scene packages")
     parser.add_argument("--player",type=Path)
     parser.add_argument("--listen",action="store_true")
+    parser.add_argument("--expect-silence",action="store_true",
+                        help="Require an all-black bar region and four zero reference rows on every native frame")
     for k in ["exe","assets","report"]:
         parser.add_argument("--"+k,required=True,type=Path)
     args=parser.parse_args()
+    if args.expect_silence and not args.player:
+        parser.error("the silence check requires native playback")
     if args.player and not args.listen:
         parser.error("only enable native measurement with permission to read spectrum data")
     result=run(args)
     args.report.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     if args.player:
         require(all(not r["scriptMismatches"] for r in result),"mapped alpha differs from direct script")
-        require(all(r["within2"] and r["active"] and r["unique"]>1 for r in result),
-                "silent, static or shader-to-script delta exceeds two pixels")
+        if args.expect_silence:
+            require(all(r["blackFrames"]==r["silentFrames"]==r["frames"] and
+                        all(bg<=1 and 124<=mid<=131 and white>=253 for bg,mid,white in r["reference"])
+                        for r in result), "expected silence including all four rows and calibrated black background")
+        else:
+            require(all(r["within2"] and r["active"] and r["unique"]>1 for r in result),
+                    "silent, static or shader-to-script delta exceeds two pixels")
