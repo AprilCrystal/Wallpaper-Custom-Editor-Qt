@@ -1,6 +1,6 @@
-# WPE Tools 0.14.0 · CLI 和 MCP
+# WPE Tools 0.14.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **100 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **108 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -123,6 +123,20 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 | `session` | 每行接收一个 `{"name":"scene_status","arguments":{}}` 形式的请求，返回带 `result` 或 `error` 的 JSON。出错仍可继续 |
 | `mcp` | 启动 stdio 服务，标准输出仅发送 JSON-RPC，断开即结束会话 |
 
+## 编辑 SceneScript
+
+`installation` 指向手选的 Wallpaper Engine 安装目录。MCP 须单独允许读取该目录，单独允许读取 assets 不包含同级的 ui 目录。只解析已知文件名的类型声明和脚本模板。未指定时仍可检查语法、使用本地变量和编写代码。每次检查限制 262,144 个 UTF-16 代码单元。校验和保存不会执行脚本。运行时请只在可信工程上调用原生预览，已有预览返回 `reload-required` 后按需刷新。见[脚本编辑记录](scenescript.md)。
+
+```jsonl
+{"name":"scene_new","arguments":{"title":"Sky","width":640,"height":360,"background":"#000000"}}
+{"name":"solid_create","arguments":{"width":80,"height":80,"color":"#ff0000"}}
+{"name":"script_targets","arguments":{"id":1}}
+{"name":"script_check","arguments":{"source":"export function update(v) { return new Vec3(0, 1, 0); }"}}
+{"name":"script_edit","arguments":{"id":1,"path":"/color","source":"export function update(v) { return new Vec3(0, 1, 0); }"}}
+{"name":"script_get","arguments":{"id":1,"path":"/color"}}
+{"name":"script_edit","arguments":{"id":1,"path":"/color","source":null}}
+```
+
 ## 连接 MCP
 
 在支持 stdio 的客户端中指向实际 EXE。下面以 `mcpServers` 配置为例。预先建立可写目录，使用与源样本分开的文件夹。配置格式由客户端决定。
@@ -224,6 +238,14 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `property_targets` | id | 列出可以绑定的路径、类型、存档初值、脚本与动画标志，含可用的隐式默认值 |
 | `property_bind` | id, path, user | 使用匹配的属性键。开关可用 `{"name":"mode","condition":"day"}`，传 null 解除绑定 |
 | `property_values` | values | 成组修改工程默认值。例 `{"values":{"clock":true,"speed":0.2,"tint":"0.3 0.5 1"}}`。各键必须存在，类型匹配且数值在范围内。颜色使用 0 到 1 的 RGB 向量。下拉值来自定义的 options。整组一步撤销 |
+| `script_list` | id? | 列出现有脚本的图层、路径、指纹和输入数量 |
+| `script_targets` | id | 可编辑的属性路径，含脚本、动画、绑定、锁定及隐式默认值标记 |
+| `script_get` | id, path | 读取原始脚本、输入、用户绑定和存档值 |
+| `script_check` | source, tokens? | 返回错误、声明、事件和 SHA-256。可选高亮范围。行列从 1 开始，start 从 0 开始，列和偏移按 UTF-16 代码单元计算 |
+| `script_find` | source, query, caseSensitive?, wholeWord?, replacement? | 查找字面量并预览全部替换结果，不更改文档 |
+| `script_complete` | prefix, source?, installation?, id?, path? | 关键字、本地声明和指定安装目录的原生 API 补全。指定脚本输入需同时给出 id 和 path |
+| `script_templates` | installation? | 列出空回调和指定安装目录中的本机脚本模板 |
+| `script_edit` | id, path, source?, inputs?, expectedHash? | 绑定、替换源码，或修改已有脚本输入的默认值。传入 source 为 null 解除脚本。可选旧指纹防止过时写入。一次撤销 |
 | `scene_bindings` | id? | `bindings` 列出默认值、用户控件引用、关联状态、脚本和动画标记 |
 | `scene_set` | id?, path, value | 设置已有标量属性或绑定默认值，返回状态 |
 | `scene_bind` | id?, path, user | 关联用户控件，或用 null 取消关联。保留其他绑定信息，返回状态 |

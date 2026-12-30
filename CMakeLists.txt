@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.14.0 LANGUAGES CXX)
+project(WallpaperCustomEditor VERSION 0.14.1 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -14,6 +14,7 @@ if(CMAKE_HOST_WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
    AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(wpe_gcc_env "${CMAKE_COMMAND}" -E env --modify "PATH=path_list_prepend:${wpe_driver_dir}")
+    list(PREPEND CMAKE_C_COMPILER_LAUNCHER ${wpe_gcc_env})
     list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER ${wpe_gcc_env})
     list(PREPEND CMAKE_CXX_LINKER_LAUNCHER ${wpe_gcc_env})
     # CMake's autogen command starts both g++ (moc_predefs.h) and moc.exe
@@ -101,9 +102,11 @@ add_library(wpe_pkg STATIC src/pkg/archive.cpp)
 target_include_directories(wpe_pkg PUBLIC src)
 target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
-add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
+include(cmake/SceneSyntax.cmake)
+add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp
+    src/scene/syntax.cpp src/scene/scripts.cpp src/scene/scriptsymbols.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
     src/scene/authoring.cpp src/scene/typography.cpp src/scene/design.cpp src/scene/effects.cpp src/scene/components.cpp src/scene/stack.cpp)
-target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
+target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared wpe_syntax)
 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
@@ -133,7 +136,7 @@ add_dependencies(WPE wpe_media)
 wpe_deploy_runtime(WPE)
 install(TARGETS WPE wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.md docs/export.md docs/native-preview.md
-    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
+    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
     docs/asset-validation.json DESTINATION .)
 if(WIN32)
     install(CODE "include(\"$<TARGET_FILE:wpe-pkg>.runtime.cmake\")")

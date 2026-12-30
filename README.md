@@ -49,6 +49,8 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 Windows 原生取帧助手单独使用 MSVC C++20 和 Windows SDK 编译，需要 Python 3.10+、Visual Studio 的 x64 C++ 桌面开发工具及带 C++/WinRT 的 Windows 10/11 SDK。发行目录包含静态链接 VC 运行库的 `wpe-capture.exe`，用户无需开发环境。若只构建静态编辑器，可在配置 CMake 时指定 `-DWPE_NATIVE_CAPTURE=OFF`，并使用新的构建目录。
 
+0.14.1 起另需 C11 编译器。首次配置时，CMake 从 GitHub 下载固定版本的 Tree-sitter 及 JavaScript 语法并核对归档哈希。离线构建可以按 [SceneSyntax.cmake](cmake/SceneSyntax.cmake) 中的提交下载同一归档，分别放在 `build/deps/tree-sitter-0.25.10.tar.gz` 和 `build/deps/tree-sitter-javascript-0.25.0.tar.gz`。发行版不需要网络或 JavaScript 运行时来检查脚本。
+
 推荐使用构建脚本。它只为本次构建设置 UCRT64 路径，检查编译器所需的 DLL，编译并运行一个小程序后再开始并行构建与测试。自定义安装可加 `--prefix D:/msys64/ucrt64`。
 
 ```powershell

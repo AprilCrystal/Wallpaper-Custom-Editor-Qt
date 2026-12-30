@@ -146,7 +146,9 @@ QList<qint64> Document::arrange(const QList<qint64> &selection, const QString &o
         }
         for (auto v : items) after.append(v);
     } else throw Error("Unknown layer operation");
-    if (before!=after)
+    if (before!=after && (op=="lock" || op=="unlock"))
+        commit({"objects"},after,json::objectFlags(m_raw,before,after,"locktransforms"),op+" layers",nullptr,true);
+    else if (before!=after)
         commit({"objects"},after,{json::reorderObjects(m_raw,before,after)},op+" layers",nullptr,true);
     return result;
 }

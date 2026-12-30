@@ -123,7 +123,37 @@ public:
         } while (depth > 0);
     }
 
-    QHash<qint64, QByteArray> objects(const QJsonArray &before)
+    Patch removeMember(const QString &key)
+    {
+        if (current()!='{') throw Error("Expected a JSON object");
+        ++pos;
+        space();
+        qsizetype previous=-1;
+        while (current()!='}') {
+            const auto begin=pos;
+            skipString();
+            const auto quoted=bytes.mid(begin,pos-begin);
+            const bool hit=QJsonDocument::fromJson('['+quoted+']').array().at(0).toString()==key;
+            space();
+            if (current()!=':') throw Error("Invalid JSON member");
+            ++pos;
+            space();
+            skipValue();
+            const auto end=pos;
+            space();
+            if (hit) {
+                const auto start=previous<0 ? begin : previous;
+                const auto stop=previous<0 && current()==',' ? pos+1 : end;
+                return {start,bytes.mid(start,stop-start),{}};
+            }
+            if (current()!=',') break;
+            previous=pos++;
+            space();
+        }
+        throw Error("Missing JSON member: "+key);
+    }
+
+    QHash<qint64, QByteArray> objects(const QJsonArray &before,QHash<qint64,qsizetype> *offsets=nullptr)
     {
         if (current() != '[') throw Error("Expected objects array");
         QHash<qint64,QByteArray> original;
@@ -132,7 +162,9 @@ public:
         for (const auto &item : before) {
             const auto start = pos;
             skipValue();
-            original.insert(item.toObject().value("id").toInteger(), bytes.mid(start,pos-start));
+            const auto id=item.toObject().value("id").toInteger();
+            original.insert(id,bytes.mid(start,pos-start));
+            if (offsets) offsets->insert(id,start);
             space();
             if (current()==',') { ++pos; space(); }
         }
@@ -167,6 +199,28 @@ private:
     const QByteArray &bytes;
 };
 } // namespace
+
+QList<Patch> objectFlags(const QByteArray &raw,const QJsonArray &before,const QJsonArray &after,const QString &name)
+{
+    Cursor cursor(raw);
+    cursor.descend("objects");
+    QHash<qint64,qsizetype> starts;
+    const auto values=cursor.objects(before,&starts);
+    QList<Patch> changes;
+    for (int i=0;i<before.size();++i) {
+        const auto original=before.at(i).toObject();
+        const auto key=original.value("id").toInteger();
+        const auto old=original.value(name),flag=after.at(i).toObject().value(name);
+        if (old==flag) continue;
+        if (!flag.isBool() || (!old.isUndefined() && !old.isBool()))
+            throw Error("Unsupported layer flag metadata: "+name);
+        auto patch=old.isUndefined() ? insertMembers(values.value(key),{},{{name,flag}})
+                                     : replacement(values.value(key),{name},flag);
+        patch.offset+=starts.value(key);
+        changes.append(patch);
+    }
+    return changes;
+}
 
 Patch reorderObjects(const QByteArray &raw, const QJsonArray &before, const QJsonArray &after)
 {
@@ -214,6 +268,13 @@ static Patch appendToken(const QByteArray &raw, const QStringList &path, char op
     if (close > open + 1)
         extra.prepend(',');
     return {close, {}, extra};
+}
+
+Patch removeMember(const QByteArray &raw,const QStringList &path,const QString &key)
+{
+    Cursor cursor(raw);
+    for (const auto &name : path) cursor.descend(name);
+    return cursor.removeMember(key);
 }
 
 Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields)

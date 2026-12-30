@@ -36,6 +36,8 @@ public:
     void setControlValues(const QJsonObject &values);
     void editControls(const QJsonArray &steps);
     void bindProperty(qint64 id,const QString &pointer,const QJsonValue &user);
+    void editScript(qint64 id,const QString &pointer,const QJsonValue &source,
+                    const QJsonObject &inputs={},const QString &expectedHash={});
     bool requiresProject() const { return controls()!=m_originalControls; }
     void markProjectSaved() { m_history.setClean(); }
     QJsonValue get(ObjectId id, const QString &pointer) const;

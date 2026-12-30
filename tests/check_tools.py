@@ -481,6 +481,21 @@ def authoring_requests(work):
         "new_binding": request("property_bind",id=1,path="/visible",user="showmark"),
         "check_binding": request("scene_get",id=1,path="/visible"),
         "reject_in_use": request("property_design",steps=[dict(op="remove",key="showmark")]),
+        "empty_scripts": request("script_list"),
+        "script_slots": request("script_targets",id=1),
+        "script_templates": request("script_templates"),
+        "script_find": request("script_find",source="abc abC abcxy",query="abc",replacement="X",wholeWord=True),
+        "script_check": request("script_check",source="export function update(value) { return value && engine.runtime > 0; }",tokens=True),
+        "script_complete": request("script_complete",source="const skyValue = 45;",prefix="sky"),
+        "script_attach": request("script_edit",id=1,path="/visible",source="export function update(value) { return value && engine.runtime > 0; }"),
+        "script_list": request("script_list",id=1),
+        "script_read": request("script_get",id=1,path="/visible"),
+        "reject_script": request("script_edit",id=1,path="/visible",source="export function broken( {"),
+        "reject_script_hash": request("script_edit",id=1,path="/visible",source=None,expectedHash="stale"),
+        "reject_script_input": request("script_edit",id=1,path="/visible",inputs={"absent":True}),
+        "reject_script_slot": request("script_edit",id=1,path="/image",source="export function update(value) { return value && engine.runtime > 0; }"),
+        "script_detach": request("script_edit",id=1,path="/visible",source=None),
+        "after_detach": request("scene_get",id=1,path="/visible"),
         "restore_fixture": request("scene_open",input="edited.pkg",discard=True),
     }
 
@@ -496,6 +511,13 @@ def check_authoring(results, png_hash):
     assert results["condition_case"]["state"]=="hidden" and not results["condition_case"]["visible"]
     assert any(t["path"]=="/visible" for t in results["targets"]["targets"])
     assert results["new_binding"]["changed"] and results["check_binding"]["value"]["user"]=="showmark"
+    assert results["empty_scripts"]["count"]==0 and results["script_list"]["count"]==1
+    assert results["script_list"]["scripts"][0]["sha256"]==results["script_check"]["sha256"]
+    assert results["script_find"]["source"]=="X X abcxy" and results["script_find"]["count"]==2
+    assert results["script_check"]["events"]==["update"] and results["script_check"]["tokens"]
+    assert results["script_complete"]["items"][0]["name"]=="skyValue"
+    assert results["script_attach"]["changed"] and results["script_read"]["user"]=="showmark"
+    assert results["script_detach"]["changed"] and results["after_detach"]==results["check_binding"]
     assert results["listed_controls"]["live"]==1
     assert results["edit_control"]["changed"] and results["edit_control"]["requiresProject"]
     assert results["edited_defaults"]["controls"]["switch"]["value"] is False
@@ -613,7 +635,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 100
+    assert len(advertised) == len(tools) == 108
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -630,7 +652,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 100
+        assert len(server) == len(remote) == len(advertised)
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

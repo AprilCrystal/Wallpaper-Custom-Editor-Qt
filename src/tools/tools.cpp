@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
 #include "scene/properties.h"
+#include "scene/scripts.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include <QScopedValueRollback>
@@ -152,6 +153,22 @@ QJsonArray definitions(bool mcp)
         {"key",file},{"definition",definition},{"to",QJsonObject{{"type","integer"},{"minimum",0}}}}},
         {"required",QJsonArray{"op","key"}},{"additionalProperties",false}};
     const QJsonObject changes{{"type","array"},{"items",opSpec},{"minItems",1},{"maxItems",256}};
+    add("script_list","List attached SceneScripts, source fingerprints and field paths. Does not execute scripts.",{{"id",id}});
+    add("script_targets","List supported property targets, including existing script, animation and control flags.",
+        {{"id",id}},{"id"});
+    add("script_get","Read a script, saved value and input metadata on a supported property.",
+        {{"id",id},{"path",pointer}},{"id","path"});
+    add("script_check","Parse JavaScript locally without running it. Diagnostics, declarations and optional UTF-16 token ranges.",
+        {{"source",str},{"tokens",boolean}},{"source"});
+    add("script_find","Find literal text and optionally preview a replacement in supplied source. Does not edit the document.",
+        {{"source",str},{"query",file},{"caseSensitive",boolean},{"wholeWord",boolean},{"replacement",str}},{"source","query"});
+    add("script_templates","List neutral callbacks and optional native examples from a manually selected engine installation.",
+        {{"installation",file}});
+    add("script_complete","Suggest names using the installed API declarations, local symbols and optional script inputs.",
+        {{"prefix",str},{"source",str},{"installation",file},{"id",id},{"path",pointer}},{"prefix"});
+    add("script_edit","Attach or replace a script, edit known inputs, or detach with source:null. Optional expectedHash checks the current source. Refresh a trusted native preview separately.",
+        {{"id",id},{"path",pointer},{"source",QJsonObject{{"type",QJsonArray{"string","null"}}}},
+         {"inputs",QJsonObject{{"type","object"},{"additionalProperties",scalar}}},{"expectedHash",file}},{"id","path"});
     add("property_condition","Check a display condition using project values, optionally with temporary overrides. No JS runs.",
         {{"condition",str},{"values",QJsonObject{{"type","object"},{"additionalProperties",scalar}}}},{"condition"});
     add("property_plan","Preview ordered property changes without committing. The same steps work with property_design.",
@@ -451,6 +468,24 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
     const bool discard = args.value("discard").toBool();
+    if (name=="script_check") return scene::script::check(args.value("source").toString(),args.value("tokens").toBool());
+    if (name=="script_find") return scene::script::find(args.value("source").toString(),args.value("query").toString(),
+        args.value("caseSensitive").toBool() ? Qt::CaseSensitive : Qt::CaseInsensitive,
+        args.value("wholeWord").toBool(),args.value("replacement"));
+    if (name=="script_templates" || name=="script_complete") {
+        const auto installation=args.contains("installation") ? path(args.value("installation").toString()) : QString();
+        if (name=="script_templates") return {{"templates",scene::script::templates(installation)}};
+        const auto prefix=args.value("prefix").toString();
+        QJsonObject inputs;
+        if (args.contains("id") || args.contains("path")) {
+            if (!m_doc || !args.contains("id") || !args.contains("path")) throw Error("Open a scene and supply id and path");
+            const auto layer=m_doc->get(args.value("id").toInteger(),"").toObject();
+            inputs=scene::script::describe(layer,args.value("path").toString()).value("scriptproperties").toObject();
+        }
+        if (m_doc && prefix.startsWith("engine.userProperties.")) inputs=m_doc->controls();
+        const auto locals=scene::script::check(args.value("source").toString()).value("symbols").toArray();
+        return scene::script::Symbols(installation).complete(prefix,inputs,locals);
+    }
     if (name == "canvas_guides") {
         m_guides.grid = args.value("grid").toBool(m_guides.grid);
         m_guides.thirds = args.value("thirds").toBool(m_guides.thirds);
@@ -565,6 +600,30 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         result.insert("output", args.value("output"));
         if (args.value("markSaved").toBool()) m_doc->markProjectSaved();
         return result;
+    }
+    if (name=="script_list") {
+        scene::ObjectId id;
+        if (args.contains("id")) id=args.value("id").toInteger();
+        return scene::script::list(m_doc->get({},"").toObject(),id);
+    }
+    if (name=="script_targets" || name=="script_get" || name=="script_edit") {
+        const auto id=args.value("id").toInteger();
+        const auto pointer=args.value("path").toString();
+        const auto layer=m_doc->get(id,"").toObject();
+        if (name=="script_targets")
+            return {{"id",id},{"locked",m_doc->locked(id)},{"targets",scene::script::targets(layer)}};
+        if (name=="script_get") return scene::script::describe(layer,pointer);
+        if (!args.contains("source") && args.value("inputs").toObject().isEmpty())
+            throw Error("Supply script source, null, or input changes");
+        if (m_mask) throw Error("Finish the mask draft first");
+        if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
+        const bool live=m_native.current(*m_doc);
+        m_doc->editScript(id,pointer,args.value("source"),args.value("inputs").toObject(),args.value("expectedHash").toString());
+        const bool changed=layer!=m_doc->get(id,"");
+        auto out=m_doc->status();
+        out.insert("changed",changed);
+        if (changed && live) out.insert("preview","reload-required");
+        return out;
     }
     if (name=="property_list") return scene::controlIndex(m_doc->controls());
     if (name=="property_condition") {

@@ -1,0 +1,19 @@
+# SceneScript 编辑与检查
+
+## 0.14.1 · 技术选择
+
+- [VS Code 1.97.2 · findController.ts](https://github.com/microsoft/vscode/blob/e54c774e0add60467559eb0d1e229c6452cf8447/src/vs/editor/contrib/find/browser/findController.ts)（MIT）。查找状态与文档分开保留，向前和向后跳转，整批替换为一次文本撤销。
+- [Monaco 0.52.2 · languageFeatures.ts](https://github.com/microsoft/monaco-editor/blob/v0.52.2/src/language/typescript/languageFeatures.ts)（MIT）。观察按模型变更延迟更新诊断、补全服务和页面关闭时释放订阅。WPE 继续使用原生 Qt 控件，无需 WebEngine、在线服务或 Node.js。
+- [Qt Creator 15.0.1 · texteditor.cpp](https://github.com/qt-creator/qt-creator/blob/v15.0.1/src/plugins/texteditor/texteditor.cpp) 与 [syntaxhighlighter.cpp](https://github.com/qt-creator/qt-creator/blob/v15.0.1/src/plugins/texteditor/syntaxhighlighter.cpp)（Qt 商业许可证或 GPL-3.0-only WITH Qt-GPL-exception-1.0）。参考独立的行号区、可视行滚动与文本块高亮。三者只作设计参考，不包含它们的实现。
+- [Tree-sitter 0.25.10 解析器](https://github.com/tree-sitter/tree-sitter/blob/da6fe9beb4f7f67beb75914ca8e0d48ae48d6406/lib/include/tree_sitter/api.h)与 [JavaScript 0.25.0 语法](https://github.com/tree-sitter/tree-sitter-javascript/blob/44c892e0be055ac465d5eeddae6d3e194424e7de/grammar.js)（均为 MIT）。构建时校验固定归档的 SHA-256，只静态链接 C 解析库和已生成的语法，不运行代码生成器。随发行目录附上两个项目和 Unicode 的许可证。参照 [解析接口](https://tree-sitter.github.io/tree-sitter/using-parsers/2-basic-parsing.html) 和 [错误节点](https://tree-sitter.github.io/tree-sitter/using-parsers/queries/1-syntax.html)，直接对 Qt 的 UTF-16 文本建立语法树，提取缺失节点、解析错误、声明与标记。这里的语法检查不能保证引擎运行结果正确。
+- [Wallpaper Engine SceneScript 参考](https://docs.wallpaperengine.io/en/scene/scenescript/reference.html)和[基础教程](https://docs.wallpaperengine.io/en/scene/scenescript/tutorial/basics.html)。脚本属于指定属性，事件函数可读写其他属性。属性值、脚本输入、用户绑定和动画要分别保留。仅从用户指定的安装目录读取本机 API 类型声明，不复制引擎文件到发行目录。
+
+31 包里发现 1,205 个含字符串脚本的属性，其中 156 份源码互异，882 个同时含脚本输入，32 个同时有动画，22 个同时有用户绑定。最长源码长 48,577 个 Unicode 码点。S05 图层 13 的三段视频混合权重脚本位于效果通道参数，S24 有脚本绑定在父组位置、时钟文字和缩放上。应保持这些结构，不把第一帧或存档值当成运行时状态。
+
+## 文档与验证
+
+脚本编辑按图层 ID 和 JSON Pointer 寻址。直接修改源码时只替换对应的 JSON 字符串，编辑输入时只改该值。移除脚本保留存档值、脚本输入、用户属性、动画和其他未知字段。程序不会在打开、检查或保存时执行脚本。空字符串不能用作移除命令。编辑器拒绝语法错误，已有无效源码仍可读取、完整导出或修复。
+
+`tools/verify_scripts.py --source` 通过 CLI 和 MCP 逐一核对 1,205 个绑定和 156 份不同源码。S28 图层 108 的 visible 在第 7 和 53 行两次导出 update，程序标出重复声明。此项为编辑器静态诊断，未假定原生引擎拒绝加载该场景。所有工程均修改一处、撤销、重做、另存并重开，24 份替换原有源码，7 份增加脚本。S16 先确认锁定拒绝，再在副本中解锁编辑并重新锁定。逐包检查编辑区域外的 JSON 字节和共 2,800 项其他资源，两个接口的输出包逐字节一致。实际安装的 API 提示及十个脚本范例均已离线检查。
+
+`--player` 仅验证自行创建的红色方块，原始中心 x=90。绑定位置和颜色，导出后重开并用真实播放器取帧，绿色中心先后出现在 x=210 和 x=510。移除两段脚本再次导出，红色中心恢复到 x=90。每组状态检查三个位置的连续三帧，CLI 与 MCP 各三组。源样本没有在这项试验中运行。

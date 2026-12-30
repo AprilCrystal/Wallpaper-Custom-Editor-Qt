@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "scene/document.h"
 #include "scene/properties.h"
+#include "scene/scripts.h"
 
 #include <QAbstractItemModelTester>
 #include <QJsonDocument>
@@ -21,6 +22,116 @@ static QByteArray readBytes(const QString &path)
 class SceneTest : public QObject {
     Q_OBJECT
 private slots:
+    void syntax()
+    {
+        using namespace scene::script;
+        const QString source=QString::fromUtf8(
+            "// 天空 🌤\r\nconst a = /[{}]/;\nexport function update(value) { return value + engine.runtime; }\n");
+        const auto report=check(source,true);
+        QVERIFY(report.value("ok").toBool());
+        QCOMPARE(report.value("events").toArray().first().toString(),QString("update"));
+        const auto symbols=report.value("symbols").toArray();
+        QCOMPARE(symbols.size(),2);
+        QCOMPARE(symbols[1].toObject().value("start").toInt(),source.indexOf("update"));
+        QCOMPARE(symbols[1].toObject().value("line").toInt(),3);
+        QCOMPARE(symbols[1].toObject().value("column").toInt(),17);
+        bool native=false;
+        for (const auto &v : report.value("tokens").toArray()) {
+            const auto row=v.toObject();
+            if (row.value("kind")=="native") {
+                QCOMPARE(source.mid(row.value("start").toInt(),row.value("length").toInt()),QString("engine"));
+                native=true;
+            }
+        }
+        QVERIFY(native);
+        QCOMPARE(check("export function init(v) { return v; }").value("errors").toInt(),0);
+        QCOMPARE(check("while(true) {}").value("errors").toInt(),0); // parsed, never evaluated
+        for (const auto &bad : QStringList{"export function broken( {", "export const a = ;", "export function update(v){",
+                                           "export function init(){} export function init(){}"}) {
+            const auto d=check(bad);
+            QVERIFY(!d.value("ok").toBool());
+            QVERIFY(d.value("errors").toInt()>0);
+            QVERIFY(d.value("diagnostics").toArray().first().toObject().value("column").toInt()>0);
+        }
+        const auto matches=find("雾🌤 X\nxx x","x",Qt::CaseInsensitive,true,"雲");
+        QCOMPARE(matches.value("count").toInt(),2);
+        QCOMPARE(matches.value("matches").toArray().last().toObject().value("column").toInt(),4);
+        QCOMPARE(matches.value("source").toString(),QString("雾🌤 雲\nxx 雲"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,check(QString(MaxUnits+1,' ')));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,check(QString(QChar::Null)));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,find("source","",Qt::CaseInsensitive,false));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,find(QString(1024,'x'),"x",Qt::CaseInsensitive,false,QString(512,'a')));
+    }
+
+    void scriptAuthoring()
+    {
+        using namespace scene::script;
+        Document doc("Tests",640,360,"#345678");
+        const auto object=QJsonDocument::fromJson(R"json({
+            "id":1, "origin":{"value":"32 32 0","user":"existing","script":"export function init(v){return v;}",
+            "scriptproperties":{"gain/0":{"value":0.8,"user":"rate","keep":1},"tag":"abc"},
+            "animation":{"preserve":1},"extra":{"keep":true}},
+            "image":"models/util/solidlayer.json","size":"32 32",
+            "effects":[{"file":"effects/example/effect.json","passes":[{"constantshadervalues":{"bar/size ":3}}]}]
+        })json").object();
+        doc.appendLayer(object,{});
+        const auto snapshot=doc.get(1,"");
+        const auto info=describe(object,"/origin");
+        QVERIFY(info.value("attached").toBool() && info.value("bound").toBool() && info.value("animation").toBool());
+        QCOMPARE(info.value("type").toString(),QString("Vec3"));
+        const auto sha=info.value("sha256").toString();
+        const auto source=QString("export function update(v) { return v; }\r\n");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/image",source));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/origin/value",source));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/origin",source,{},"outdated"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/origin",source,{{"gain/0",true}}));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/origin","export function ("));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/origin",""));
+        QCOMPARE(doc.get(1,""),snapshot);
+        doc.editScript(1,"/origin",source,{{"gain/0",.45},{"tag","test"}},sha);
+        QCOMPARE(doc.get(1,"/origin/scriptproperties/gain~10/value").toDouble(),.45);
+        QCOMPARE(doc.get(1,"/origin/scriptproperties/gain~10/keep").toInt(),1);
+        QCOMPARE(doc.get(1,"/origin/scriptproperties/gain~10/user").toString(),QString("rate"));
+        QCOMPARE(doc.get(1,"/origin/scriptproperties/tag").toString(),QString("test"));
+        QCOMPARE(doc.get(1,"/origin/script").toString(),source);
+        doc.undo();
+        QCOMPARE(doc.get(1,""),snapshot);
+        doc.redo();
+        doc.editScript(1,"/origin",QJsonValue::Null);
+        QVERIFY(!doc.get(1,"/origin").toObject().contains("script"));
+        QCOMPARE(doc.get(1,"/origin/user").toString(),QString("existing"));
+        QVERIFY(doc.get(1,"/origin/extra/keep").toBool() && doc.get(1,"/origin/animation/preserve").toInt()==1);
+        doc.editScript(1,"/visible",source);
+        doc.editScript(1,"/effects/0/passes/0/constantshadervalues/bar~1size ",source);
+        QCOMPARE(list(doc.get({},"").toObject()).value("count").toInt(),2);
+        QTemporaryDir dir;
+        const auto path=dir.filePath("test.pkg");
+        doc.save(path);
+        Document opened(path);
+        QCOMPARE(opened.get({},""),doc.get({},""));
+        for (int i=0;i<4;++i) doc.undo();
+        QCOMPARE(doc.get(1,""),snapshot);
+        doc.arrange({1},"lock");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,doc.editScript(1,"/origin",source));
+    }
+
+    void scriptDeclarations()
+    {
+        using namespace scene::script;
+        QTemporaryDir dir;
+        const auto folder=dir.filePath("ui/dist/monaco/autocomplete");
+        QVERIFY(QDir().mkpath(folder));
+        pkg::writeNewFile(folder+"/lib.sceneScript.d.ts",
+            "interface A {\n base: Number;\n}\ninterface B extends A {\n tag: String;\n}\ndeclare let engine: B;\n");
+        Symbols api(dir.path());
+        QVERIFY(api.installed());
+        QCOMPARE(api.complete("engine.").value("items").toArray().size(),2);
+        QCOMPARE(api.complete("engine.ba").value("items").toArray().first().toObject().value("name").toString(),QString("base"));
+        QCOMPARE(api.complete("scriptProperties.x",{{"x1",42}}).value("items").toArray().size(),1);
+        QCOMPARE(Symbols().complete("engine.").value("items").toArray().size(),0);
+        QCOMPARE(templates().size(),2);
+    }
+
     void controlsAndConditions()
     {
         const auto initial=QJsonDocument::fromJson(R"JSON([
