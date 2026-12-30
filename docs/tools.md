@@ -1,6 +1,6 @@
 # WPE Tools 0.20.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **169 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **172 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -236,6 +236,21 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 ```
 
 预览单次姿态或笔划时把同一组 `steps` 传给读取工具。多个实例、脚本、裁剪与物理响应须在可信场景按 F5 验证。修改模型会写入独立资源，`asset_check.rigCheck` 检查 WPE 生成的引用和材质。参阅[编辑步骤及原生验证边界](puppet.md)。
+
+## 编辑相机运动
+
+在已有场景调用 `camera_path_get` 检查指定相机。省略 id 表示规划一台新相机。以下命令在同一个 `wpe-tools.exe session` 中操作，假定已有图层，且下一可用 ID 为 3。实际调用请以返回的 id 为准。
+
+```jsonl
+{"name":"camera_path_get","arguments":{}}
+{"name":"camera_path_edit","arguments":{"steps":[{"op":"queue","queue":"sequential"},{"op":"create","name":"推近","fps":30,"length":120},{"op":"key","index":0,"frame":120,"x":24,"y":16,"zoom":1.5}]}}
+{"name":"camera_path_sample","arguments":{"id":3,"index":0,"frame":60}}
+{"name":"camera_path_edit","arguments":{"id":3,"steps":[{"op":"duplicate","index":0,"name":"备用"},{"op":"options","index":1,"visible":false},{"op":"key","index":1,"frame":45,"x":8,"interpolation":"smooth"}]}}
+```
+
+片段索引从 0 开始。`create` 与 `options` 支持 name、visible、length（1 至 1,000,000 帧）、fps（1 至 240）和 mode（single 或 loop）。`queue` 取 random 或 sequential。`move` 用 index 和 to 指定片段顺序，`remove` 移除片段。`key` 需要整数 frame 和至少一项 x、y、zoom，可选 linear、smooth 或 step 插值。`moveKey` 用 frame 和 to 移动关键帧，`removeKey` 删除该帧已有的点。
+
+可把读取时的 `expected` 传给编辑调用来拒绝过期提交。一次最多 512 个操作、256 个片段、8 MiB 路径 JSON。给编辑加 `validateOnly:true` 可检查修改，不写文档。读取及采样可传入临时 steps。采样允许小数帧，只返回选定曲线的位置和倍率。脚本控制与队列运行效果请使用原生播放。详见[相机路径](camera-paths.md)。
 
 ## 属性时间轴
 
@@ -644,7 +659,7 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 
 同路径优先使用包内文件。`asset_extract` 只复制 `package` 和 `engine` 两类可读文件，`missing` 和 `runtime` 仍保留在清单中。遇到 `blocked` 引用、路径冲突、输出目录已存在或提取资源超过 4 GiB 时会拒绝提取。外部库仅用于资产查找和单层提取。`project_export` 不会将库文件补入项目。详见[资产说明](assets.md)。
 
-### 贴图、预览和缓存（9 个）
+### 贴图、预览和缓存（12 个）
 
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
@@ -654,6 +669,9 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly?, root? | 返回变换前的基础图像、纯色填充或按可用字体排版的文本，附资源信息和诊断 |
 | `video_import` | path, name? | 将独立 MP4、Video 工程目录或其 project.json 作为可撤销视频层添加，居中并按需缩小，保留源文件所有字节 |
 | `scene_projection` | root? | 对照保存坐标与投影坐标，列出应用的相机、路径条数、已识别和未执行的脚本定位。缺失的用户引用单独列出 |
+| `camera_path_get` | id?, root?, steps? | 读取外部路径、队列、只读原因和版本 |
+| `camera_path_sample` | index, frame, id?, root?, steps? | 只读取得指定片段的 X、Y、缩放和秒数 |
+| `camera_path_edit` | steps, id?, root?, expected?, validateOnly? | 添加相机或修改片段与关键帧，整批可撤销 |
 | `camera_edit` | id?, x?, y?, zoom?, fov?, visible? | 省略 id 新建二维相机，指定 id 编辑。偏移 X、Y 同时设置，缩放 0.01–100，视场角 1–179 度，保护脚本、绑定和锁定字段 |
 | `scene_preview` | maxEdge?, output?, metadataOnly?, root?, projectDefaults? | 按当前文档默认值静态合成，返回 `drawn`、`textures`、`texts`、`hidden`、`failed` 等计数和诊断 `issues` |
 | `ui_preview` | layout?, theme?, width?, height?, output?, metadataOnly? | 在隐藏的 Qt 窗口绘制当前场景、选择和完整界面，返回界面 PNG、布局、主题和像素比 |

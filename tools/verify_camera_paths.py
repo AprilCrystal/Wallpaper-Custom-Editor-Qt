@@ -75,11 +75,19 @@ def review(frames,scenario):
     require(len(frames)>=12,"not enough marker pairs")
     values=[measurement(f) for f in frames]
     result=dict(observations=len(values),maxSizeError=max(v[3] for v in values))
-    if scenario=="motion":
+    if scenario in ("motion","loop"):
         zooms=[v[2] for v in values]
         result.update(zoomMin=min(zooms),zoomMax=max(zooms),
                       moving=len(set(round(z,2) for z in zooms if 1.01<z<1.49)),
                       maxCenterError=max(max(abs(x+24-96*(z-1)),abs(y+16-64*(z-1))) for x,y,z,_ in values))
+        if scenario=="loop":
+            plateaus=[]
+            for z in zooms:
+                if z<=1.01 or z>=1.49:
+                    flag=round(2*z)-2
+                    if not plateaus or plateaus[-1]!=flag:
+                        plateaus.append(flag)
+            result["plateaus"]=plateaus
     elif scenario=="queue":
         visits=[]
         for x,y,z,_ in values:
@@ -94,21 +102,82 @@ def review(frames,scenario):
 
 def check(result,scenario):
     require(result["maxSizeError"]<=2,"unexpected marker size")
-    if scenario=="motion":
+    if scenario in ("motion","loop"):
         require(result["moving"]>=6 and result["zoomMin"]<=1.01 and result["zoomMax"]>=1.49,
                 "expected both plateaus and intermediate positions")
         require(result["maxCenterError"]<1.5,"motion mismatch")
+        if scenario=="loop":
+            require(result["plateaus"][:5]==[0,1,0,1,0],"loop did not repeat or entered next clip")
     elif scenario=="queue":
-        require(result["visits"][:3]==[-20,20,-20],"unexpected path order")
+        visits=result["visits"]
+        require(len(visits)>=3 and all(x==(-20 if i%2==0 else 20) for i,x in enumerate(visits)),
+                "unexpected path order or hidden clip")
     else:
         require(result["maxError"]<1,"unexpected pose")
 
 
-def build(api,scenario):
-    api("scene_new",title="Orthographic markers",width=640,height=360,background="#000000",discard=True)
-    for color,x in [("#ff0000",240),("#00ff00",400)]:
-        item=api("solid_create",width=24,height=24,color=color)
-        api("canvas_transform",id=item["id"],x=x,y=180)
+def authored(api,scenario):
+    # Use the product's document API throughout, including the initial camera.
+    # The control fixture below writes a separate manifest by hand.
+    steps=[dict(op="queue",queue="sequential")]
+    def start(name,length,**options):
+        steps.append(dict(op="create",name=name,length=length,**options))
+
+    def set_key(idx,frame,x,y,z):
+        steps.append(dict(op="key",index=idx,frame=frame,x=x,y=y,zoom=z))
+
+    if scenario=="queue":
+        for i,x in enumerate((-20,0,20)):
+            start("Station "+str(i+1),45,visible=i!=1)
+            for f in (0,45):
+                set_key(i,f,x,0,1)
+    elif scenario=="fixed":
+        start("Marker view",120)
+        for f in (0,120):
+            set_key(0,f,32,16,1.5)
+    else:
+        length=60 if scenario=="loop" else 120
+        start("Marker view",length,mode="loop" if scenario=="loop" else "single")
+        for f in (0,length//4):
+            set_key(0,f,-24,-16,1)
+        for f in (3*length//4,length):
+            set_key(0,f,24,16,1.5)
+        if scenario=="loop":
+            # A distinct second clip makes a return to the first unambiguous.
+            start("Exit",60)
+            for f in (0,60):
+                set_key(1,f,0,70,1)
+    before=api("camera_path_get")
+    require(before["editable"] and before["create"] and before["count"]==0,"new camera draft")
+    checked=api("camera_path_edit",steps=steps,expected=before["expected"],validateOnly=True)
+    require(api("camera_path_get")==before,"validation modified scene")
+    created=api("camera_path_edit",steps=steps,expected=before["expected"])
+    require(created["id"]==3 and created["source"]=="package" and created["changed"] and
+            created["document"]==checked["document"],"wrong camera data")
+    if scenario in ("motion","loop"):
+        for f in (0,length/4,length*3/8,length/2,length*3/4,length):
+            v=api("camera_path_sample",id=3,index=0,frame=f)
+            t=max(0,min(1,(f/length-.25)*2))
+            require(max(abs(v["x"]-(-24+48*t)),abs(v["y"]-(-16+32*t)),abs(v["zoom"]-(1+t/2)))<1e-6,
+                    "authored motion sample")
+    current=api("camera_path_get",id=3)
+    api("scene_undo")
+    require(api("camera_path_get")==before,"camera undo")
+    api("scene_redo")
+    require(current==api("camera_path_get",id=3),"camera redo")
+    api("project_export",output="loose",format="loose",preview=False)
+    folder=api.root/"loose"
+    manifest=json.loads((folder/"wpe-package.json").read_bytes())["entries"]
+    require(current["path"] in manifest and
+            json.loads((folder/current["path"]).read_bytes())==current["document"],"unindexed paths")
+    require(isinstance(json.loads((folder/"project.json").read_bytes())["general"]["properties"],dict),
+            "no native property container")
+    api("scene_open",input="loose",discard=True)
+    require(current==api("camera_path_get",id=3),"loose paths")
+    return current["layer"],current["document"]
+
+
+def reference(api,scenario):
     camera=api("camera_edit",x=0,y=0,zoom=1)
     require(camera["created"] and camera["id"]==3,"wrong camera")
     api("project_export",output="loose",format="loose",preview=False)
@@ -128,11 +197,22 @@ def build(api,scenario):
     descriptor.write_text(json.dumps(manifest),encoding="utf-8")
     (folder/"scene.json").write_text(json.dumps(raw),encoding="utf-8")
     api("scene_open",input="loose",discard=True)
+    return layer,path
+
+
+def build(api,scenario,author):
+    api("scene_new",title="Orthographic markers",width=640,height=360,background="#000000",discard=True)
+    for color,x in [("#ff0000",240),("#00ff00",400)]:
+        item=api("solid_create",width=24,height=24,color=color)
+        api("canvas_transform",id=item["id"],x=x,y=180)
+    layer,path=authored(api,scenario) if author else reference(api,scenario)
     require(api("scene_projection")["cameras"][0]["paths"]==len(path["paths"]),"unreadable curve path")
     api("project_export",output="packed",format="packed",preview=False)
     api("scene_open",input="packed/project.json",discard=True)
     require(api("scene_get",id=3)["value"]==layer and
             api("scene_projection")["cameras"][0]["paths"]==len(path["paths"]),"path reference changed")
+    if author:
+        require(api("camera_path_get",id=3)["document"]==path,"packed values")
     return sha256((api.root/"packed/scene.pkg").read_bytes()).hexdigest()
 
 
@@ -141,8 +221,9 @@ def run(args):
     os.environ["WPE_TEST_UNATTENDED"]="1"
     player=args.player.resolve(strict=True) if args.player else None
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
-        api=Session(stack,args.exe.resolve(),player,args.assets.resolve(),Path(tmp)/"chart",False)
-        result=dict(package=build(api,args.scenario))
+        api=Session(stack,args.exe.resolve(),player,args.assets.resolve(),Path(tmp)/"chart",args.mcp)
+        result=dict(package=build(api,args.scenario,args.author),scenario=args.scenario,
+                    authored=args.author,interface="mcp" if args.mcp else "cli")
         print("Packed and reopened marker fixture",flush=True)
         if not player:
             return result
@@ -170,8 +251,11 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     for key in ("exe","assets","player","report"):
         parser.add_argument("--"+key,type=Path,required=key!="player")
-    parser.add_argument("--scenario",choices=("fixed","motion","queue"),default="fixed")
+    parser.add_argument("--scenario",choices=("fixed","motion","queue","loop"),default="fixed")
+    parser.add_argument("--author",action="store_true")
+    parser.add_argument("--mcp",action="store_true")
     args=parser.parse_args()
+    require(args.scenario!="loop" or args.author,"loop test needs --author")
     report=args.report.resolve()
     require(not report.exists() and report.suffix==".json" and not args.report.is_symlink()
             and not report.is_relative_to(args.assets.resolve().parent),"use a fresh separate report")

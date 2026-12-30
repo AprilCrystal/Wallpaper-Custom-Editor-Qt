@@ -5,7 +5,7 @@
 param(
     [Parameter(Mandatory)][string]$Player,
     [Parameter(Mandatory)][string]$Exe,
-    [Parameter(Mandatory)][ValidateSet('fonts','surfaces','picking','camera','cameraMotion','cameraQueue')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('fonts','surfaces','picking','camera','cameraMotion','cameraQueue','pathsFixed','pathsMotion','pathsQueue','pathsLoop')][string]$Suite,
     [string]$Report,
     [string]$Python = 'python.exe',
     [switch]$CheckOnly
@@ -26,6 +26,10 @@ $probe = switch ($Suite) {
     'camera' { 'verify_camera_paths.py' }
     'cameraMotion' { 'verify_camera_paths.py' }
     'cameraQueue' { 'verify_camera_paths.py' }
+    'pathsFixed' { 'verify_camera_paths.py' }
+    'pathsMotion' { 'verify_camera_paths.py' }
+    'pathsQueue' { 'verify_camera_paths.py' }
+    'pathsLoop' { 'verify_camera_paths.py' }
 }
 if (-not $CheckOnly) {
     if (-not $Report -or [IO.Path]::GetExtension($Report) -ne '.json' -or (Test-Path -LiteralPath $Report)) {
@@ -115,6 +119,10 @@ try {
         $options = @()
         if ($Suite -eq 'cameraMotion') { $options = @('--scenario','motion') }
         if ($Suite -eq 'cameraQueue') { $options = @('--scenario','queue') }
+        if ($Suite -eq 'pathsFixed') { $options = @('--author') }
+        if ($Suite -eq 'pathsMotion') { $options = @('--author','--scenario','motion','--mcp') }
+        if ($Suite -eq 'pathsQueue') { $options = @('--author','--scenario','queue') }
+        if ($Suite -eq 'pathsLoop') { $options = @('--author','--scenario','loop','--mcp') }
         & $runtime.Source -B $path --exe $cli.FullName --player $playerFile.FullName --assets $assets --report $Report @options
         if ($LASTEXITCODE -ne 0) { throw "Native test failed ($LASTEXITCODE). No retries." }
         $null = Assert-WpePlayerIdle $playerId
