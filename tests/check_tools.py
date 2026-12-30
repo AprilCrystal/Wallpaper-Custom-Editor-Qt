@@ -54,6 +54,9 @@ def editor_requests(work, files, raw, mcp):
     return {
         "open": request("scene_open", input="editor", discard=True),
         "initial": request("canvas_state"),
+        "hits": request("canvas_hits", x=1.5, y=0.5),
+        "hole": request("canvas_hits", x=2.5, y=1.5),
+        "reject_hits": request("canvas_hits", x=1.5),
         "hit": request("canvas_select", x=1.5, y=0.5),
         "group_parent": request("canvas_select",id=8,toggle=True),
         "group_ids": request("canvas_selection"),
@@ -177,6 +180,11 @@ def check_editor(results, work, files, entry):
         assert (value is None) == case.startswith("reject_"), (case, value)
     for case in ("initial", "transparent", "unselect", "cleared", "reset"):
         assert results[case] == {"selected": False}, case
+    assert results["hits"]["id"] == 7 and results["hits"]["source"] == "document"
+    assert not results["hits"]["limited"]
+    assert [(c["id"], c["boundsOnly"]) for c in results["hits"]["candidates"]] == [(8, True), (7, False)]
+    assert "id" not in results["hole"] and all(c["boundsOnly"] for c in results["hole"]["candidates"])
+    assert [c["id"] for c in results["hole"]["candidates"]] == [8, 7]
     assert results["hit"] == results["select"] == results["unchanged"]
     assert results["clean"] == results["open"]
 
@@ -588,7 +596,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 94
+    assert len(advertised) == len(tools) == 95
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -605,7 +613,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 94
+        assert len(server) == len(remote) == 95
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

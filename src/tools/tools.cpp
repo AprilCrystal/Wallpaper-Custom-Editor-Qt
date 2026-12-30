@@ -166,6 +166,8 @@ QJsonArray definitions(bool mcp)
     add("canvas_align", "Preview a move and return matching guide coordinates and effective dx,dy without editing. Scale is view pixels per scene pixel.",
         {{"id",layer},{"dx",real},{"dy",real},{"scale",QJsonObject{{"type","number"},{"minimum",.001},{"maximum",64}}}},
         {"dx","dy"});
+    add("canvas_hits","List unlocked candidate layers in front-to-back order, including bounds-only alternatives. Does not select.",
+        {{"x",real},{"y",real},{"root",file},{"projectDefaults",boolean}},{"x","y"});
     add("canvas_select", "Select by ID or hit-test original top-left pixel x,y. Omit all to deselect.",
         {{"id",layer},{"x",real},{"y",real},{"toggle",boolean}});
     add("layer_duplicate", "Duplicate complete subtrees. Use id or the current selection. Select the new roots.",{{"id",layer}});
@@ -266,11 +268,11 @@ QJsonArray definitions(bool mcp)
         {{"mode", QJsonObject{{"type","string"},{"enum",QJsonArray{"interact","edit"}}}}}, {"mode"});
     add("native_zoom", "Set fit-relative zoom at optional viewport pixel x,y. Omit arguments to fit.",
         {{"factor",QJsonObject{{"type","number"},{"minimum",.25},{"maximum",4}}},{"x",real},{"y",real}});
-    add("native_click", "Edit: pick by original canvas x,y. Interact: read the last actual click, or wait for the next with timeoutMs. Never injects input.",
-        {{"x",real},{"y",real},{"toggle",boolean},{"timeoutMs",bounded(0,30000,0)}});
+    add("native_click", "Edit: pick by original canvas x,y and optional candidate ID. Interact: read the last actual click, or wait for the next with timeoutMs. Never injects input.",
+        {{"x",real},{"y",real},{"toggle",boolean},{"candidate",layer},{"timeoutMs",bounded(0,30000,0)}});
     add("native_drag", "Edit: move selected layer by canvas dx,dy and refresh. Interact: read or await a real drag.",
         {{"dx",real},{"dy",real},{"timeoutMs",bounded(0,30000,0)}});
-    add("native_pick", "Probe an aligned live edit frame by scene coordinates. Returns source frame/document/none and temporary dx,dy. Does not select.",
+    add("native_pick", "Probe an aligned live edit frame by scene coordinates. List candidates with source frame/project-defaults/document/none, boundsOnly and temporary dx,dy. Does not select.",
         {{"x",real},{"y",real}},{"x","y"});
     add("native_transform","Set selected layer local scales and/or rotation in degrees in one live edit and reload.",
         {{"scaleX",real},{"scaleY",real},{"rotation",real}});
@@ -482,6 +484,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             throw Error("Unsaved changes. Save first or explicitly discard.");
         if (name == "scene_close") {
             stopNative();
+            clearPickingLayout();
             m_renderer.reset();
             m_mask.reset();
             m_doc.reset();
@@ -507,6 +510,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         auto renderer = std::make_unique<Renderer>(*document);
         stopNative();
         m_filename = filename;
+        clearPickingLayout();
         m_renderer = std::move(renderer);
         m_mask.reset();
         m_doc = std::move(document);
@@ -745,14 +749,23 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (m_surface) refresh();
         return Layout::from(*m_doc).at(*m_selected).state();
     }
+    if (name=="canvas_hits") {
+        QScopedValueRollback<QString> fonts(m_renderer->assetRoot);
+        if (args.contains("root")) m_renderer->assetRoot=path(args.value("root").toString());
+        const auto &layout=pickingLayout();
+        const auto at=QPointF(args.value("x").toDouble(),args.value("y").toDouble());
+        if (args.value("projectDefaults").toBool()) {
+            const auto defaults=projectDefaults(*m_doc,m_renderer->assetRoot);
+            return layout.hits(at,{},&defaults.layout).json(layout);
+        }
+        return layout.hits(at).json(layout);
+    }
     if (name.startsWith("canvas_")) {
         if (name == "canvas_select") {
             if (args.contains("x") != args.contains("y") || (id && args.contains("x")))
                 throw Error("Select by ID, by x and y, or omit all arguments");
             if (args.contains("x")) {
-                Layout layout;
-                m_renderer->scene(64, {}, {}, &layout);
-                id = layout.pick({args.value("x").toDouble(),args.value("y").toDouble()});
+                id = pickingLayout().pick({args.value("x").toDouble(),args.value("y").toDouble()});
             }
         } else if (!id) id = m_selected;
         if (name == "canvas_select" || name == "canvas_state") {
@@ -782,7 +795,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     }
     auto &textures = m_renderer->textures;
     if (name == "cache_set") textures.setLimit(args.value("limitMiB").toInt());
-    if (name == "cache_clear") textures.clear();
+    if (name == "cache_clear") { clearPickingLayout(); textures.clear(); }
     if (name.startsWith("cache_")) return textures.status();
     const auto entry = args.value("entry").toString();
     if (name == "tex_list") return {{"entries", textures.list()}};

@@ -53,6 +53,7 @@ public:
     double viewScale() const { return geometry.content.width()/devicePixelRatioF()/qMax(1,geometry.scene.width()); }
     QList<QPolygonF> extra;
     std::function<void(QPointF,bool)> pick;
+    std::function<void(QPointF,QPoint)> listHits;
     std::function<void(QPointF)> moveBy;
     std::function<void(QPointF)> nudgeBy;
     std::function<void()> nudgeEnd;

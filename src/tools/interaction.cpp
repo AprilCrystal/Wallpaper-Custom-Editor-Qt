@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
+#include "preview/projection.h"
+#include "gui/pickmenu.h"
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QThread>
@@ -68,10 +70,31 @@ void Tools::pump()
     if (!next.pixels.isNull()) m_surface->present(next);
 }
 
+// Reuse the same proxy and alpha masks for probes, selection and drawing
+// handles. The structure revision alone would miss nonstructural edits.
+const Layout &Tools::pickingLayout()
+{
+    const auto scene=m_doc->get({},"");
+    if (m_picking.scene!=scene || m_picking.assets!=m_doc->assetVersion() || m_picking.root!=m_renderer->assetRoot) {
+        clearPickingLayout();
+        Layout layout;
+        m_renderer->scene(64,{}, {}, &layout);
+        m_picking={scene,m_doc->assetVersion(),m_renderer->assetRoot,std::move(layout)};
+    }
+    return m_picking.layout;
+}
+
+HitList Tools::liveHits(QPointF at)
+{
+    Layout defaults;
+    try { defaults=projectDefaults(*m_doc,m_renderer->assetRoot).layout; }
+    catch (const Error &) {} // A malformed optional projection cannot block document picking.
+    return pickingLayout().hits(at,m_surface->currentFrame(),&defaults);
+}
+
 GuideMove Tools::alignment(qint64 id, const QJsonObject &args, double scale)
 {
-    Layout layout;
-    m_renderer->scene(64, {}, {}, &layout);
+    const auto &layout=pickingLayout();
     layout.at(id);
     Guides guides;
     guides.options = m_guides;
@@ -85,8 +108,7 @@ void Tools::outline()
     m_surface->extra.clear();
     m_surface->setSelection(nullptr);
     if (m_surface->editing() && m_selected) {
-        Layout layout;
-        m_renderer->scene(64, {}, {}, &layout);
+        const auto &layout=pickingLayout();
         m_surface->guides.prepare(layout,m_selected,selection());
         for (auto id : selection()) if (id!=m_selected && layout.index.contains(id)) {
             const auto &layer=layout.at(id);
@@ -119,6 +141,21 @@ QJsonObject Tools::refresh()
                     m_surface->setSelection({});
                     m_interactionError = QString::fromUtf8(e.what());
                 }
+            };
+            m_surface->listHits=[this](QPointF point,QPoint global) {
+                if (stale() || !m_surface->editing()) return;
+                try {
+                    const auto token=m_surface->target().token;
+                    const auto hits=liveHits(point);
+                    gui::showPickMenu(m_surface.get(),global,pickingLayout(),hits,m_selected,[this,token](LivePick hit) {
+                        if (!m_surface || stale() || !m_surface->editing() || m_surface->target().token!=token) return;
+                        try {
+                            select(hit.id);
+                            outline();
+                            m_surface->setHitOffset(hit.offset);
+                        } catch (const Error &e) { m_interactionError=QString::fromUtf8(e.what()); }
+                    });
+                } catch (const Error &e) { m_interactionError=QString::fromUtf8(e.what()); }
             };
             // Defer reloading until Qt has released the mouse.
             m_surface->moveBy = [this](QPointF delta) { m_motion = delta; };
@@ -168,9 +205,8 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         if (!m_surface->editing() || stale()) throw Error("Enter a current live edit view first");
         if (name=="native_pick") {
             if (!m_surface->state().value("aligned").toBool()) throw Error("Wait for an aligned frame");
-            Layout layout;
-            m_renderer->scene(64, {}, {}, &layout);
-            return layout.pickLive({x.toDouble(),y.toDouble()},m_surface->currentFrame()).json();
+            const auto hits=liveHits({x.toDouble(),y.toDouble()});
+            return hits.json(pickingLayout());
         }
         if (!m_selected || selection().size()!=1 || args.isEmpty())
             throw Error("Select one layer and specify scaleX, scaleY or rotation");
@@ -202,15 +238,17 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
     if (stale()) throw Error("Refresh the stale preview before editing");
     if (click) {
         if (args.contains("timeoutMs") || x.isUndefined() || y.isUndefined()) throw Error("Edit pick requires x and y");
-        Layout layout;
-        m_renderer->scene(64, {}, {}, &layout);
-        const auto hit=layout.pickLive({x.toDouble(),y.toDouble()},m_surface->currentFrame());
-        const auto id=(hit.matched || args.value("toggle").toBool()) ? hit.id :
+        const bool explicitId=args.contains("candidate");
+        if (explicitId && !m_surface->state().value("aligned").toBool()) throw Error("Wait for an aligned frame");
+        const auto hits=liveHits({x.toDouble(),y.toDouble()});
+        const auto &layout=pickingLayout();
+        const auto hit=explicitId ? hits.choose(args.value("candidate").toInteger()) : hits.primary;
+        const auto id=(explicitId || hit.matched || hit.projected || args.value("toggle").toBool()) ? hit.id :
                       layout.selectedGroup(hit.id,m_selected);
         if (args.value("toggle").toBool() || !id || !selection().contains(*id))
             select(id,args.value("toggle").toBool());
         outline();
-        if (hit.matched && id==m_selected) m_surface->setHitOffset(hit.offset);
+        if ((hit.matched || hit.projected) && id==m_selected) m_surface->setHitOffset(hit.offset);
         return m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
     }
     if (args.size()!=2 || !args.contains("dx") || !args.contains("dy") || !m_selected)

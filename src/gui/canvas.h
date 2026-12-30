@@ -22,6 +22,7 @@ public:
     QList<qint64> group;
     void pan(QPoint delta);
     std::function<void(scene::ObjectId,bool)> picked;
+    std::function<void(QPointF,QPoint)> listHits;
     std::function<void()> finishedPicking;
     std::function<void(const Layer &)> live;
     std::function<void(qint64, const QJsonObject &)> edited;

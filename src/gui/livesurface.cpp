@@ -723,6 +723,10 @@ void LiveSurface::mousePressEvent(QMouseEvent *event)
     if (!editMode || !bridge->aligned || event->button()!=Qt::LeftButton) return;
     const auto position = event->position() * devicePixelRatioF();
     const bool toggle=event->modifiers().testFlag(Qt::ControlModifier);
+    if (event->modifiers()==Qt::ShiftModifier && listHits && geometry.visible().contains(position.toPoint())) {
+        listHits(geometry.map(position),event->globalPosition().toPoint());
+        return;
+    }
     grip=toggle ? Grip::None : gripAt(position);
     if (grip==Grip::None && !geometry.visible().contains(position.toPoint())) return;
     start = geometry.map(position);

@@ -22,7 +22,7 @@ struct Layer {
     QTransform parent, world;
     QRectF rect;
     double opacity = 1;
-    bool visible = true, locked = false;
+    bool visible = true, locked = false, moving = false;
     QImage proxy;
     QSize nativeSize;
     QByteArray mask;
@@ -39,8 +39,18 @@ struct Layer {
 struct LivePick {
     scene::ObjectId id;
     QPointF offset;
-    bool matched=false;
+    bool matched=false, projected=false, boundsOnly=false;
+    double agreement=0;
     QJsonObject json() const;
+};
+
+struct Layout;
+struct HitList {
+    LivePick primary;
+    QList<LivePick> candidates;
+    bool limited=false;
+    LivePick choose(qint64 id) const;
+    QJsonObject json(const Layout &layout) const;
 };
 
 struct Layout {
@@ -60,7 +70,7 @@ struct Layout {
     QList<qint64> moveRoots(const QList<qint64> &ids) const;
     void cacheImage(qint64 id, const QImage &image);
     scene::ObjectId pick(QPointF point) const;
-    LivePick pickLive(QPointF point,const QImage &frame) const;
+    HitList hits(QPointF point,const QImage &frame={},const Layout *defaults=nullptr) const;
 };
 QJsonValue plain(QJsonValue v);
 QRectF layerBounds(const QJsonObject &obj, QSize native);

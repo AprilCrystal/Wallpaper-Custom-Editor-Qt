@@ -102,6 +102,10 @@ void Canvas::mousePressEvent(QMouseEvent *e)
     if (locked || m_item->pixmap().isNull() || gesture != Gesture::None) return;
     const bool pan = e->button() == Qt::RightButton || e->button() == Qt::MiddleButton || e->modifiers().testFlag(Qt::AltModifier);
     if (!pan && e->button() != Qt::LeftButton) return;
+    if (e->button()==Qt::LeftButton && e->modifiers()==Qt::ShiftModifier && listHits) {
+        listHits(viewportTransform().inverted().map(e->position()),e->globalPosition().toPoint());
+        return;
+    }
     pressed = e->button();
     setFocus(Qt::MouseFocusReason);
     start = e->position();

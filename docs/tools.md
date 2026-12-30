@@ -1,6 +1,6 @@
 # WPE Tools 0.13.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **94 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **95 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -242,6 +242,7 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | --- | --- | --- |
 | `canvas_guides` | grid?, thirds?, smart?, snap?, spacing? | 读写会话中的网格、三等分线、智能对齐线、吸附和基础间距。默认 false、false、true、false、64，间距为 4 至 1024 的整数。无参数返回当前设置，作用于 `ui_preview` 和原生编辑视口 |
 | `canvas_align` | id?, dx, dy, scale? | 试算一次移动，返回有效 dx、dy，以及命中的 `vertical` 和 `horizontal` 场景坐标。scale 表示每场景像素对应的视图逻辑像素，默认 1，范围 0.001 至 64。不会写文档或生成撤销步骤 |
+| `canvas_hits` | x, y, projectDefaults?, root? | 只读检查，由前向后列出未锁定候选及命中依据。boundsOnly 为真表示仅边界，普通点选跳过。工程投影可用于识别平移，root 为手动选择的资产库 |
 | `canvas_select` | id 或 x, y，toggle? | 按 ID 或画布坐标选层，命中最上方的非透明像素。默认替换选择，未命中或无参数则清空。toggle 为 true 时加入或移除命中的层，未命中时保留选择 |
 | `canvas_selection` | 无 | 返回按选择顺序排列的 `ids` 数组，最后一个 ID 为主选层 |
 | `canvas_nudge` | direction, steps? | 按 up、down、left、right 微调整组，每步 1 场景像素，默认 1 步，可传 1 至 1000 的整数。忽略吸附，一次撤销整组。交互视口须处于最新编辑态，移动后自动重载 |
@@ -334,9 +335,9 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `native_frame` | timeoutMs?, output?, metadataOnly? | 获取活动窗口的新帧。等待上限为 100 至 30000 整数毫秒，默认 10000。支持内联 PNG、写入新文件或只返回元数据 |
 | `native_mode` | mode | `interact` 直接操作壁纸，`edit` 在动态画面上编辑图层。返回视口状态 |
 | `native_zoom` | factor?, x?, y? | 空对象恢复适应窗口。指定相对倍率 0.25 至 4，锚点为视口左上角起算的物理像素整数，x 和 y 须成对出现。返回实际倍率和裁剪范围 |
-| `native_click` | x?, y?, toggle?, timeoutMs? | 编辑时传 x、y 选层，toggle 为 true 时增减选择，返回图层状态或 `selected: false`。交互时读取最近一次真实左键点击 |
+| `native_click` | x?, y?, candidate?, toggle?, timeoutMs? | 编辑时传 x、y 选层，candidate 可指定当前命中列表中的 ID，toggle 为 true 时增减选择，返回图层状态或 `selected: false`。交互时读取最近一次真实左键点击 |
 | `native_drag` | dx?, dy?, timeoutMs? | 编辑时传 dx、dy 移动整组选中项并重载原生画面，返回窗口、视口和 `layer`。交互时读取最近一次真实拖拽 |
-| `native_pick` | x, y | 以场景像素试选，不改变选择。返回 source、dx、dy 和命中时的 id。frame 表示来自点击时原生帧的平移估计，document 表示文档命中，none 表示无命中。等待视口对齐后使用 |
+| `native_pick` | x, y | 以场景像素试选，不改变选择。返回 source、dx、dy 和命中时的 id。frame 表示原生帧平移估计，project-defaults 表示工程投影，document 表示文档命中，none 表示无命中。candidates 保留遮挡备选，agreement 为有效采样中颜色接近的比例，limited 标记搜索预算用尽。等待视口对齐后使用 |
 | `native_transform` | scaleX?, scaleY?, rotation? | 编辑模式中选中一个可编辑层后至少传一项。设定本地绝对倍率和角度，逆时针为正。重载后返回 layer、原生窗口及视口状态 |
 | `native_refresh` | 无 | 重新用当前文档建立原生快照，保留模式和视口。返回新窗口状态 |
 | `native_stop` | 无 | 关闭本会话的预览窗口并清理临时项目，成功时返回 `active: false`。可重复调用 |

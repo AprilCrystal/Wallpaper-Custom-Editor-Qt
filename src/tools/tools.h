@@ -42,6 +42,15 @@ private:
     QJsonObject m_transform;
     bool stale() const;
     void pump();
+    const Layout &pickingLayout();
+    HitList liveHits(QPointF at);
+    void clearPickingLayout() { m_picking={}; }
+    struct PickCache {
+        QJsonValue scene;
+        quint64 assets=0;
+        QString root;
+        Layout layout;
+    } m_picking;
     void outline();
     QJsonObject refresh();
     QJsonObject interact(const QString &name, const QJsonObject &args);

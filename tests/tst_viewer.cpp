@@ -12,6 +12,7 @@
 #include <QDoubleSpinBox>
 #include <QDialog>
 #include <QMessageBox>
+#include <QMenu>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSpinBox>
@@ -1426,6 +1427,67 @@ private slots:
         QVERIFY(w.isWindowModified());
     }
 
+    void pickList_data() { nativePreview_data(); }
+    void pickList()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        scene::Document doc("Layers",640,360,"#223345");
+        auto solid=[&](int id,QString name,QString color) {
+            return QJsonObject{{"name",name},{"id",id},{"origin","320 180 0"},{"size","224 140"},
+                {"color",color},{"solid",true},{"image","models/util/solidlayer.json"}};
+        };
+        doc.appendLayer(solid(1,"天空 & 云层","0.2 0.4 0.7"),{});
+        auto moving=solid(2,"星光","0.9 0.7 0.3");
+        moving.insert("origin",QJsonObject{{"script","export function update(v) {return v;}"},{"value","320 180 0"}});
+        doc.appendLayer(moving,{});
+        doc.appendLayer({{"name","标题组"},{"id",3},{"origin","320 180 0"}},{});
+        auto top=solid(4,"前景","0.4 0.75 0.75");
+        top.insert("parent",3);
+        top.insert("origin","0 0 0");
+        doc.appendLayer(top,{});
+        auto locked=solid(5,"不可选","0 1 0");
+        locked.insert("locktransforms",true);
+        doc.appendLayer(locked,{});
+        auto hidden=solid(6,"不显示","1 1 1");
+        hidden.insert("visible",false);
+        doc.appendLayer(hidden,{});
+        const auto source=dir.filePath("scene.pkg");
+        doc.save(source);
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1120,720);
+        w.show();
+        w.open(source);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *c=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        QVERIFY(c && !w.image().isNull());
+        const auto where=c->mapFromScene(300,170);
+        QTest::mouseClick(c->viewport(),Qt::LeftButton,Qt::NoModifier,where);
+        QTRY_VERIFY(c->selection() && c->selection()->id==4);
+        QCoreApplication::processEvents();
+        QCOMPARE(c->sceneLayout().hits({300,170}).candidates.size(),4);
+        QTest::mouseClick(c->viewport(),Qt::LeftButton,Qt::ShiftModifier,c->mapFromScene(300,170));
+        auto *menu=w.findChild<QMenu *>("pickList");
+        QVERIFY(menu && menu->isVisible());
+        QVERIFY2(menu->actions().size()==4,qPrintable(menu->actions().constFirst()->text()));
+        QCOMPARE(menu->actions().at(0)->data().toInt(),4);
+        QVERIFY(menu->actions().at(0)->isChecked());
+        QCOMPARE(menu->actions().at(1)->data().toInt(),3);
+        QVERIFY(menu->actions().at(1)->text().contains("仅边界"));
+        QVERIFY(menu->actions().at(2)->text().contains("脚本初值"));
+        auto *other=menu->actions().last();
+        QCOMPARE(other->data().toInt(),1);
+        menu->setActiveAction(other);
+        capture(*menu,"picking-"+layout+"-"+theme);
+        QTest::keyClick(menu,Qt::Key_Return);
+        QTRY_VERIFY(c->selection() && c->selection()->id==1);
+        QCOMPARE(c->group.size(),1);
+        QVERIFY(!w.isWindowModified());
+    }
+
     void liveAdjustments_data() { nativePreview_data(); }
     void liveAdjustments()
     {
@@ -1473,6 +1535,15 @@ private slots:
         w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
         QVERIFY(view->editing() && !view->direct());
         auto tag=view->target().token;
+        QTest::mouseClick(view,Qt::LeftButton,Qt::ShiftModifier,view->rect().center());
+        auto *hits=w.findChild<QMenu *>("pickList");
+        QVERIFY(hits && hits->isVisible());
+        QCOMPARE(hits->actions().first()->data().toInt(),1);
+        hits->setActiveAction(hits->actions().first());
+        QTest::keyClick(hits,Qt::Key_Return);
+        QTRY_VERIFY(ready());
+        QCOMPARE(view->target().token,tag);
+        QVERIFY(!w.isWindowModified());
         bool sent=false;
         QTimer::singleShot(80,&w,[&] {
             auto *d=w.findChild<QDialog *>("propertyDialog");

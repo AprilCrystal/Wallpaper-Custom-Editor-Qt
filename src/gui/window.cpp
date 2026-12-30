@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "window.h"
 #include "canvas.h"
+#include "pickmenu.h"
 #include "inspector.h"
 #include "assetdialog.h"
 #include "projectiondialog.h"
@@ -279,15 +280,31 @@ Window::Window(QString style, QString mode)
         scheduleAdjustment(750); // Watchdog in case focus leaves before key release.
     };
     liveSurface->nudgeEnd=[this] { if (effectChanges.isEmpty()) adjustmentTimer.start(155); };
+    canvas->listHits=liveSurface->listHits=[this](QPointF point,QPoint global) {
+        if (m_busy || stopping || liveSurface->adjusting || (nativeMode && !liveSurface->editing())) return;
+        const auto &layout=canvas->sceneLayout();
+        const auto hits=nativeMode ? layout.hits(point,liveSurface->currentFrame(),&liveDefaults) : layout.hits(point);
+        const quint64 ticket=serial;
+        showPickMenu(this,global,layout,hits,selected,[this,ticket](LivePick hit) {
+            if (ticket!=serial || m_busy || stopping || liveSurface->adjusting ||
+                (nativeMode && !liveSurface->editing()) || !hit.id || !canvas->sceneLayout().index.contains(*hit.id)) return;
+            canvas->group.clear();
+            pickLayers(hit.id,false);
+            if (nativeMode && hit.id==selected) liveSurface->setHitOffset(hit.offset);
+            if (hit.boundsOnly) status->setText(tr("按图层边界选中    此处没有可确认的像素"));
+            else if (hit.matched) status->setText(tr("按原生帧定位    选框为点击时位置"));
+            else if (hit.projected) status->setText(tr("按工程投影选中    变换写入基础属性"));
+        });
+    };
     liveSurface->pick = [this](QPointF point,bool toggle) {
-        auto hit=canvas->sceneLayout().pickLive(point,liveSurface->currentFrame());
-        if (!toggle && !hit.matched) hit.id=canvas->sceneLayout().selectedGroup(hit.id,selected);
+        auto hit=canvas->sceneLayout().hits(point,liveSurface->currentFrame(),&liveDefaults).primary;
+        if (!toggle && !hit.matched && !hit.projected) hit.id=canvas->sceneLayout().selectedGroup(hit.id,selected);
         pickLayers(hit.id,toggle);
-        if (hit.matched && hit.id==selected) {
+        if ((hit.matched || hit.projected) && hit.id==selected) {
             liveSurface->setHitOffset(hit.offset);
-            status->setText(tr("按原生帧定位    选框为点击时位置，变换写入基础属性"));
-        } else if (selected && canvas->selection() &&
-                   canvas->selection()->object.value("origin").toObject().contains("script")) {
+            status->setText(hit.matched ? tr("按原生帧定位    选框为点击时位置，变换写入基础属性") :
+                                          tr("按工程投影定位    变换写入基础属性"));
+        } else if (selected && canvas->selection() && canvas->selection()->moving) {
             status->setText(tr("按文档位置选中    此图层的位置由脚本控制"));
         }
     };
@@ -901,8 +918,14 @@ void Window::startNative(const QString &player)
         try { worker->player.start(*worker->doc, player, size, {}, true); }
         catch (const pkg::Error &e) { error = QString::fromUtf8(e.what()); }
         const auto target = worker->player.target();
-        QMetaObject::invokeMethod(this, [this, ticket, error, target] {
+        Layout defaults;
+        if (error.isEmpty()) {
+            try { defaults=projectDefaults(*worker->doc,worker->renderer->assetRoot).layout; }
+            catch (const pkg::Error &) {} // A failed optional projection must not stop playback.
+        }
+        QMetaObject::invokeMethod(this, [this, ticket, error, target, defaults] {
             if (ticket != serial) return;
+            liveDefaults=defaults;
             if (!error.isEmpty()) { resumeView.reset(); stopNative(error); return; }
             try {
                 // Restore into the final content area, not the temporary loading layout.
@@ -1016,7 +1039,7 @@ void Window::nativeStatus()
     if (!aligned) text = tr("正在对齐原生画面…");
     else if (editing) text = canvas->selection() && canvas->selection()->locked
                 ? tr("图层已锁定    图层菜单或 Ctrl+Shift+L 解锁")
-                : tr("方柄缩放    圆柄旋转    Ctrl+点击多选    右键平移");
+                : tr("方柄缩放    圆柄旋转    Ctrl+点击多选    Shift+点击选层    右键平移");
     else if (liveSurface->direct())
         text = liveSurface->state().value("wheel").toBool()
              ? tr("拖动壁纸    Ctrl+滚轮缩放    右键平移    F6 编辑")
@@ -1101,6 +1124,7 @@ void Window::stopNative(const QString &reason)
             liveSurface->setProperty("nativeAligned", false);
             canvas->show();
             liveFrame = {};
+            liveDefaults={};
             stopping = nativeMode = false;
             busyBar->hide();
             panel->widget()->setEnabled(true);
@@ -1724,7 +1748,12 @@ void Window::changeControls(Command command)
             }
         } catch (const pkg::Error &e) { error=QString::fromUtf8(e.what()); }
         const auto controls=worker->doc->controls(),info=worker->doc->status();
-        QMetaObject::invokeMethod(this,[this,playing,ticket,error,sent,controls,info] {
+        Layout defaults;
+        if (sent) {
+            try { defaults=projectDefaults(*worker->doc,worker->renderer->assetRoot).layout; }
+            catch (const pkg::Error &) {}
+        }
+        QMetaObject::invokeMethod(this,[this,playing,ticket,error,sent,controls,info,defaults] {
             projectControls=controls;
             history=info;
             exclusive=m_busy=false;
@@ -1732,6 +1761,7 @@ void Window::changeControls(Command command)
             updateActions();
             if (ticket!=serial) return;
             if (!error.isEmpty()) { status->setText(tr("属性未应用    ")+error); return; }
+            if (sent) liveDefaults=defaults;
             if (playing && !sent) {
                 resumeView=liveSurface->viewport();
                 pendingEdit=[](scene::Document &){};
@@ -2386,7 +2416,7 @@ void Window::apply(Reply reply)
     canvas->setAccessibleDescription(m_title + "  " + dim);
     responsive();
     if (selected && composite) {
-        status->setText(tr("Ctrl+点击多选    方向键微调    右键平移    Ctrl+滚轮缩放"));
+        status->setText(tr("Ctrl+点击多选    Shift+点击选层    方向键微调    右键平移    Ctrl+滚轮缩放"));
         if (!reply.path.isEmpty() || !reply.thumbnails.isEmpty()) {
             auto *item = layerItems.value(*selected);
             const auto thumb = reply.thumbnails.value(*selected);

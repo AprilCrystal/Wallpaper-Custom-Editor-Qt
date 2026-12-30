@@ -111,6 +111,7 @@ private:
     std::atomic<int> completed{0};
     Preview m_preview;
     Preview liveFrame;
+    Layout liveDefaults;
     QSize sceneExtent;
     LiveSurface *liveSurface;
     QPushButton *nativeToggle;
