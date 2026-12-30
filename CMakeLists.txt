@@ -113,7 +113,7 @@ target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
 target_link_libraries(wpe_scene PRIVATE wpe_texture)
-add_library(wpe_preview STATIC src/project/movie.cpp src/project/wallpaper.cpp src/preview/preview.cpp src/preview/media.cpp src/preview/projection.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/preview/mask.cpp src/native/preview.cpp src/native/shaderdiagnostics.cpp src/native/watch.cpp src/native/seek.cpp src/native/spectrum.cpp)
+add_library(wpe_preview STATIC src/project/movie.cpp src/project/wallpaper.cpp src/project/web.cpp src/preview/preview.cpp src/preview/media.cpp src/preview/projection.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/preview/mask.cpp src/native/preview.cpp src/native/shaderdiagnostics.cpp src/native/watch.cpp src/native/seek.cpp src/native/spectrum.cpp)
 target_link_libraries(wpe_preview PUBLIC wpe_scene wpe_texture PRIVATE wpe_syntax)
 if(WIN32)
     target_link_libraries(wpe_preview PRIVATE user32 dwmapi)

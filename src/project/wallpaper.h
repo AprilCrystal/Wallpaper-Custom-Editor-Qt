@@ -9,7 +9,17 @@ namespace wpe::project {
 // the Scene editor. It never changes a source file or a scene selection.
 class Wallpaper final {
 public:
-    explicit Wallpaper(const QString &input);
+    struct NewWeb { QString title; };
+    explicit Wallpaper(const QString &input,const QString &expected="video");
+    explicit Wallpaper(NewWeb create);
+    bool isWeb() const { return !current.source; }
+    QJsonObject webFiles() const;
+    QJsonObject webPage(const QString &path,int start=0,int length=65536) const;
+    QJsonObject webCheck() const;
+    void editWeb(const QString &path,const QString &expectedHash,int start,int length,const QString &text);
+    void addWeb(const QString &path,const QByteArray &bytes,const QString &replacing={});
+    void removeWeb(const QString &path,const QString &expectedHash);
+    void setEntry(const QString &path);
     Wallpaper(const Wallpaper &)=delete;
     Wallpaper &operator=(const Wallpaper &)=delete;
     QJsonObject status() const;
@@ -33,7 +43,7 @@ public:
 private:
     struct State {
         QByteArray descriptor;
-        QString coverError;
+        QString entry,coverError;
         QMap<QString,QByteArray> assets;
         Movie::Ptr source,video;
         Range selection;
@@ -44,7 +54,9 @@ private:
     QJsonObject publish(const QString &directory) const;
     void checkVideo() const;
 
-    QString originalDirectory,entry;
+    void requireWeb() const;
+    QString originalDirectory;
+    int omitted=0;
     State current;
     quint64 revision=0;
     QUndoStack history;

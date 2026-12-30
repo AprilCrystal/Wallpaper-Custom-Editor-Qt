@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "wallpaper.h"
+#include "web.h"
 #include "scene/jsonedit.h"
 #include "scene/properties.h"
 #include <QBuffer>
@@ -98,7 +99,7 @@ QByteArray forExport(QByteArray bytes,QStringList &removed)
     return bytes;
 }
 
-QByteArray fromMovie(const QString &name,const QString &file)
+QByteArray newDescriptor(const QString &name,const QString &file)
 {
     return QJsonDocument(QJsonObject{{"title",titleText(name)},{"type","video"},{"file",file},{"version",1},
                {"general",QJsonObject{{"properties",QJsonObject{
@@ -124,15 +125,16 @@ private:
     State alternate;
 };
 
-Wallpaper::Wallpaper(const QString &input)
+Wallpaper::Wallpaper(const QString &input,const QString &expected)
 {
     if (input.isEmpty() || input.contains(QChar::Null)) throw Error("Choose an MP4 or Video project.json");
     const QFileInfo info(input);
     if (!info.isDir() && input.endsWith(".mp4",Qt::CaseInsensitive)) {
-        entry=info.fileName();
-        pkg::checkRelativePaths({descriptor,entry});
+        if (expected=="web") throw Error("Choose a Web project.json");
+        current.entry=info.fileName();
+        pkg::checkRelativePaths({descriptor,current.entry});
         current.source=Movie::read(input);
-        current.descriptor=fromMovie(current.source->input.name,entry);
+        current.descriptor=newDescriptor(current.source->input.name,current.entry);
         history.resetClean();
     } else {
         if (!info.isDir() && info.fileName().compare(descriptor,Qt::CaseInsensitive))
@@ -143,16 +145,34 @@ Wallpaper::Wallpaper(const QString &input)
         if (originalDirectory.isEmpty() || root.isRoot()) throw Error("Invalid project directory");
         current.descriptor=load(info.isDir() ? root.filePath(descriptor) : info.absoluteFilePath(),MaxDescriptor);
         const auto meta=json::uniqueObject(current.descriptor,descriptor);
-        if (meta.value("type").toString().trimmed().compare("video",Qt::CaseInsensitive))
-            throw Error("Expected a Video wallpaper project");
+        const auto type=meta.value("type").toString().trimmed().toLower();
+        if ((type!="video" && type!="web") || (!expected.isEmpty() && expected!=type))
+            throw Error(expected=="video" ? "Expected a Video wallpaper project" :
+                        expected=="web" ? "Expected a Web wallpaper project" : "Expected a Video or Web wallpaper");
         const auto general=meta.value("general");
         const auto options=general.toObject().value("properties");
         if ((!general.isUndefined() && !general.isObject()) || (!options.isUndefined() && !options.isObject()))
             throw Error("Invalid general properties in wallpaper project");
-        entry=relative(meta.value("file"));
+        current.entry=relative(meta.value("file"));
         const auto cover=coverPath();
+        if (type=="web") {
+            auto library=web::load(root,current.entry);
+            current.assets=std::move(library.assets);
+            omitted=library.omitted;
+            if (!cover.isEmpty()) {
+                pkg::checkRelativePaths({descriptor,current.entry,cover});
+                const auto poster=current.assets.constFind(cover);
+                if (poster==current.assets.cend()) current.coverError="Missing preview image";
+                else if (poster->size()>MaxCover) current.coverError="Wallpaper cover exceeds 32 MiB";
+                else {
+                    try { decodeCover(poster.value(),cover); }
+                    catch (const Error &e) {current.coverError=QString::fromUtf8(e.what());}
+                }
+            }
+            return;
+        }
         if (!cover.isEmpty()) {
-            pkg::checkRelativePaths({descriptor,entry,cover});
+            pkg::checkRelativePaths({descriptor,current.entry,cover});
             auto path=root.absolutePath();
             for (const auto &part : cover.split('/')) {
                 path+='/'+part;
@@ -169,10 +189,115 @@ Wallpaper::Wallpaper(const QString &input)
                 catch (const Error &e) { current.coverError=QString::fromUtf8(e.what()); }
             }
         }
-        current.source=Movie::read(root.filePath(entry));
+        current.source=Movie::read(root.filePath(current.entry));
     }
     current.video=current.source;
     current.selection=current.source->full();
+}
+
+Wallpaper::Wallpaper(NewWeb create)
+{
+    current.entry="index.html";
+    current.descriptor=newDescriptor(titleText(create.title),current.entry);
+    setField(current.descriptor,{"type"},"web");
+    setField(current.descriptor,{"version"},0);
+    setField(current.descriptor,{"general","properties","schemecolor","value"},"0.11 0.18 0.27");
+    current.assets.insert("index.html",R"(<!doctype html>
+<html lang="zh">
+<head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="style.css">
+    <script src="main.js" defer></script>
+</head>
+<body></body>
+</html>
+)");
+    current.assets.insert("style.css",R"(body {
+    margin: 0;
+    background: #1c2e45;
+    overflow: hidden;
+}
+)");
+    current.assets.insert("main.js",R"(window.wallpaperPropertyListener = {
+    applyUserProperties(properties) {
+        if (properties.schemecolor) {
+            const rgb = properties.schemecolor.value.split(' ').map(x => Math.round(Number(x) * 255));
+            document.body.style.backgroundColor = 'rgb(' + rgb.join(',') + ')';
+        }
+    }
+};
+)");
+    history.resetClean();
+}
+
+void Wallpaper::requireWeb() const
+{
+    if (!isWeb()) throw Error("Open a Web wallpaper first");
+}
+
+QJsonObject Wallpaper::webFiles() const
+{
+    requireWeb();
+    auto result=web::files(current.assets);
+    result.insert("entry",current.entry);
+    result.insert("omitted",omitted);
+    result.insert("preview",coverPath());
+    return result;
+}
+
+QJsonObject Wallpaper::webPage(const QString &path,int start,int length) const
+{
+    requireWeb();
+    return web::page(current.assets,path,start,length);
+}
+
+void Wallpaper::editWeb(const QString &path,const QString &expectedHash,int start,int length,const QString &text)
+{
+    requireWeb();
+    if (web::language(path).isEmpty()) throw Error("Select a text resource");
+    const auto &bytes=web::asset(current.assets,path,expectedHash);
+    auto state=current;
+    state.assets.insert(path,web::edit(bytes,start,length,text));
+    commit(std::move(state),"Edit "+path);
+}
+
+void Wallpaper::addWeb(const QString &path,const QByteArray &bytes,const QString &replacing)
+{
+    requireWeb();
+    const auto name=web::checkedPath(path);
+    if (!replacing.isEmpty()) web::asset(current.assets,name,replacing);
+    else if (current.assets.contains(name)) throw Error("Web asset already exists");
+    auto state=current;
+    if (name==coverPath()) {
+        if (bytes.size()>MaxCover) throw Error("Wallpaper cover exceeds 32 MiB");
+        decodeCover(bytes,name);
+        state.coverError.clear();
+    }
+    state.assets.insert(name,bytes);
+    commit(std::move(state),"Import "+name);
+}
+
+void Wallpaper::removeWeb(const QString &path,const QString &expectedHash)
+{
+    requireWeb();
+    web::asset(current.assets,path,expectedHash);
+    if (path==current.entry || path==coverPath())
+        throw Error("Change the entry or remove the project cover before deleting this file");
+    auto state=current;
+    state.assets.remove(path);
+    commit(std::move(state),"Remove "+path);
+}
+
+void Wallpaper::setEntry(const QString &path)
+{
+    requireWeb();
+    if (web::language(path)!="html" || !current.assets.contains(path))
+        throw Error("Choose an HTML file in this project");
+    if (path==current.entry) return;
+    auto state=current;
+    state.entry=path;
+    setField(state.descriptor,{"file"},path);
+    commit(std::move(state),"Change Web entry");
 }
 
 QJsonObject Wallpaper::metadata() const { return json::object(current.descriptor,descriptor); }
@@ -199,13 +324,18 @@ QJsonObject Wallpaper::status() const
 {
     const auto meta=metadata();
     const auto path=coverPath();
-    QJsonObject result{{"type","video"},{"file",entry},{"preview",path},
+    QJsonObject result{{"type",isWeb() ? "web" : "video"},{"file",current.entry},{"preview",path},
                        {"title",meta.value("title").toString()},{"description",meta.value("description").toString()},
                        {"tags",meta.value("tags").toArray()},{"properties",controls()},
                        {"revision",qint64(revision)},{"dirty",dirty()},{"canUndo",history.canUndo()},
                        {"canRedo",history.canRedo()},{"undoCount",history.index()},
                        {"redoCount",history.count()-history.index()}};
     if (!current.coverError.isEmpty()) result.insert("previewError",current.coverError);
+    if (isWeb()) {
+        result.insert("resources",current.assets.size());
+        result.insert("omitted",omitted);
+        return result;
+    }
     const auto &clip=current.selection;
     result.insert("video",current.video->info());
     result.insert("source",current.source->info());
@@ -217,6 +347,7 @@ void Wallpaper::commit(State state,const QString &label)
 {
     if (state.descriptor==current.descriptor && state.source==current.source && state.video==current.video &&
         state.assets==current.assets && state.selection==current.selection) return;
+    if (isWeb()) web::validate(state.assets);
     if (state.descriptor!=current.descriptor) json::uniqueObject(state.descriptor,descriptor);
     history.push(new Edit(*this,std::move(state),label));
 }
@@ -266,9 +397,9 @@ void Wallpaper::replaceCover(const QString &path)
                       previous : "preview."+ext;
     if (previous!=target && state.assets.contains(target)) throw Error("Preview file already in use");
     state.coverError.clear();
-    state.assets.remove(previous);
+    if (!isWeb()) state.assets.remove(previous);
     state.assets.insert(target,bytes);
-    pkg::checkRelativePaths(state.assets.keys()+QStringList{descriptor,entry});
+    if (!isWeb()) pkg::checkRelativePaths(state.assets.keys()+QStringList{descriptor,current.entry});
     setField(state.descriptor,{"preview"},target);
     commit(std::move(state),"Replace preview image");
 }
@@ -277,7 +408,7 @@ void Wallpaper::removeCover()
 {
     auto state=current;
     state.coverError.clear();
-    state.assets.remove(coverPath());
+    if (!isWeb()) state.assets.remove(coverPath());
     setField(state.descriptor,{"preview"},QJsonValue::Undefined);
     commit(std::move(state),"Remove preview image");
 }
@@ -329,10 +460,12 @@ void Wallpaper::redo()
 QJsonObject Wallpaper::publish(const QString &directory) const
 {
     const auto coverName=coverPath();
+    if (!current.coverError.isEmpty()) throw Error(current.coverError);
     if (!coverName.isEmpty()) cover();
     QStringList removed;
     const auto normalized=forExport(current.descriptor,removed);
-    const auto names=current.assets.keys()+QStringList{descriptor,entry};
+    auto names=current.assets.keys()+QStringList{descriptor};
+    if (!isWeb()) names.append(current.entry);
     pkg::checkRelativePaths(names);
     pkg::publishDirectory(directory,originalDirectory,[&](const QDir &root) {
         auto ensureFolder=[&](const QString &file) {
@@ -344,11 +477,15 @@ QJsonObject Wallpaper::publish(const QString &directory) const
             ensureFolder(i.key());
             pkg::writeNewFile(root.filePath(i.key()),i.value());
         }
-        ensureFolder(entry);
-        pkg::writeNewStream(root.filePath(entry),[&](QIODevice &out){current.video->write(out);});
+        if (!isWeb()) {
+            ensureFolder(current.entry);
+            pkg::writeNewStream(root.filePath(current.entry),[&](QIODevice &out){current.video->write(out);});
+        }
         pkg::writeNewFile(root.filePath(descriptor),normalized);
     });
-    return {{"type","video"},{"file",entry},{"files",names.size()},
+    if (isWeb()) return {{"type","web"},{"file",current.entry},{"files",names.size()},{"omitted",omitted},
+                          {"detached",QJsonArray::fromStringList(removed)}};
+    return {{"type","video"},{"file",current.entry},{"files",names.size()},
             {"detached",QJsonArray::fromStringList(removed)},{"video",current.video->info()}};
 }
 

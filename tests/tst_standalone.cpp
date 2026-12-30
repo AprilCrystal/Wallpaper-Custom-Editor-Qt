@@ -177,6 +177,113 @@ private slots:
         QVERIFY(Wallpaper(outputs.filePath("fixed")).metadata()["general"].toObject()["properties"].isObject());
     }
 
+    void webProject()
+    {
+        QTemporaryDir tmp;
+        QDir root(tmp.filePath("工作副本"));
+        QVERIFY(root.mkpath("css"));
+        QVERIFY(root.mkpath("data"));
+        QVERIFY(root.mkpath(".local"));
+        const auto original=QByteArray(R"({"type":"web","title":"潮汐","file":"index.html",
+            "extra": [1.230E-4,{"script":"stay"}],"workshopid":"old"})");
+        const QByteArray css=QByteArray::fromHex("efbbbf")+QByteArray("/* 早晨 */\r\nbody { color: #abc; }\n/* λ */\r\n");
+        const auto script=QByteArray("window.start = 'Morning';\n");
+        pkg::writeNewFile(root.filePath("project.json"),original);
+        pkg::writeNewFile(root.filePath("index.html"),R"(<link href="css/main.css"><script src="run.js"></script>)");
+        pkg::writeNewFile(root.filePath("css/main.css"),css);
+        pkg::writeNewFile(root.filePath("run.js"),script);
+        pkg::writeNewFile(root.filePath("data/a.bin"),QByteArray::fromHex("00010203"));
+        pkg::writeNewFile(root.filePath(".local/ignore.js"),"private");
+        pkg::writeNewFile(root.filePath("ignore.pem"),"private");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,Wallpaper(root.path(),"video"));
+        Wallpaper w(root.path(),"web");
+        QVERIFY(w.isWeb());
+        QVERIFY(!w.dirty());
+        QCOMPARE(w.status()["omitted"],2);
+        QCOMPARE(w.webFiles()["files"].toArray().size(),4);
+        const auto page=w.webPage("css/main.css");
+        QCOMPARE(page["lineEnding"],"CRLF");
+        QVERIFY(page["bom"].toBool() && page["mixed"].toBool());
+        auto text=page["text"].toString();
+        QVERIFY(!text.contains('\r'));
+        const auto hash=page["sha256"].toString();
+        text.replace("#abc","#cba");
+        w.editWeb("css/main.css",hash,0,page["length"].toInt(),text);
+        QVERIFY(w.dirty());
+        const auto after=w.webFiles();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.editWeb("css/main.css",hash,0,0,"/* stale */"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.removeWeb("css/main.css",hash));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.setEntry("css/main.css"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.webPage("data/a.bin"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.addWeb("css/Main.css","another"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.addWeb("project.json","{}"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.addWeb("fold/../remote.js","a"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.addWeb(".keys/names.js","a"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.addWeb("dir/CON.js","a"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.replaceVideo("bad.mp4"));
+        QCOMPARE(w.webFiles(),after);
+        w.undo();
+        QVERIFY(!w.dirty());
+        QCOMPARE(w.webPage("css/main.css"),page);
+        w.redo();
+        w.update({{"title","Morning"}});
+        w.addWeb("页/开始.html","<!doctype html><title>Start</title>");
+        w.setEntry("页/开始.html");
+        QCOMPARE(w.status()["file"],"页/开始.html");
+        const auto landing=w.webPage("页/开始.html")["sha256"].toString();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.removeWeb("页/开始.html",landing));
+        w.undo();
+        w.removeWeb("页/开始.html",landing);
+        QCOMPARE(w.status()["resources"],4);
+        w.undo();
+        w.setEntry("页/开始.html");
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.saveAs(root.filePath("child")));
+        const auto saved=tmp.filePath("saved");
+        QCOMPARE(w.saveAs(saved)["files"],6);
+        Wallpaper result(saved,"web");
+        QCOMPARE(result.metadata()["title"],"Morning");
+        QVERIFY(!result.metadata().contains("workshopid"));
+        QVERIFY(read(saved+"/project.json").contains(R"("extra": [1.230E-4,{"script":"stay"}])"));
+        QCOMPARE(read(saved+"/css/main.css"),QByteArray(css).replace("#abc","#cba"));
+        QCOMPARE(read(saved+"/run.js"),script);
+        QCOMPARE(read(root.filePath("project.json")),original);
+        QCOMPARE(read(root.filePath("css/main.css")),css);
+        QVERIFY(!QFile::exists(saved+"/.local/ignore.js"));
+        QVERIFY(!QFile::exists(saved+"/ignore.pem"));
+        QCOMPARE(result.webPage("css/main.css")["text"],text);
+    }
+
+    void webPages()
+    {
+        Wallpaper w(Wallpaper::NewWeb{"新网页"});
+        QVERIFY(w.dirty());
+        QCOMPARE(w.status()["resources"],3);
+        QCOMPARE(w.status()["file"],"index.html");
+        const auto large=QByteArray(65535,'a')+QByteArray("🌙")+QByteArray(6100000,'b')+"\r\n";
+        w.addWeb("images/assets.js",large);
+        auto first=w.webPage("images/assets.js");
+        QCOMPARE(first["length"],65535);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.webPage("images/assets.js",65536,2));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.webPage("images/assets.js",65535,1));
+        const auto two=w.webPage("images/assets.js",65535,2);
+        QCOMPARE(two["text"],"🌙");
+        const auto hash=first["sha256"].toString();
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.editWeb("images/assets.js",hash,65535,1,"x"));
+        w.editWeb("images/assets.js",hash,65535,2,"🌕");
+        QCOMPARE(w.webPage("images/assets.js",65535,2)["text"],"🌕");
+        w.undo();
+        QCOMPARE(w.webPage("images/assets.js")["sha256"],hash);
+        w.redo();
+        w.addWeb("invalid.css",QByteArray::fromHex("fffe61"));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.webPage("invalid.css"));
+        QTemporaryDir tmp;
+        const auto target=tmp.filePath("saved");
+        w.saveAs(target);
+        QCOMPARE(read(target+"/images/assets.js"),QByteArray(large).replace("🌙","🌕"));
+        QCOMPARE(read(target+"/invalid.css"),QByteArray::fromHex("fffe61"));
+        QVERIFY(!w.dirty());
+    }
+
     void clip()
     {
         QTemporaryDir tmp;
