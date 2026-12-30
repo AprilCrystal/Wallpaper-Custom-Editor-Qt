@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "layout.h"
+#include "scene/blend.h"
 #include <QtMath>
 #include <cmath>
 
@@ -71,16 +72,19 @@ QJsonObject Pose::updated(const QJsonObject &obj, const QJsonObject &args) const
     if (args.contains("scaleY")) assign("scale", 1, args.value("scaleY").toDouble());
     if (args.contains("rotation")) assign("angles", 2, qDegreesToRadians(args.value("rotation").toDouble()));
     if (args.contains("opacity")) fields.insert("alpha", args.value("opacity"));
+    if (args.contains("blendMode")) fields.insert("colorBlendMode",args.value("blendMode"));
     for (const auto &key : {"visible", "text"})
         if (args.contains(key)) fields.insert(key, args.value(key));
     return fields;
 }
 
+int Layer::blendMode() const { return scene::blend::mode(object); }
+bool Layer::ignoresOpacity() const { return scene::blend::ignoresOpacity(blendMode()); }
+
 QPainter::CompositionMode Layer::composition() const
 {
-    // The same Qt approximation is used by the compositor and live drag proxy.
-    // Engine modes without a direct equivalent retain a static limitation note.
-    switch (plain(object.value("colorBlendMode")).toInt()) {
+    // Native modes with different endpoints or coverage use composite::draw.
+    switch (blendMode()) {
     case 1: return QPainter::CompositionMode_Darken;
     case 2: return QPainter::CompositionMode_Multiply;
     case 3: return QPainter::CompositionMode_ColorBurn;
@@ -116,8 +120,15 @@ QJsonObject Layer::state() const
     QJsonObject out{{"selected",true},{"id",id},{"x",pose.origin.x()},{"y",pose.origin.y()},
                     {"scaleX",pose.sx},{"scaleY",pose.sy},{"rotation",pose.rotation},
                     {"visible",pose.visible},{"opacity",pose.opacity},{"canvasX",c.x()},{"canvasY",c.y()},
-                    {"effectiveVisible",visible && opacity > 0}};
+                    {"effectiveVisible",drawn()}};
     out.insert("locked",locked);
+    if (scene::blend::surface(object)) {
+        const auto blendMode=scene::blend::mode(object);
+        out.insert("blendMode",blendMode);
+        out.insert("ignoresOpacity",ignoresOpacity());
+        out.insert("blendEditable",!locked && scene::blend::supported(blendMode));
+        out.insert("blendBound",object.value("colorBlendMode").isObject());
+    }
     if (plain(object.value("text")).isString()) out.insert("text", plain(object.value("text")));
     QJsonArray corners;
     for (const auto &pt : imageMatrix().map(QPolygonF(rect)).mid(0, 4))
@@ -202,10 +213,11 @@ void Layout::cacheImage(qint64 id, const QImage &image)
 
 bool Layer::hit(QPointF point) const
 {
-    if (proxy.isNull() || !visible || opacity <= 0 || rect.isEmpty()) return false;
+    if (proxy.isNull() || !drawn() || rect.isEmpty()) return false;
     bool ok;
     const auto p = imageMatrix().inverted(&ok).map(point);
     if (!ok || !rect.contains(p) || p.x() >= rect.right() || p.y() >= rect.bottom()) return false;
+    if (ignoresOpacity()) return true;
     const auto u = (p.x() - rect.x()) / rect.width(), v = (p.y() - rect.y()) / rect.height();
     if (!mask.isEmpty()) {
         const auto w = nativeSize.width(), h = nativeSize.height();

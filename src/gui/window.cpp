@@ -2858,9 +2858,6 @@ void Window::apply(Reply reply)
             else if (selected && !reply.layout.index.contains(*selected)) selected.reset();
             editor->reset();
         }
-        all->setIcon(QIcon(QPixmap::fromImage(reply.preview.pixels.scaled(156, 90, Qt::KeepAspectRatio,
-                                                                      Qt::SmoothTransformation))));
-        all->setIconSize({44, 26});
         populate(reply.nodes, reply.textures);
         for (QTreeWidgetItemIterator i(layers); *i; ++i) {
             const auto thumb = reply.thumbnails.value((*i)->data(0, Qt::UserRole).toLongLong());
@@ -2982,6 +2979,9 @@ void Window::apply(Reply reply)
     auto dim = QString("%1 × %2").arg(m_preview.pixels.width()).arg(m_preview.pixels.height());
     dimensions->setText(composite ? dim : codec + "    " + dim);
     if (composite) {
+        all->setIcon(QIcon(QPixmap::fromImage(m_preview.pixels.scaled(156,90,Qt::KeepAspectRatio,
+                                                                    Qt::SmoothTransformation))));
+        all->setIconSize({44,26});
         status->setText(QString("静态默认值    ·    已绘制 %1 层    ·    隐藏 %2 层")
                             .arg(meta.value("drawn").toInt()).arg(meta.value("hidden").toInt()));
         status->setToolTip(tr("静态合成未运行脚本、粒子和特效。按 F5 用 Wallpaper Engine 预览。"));

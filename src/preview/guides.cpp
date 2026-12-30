@@ -43,7 +43,7 @@ void Guides::prepare(const Layout &layout, scene::ObjectId selected, const QList
         const QRectF bounds = layer.imageMatrix().mapRect(layer.rect);
         if (chosen.contains(layer.id)) subject = subject.united(bounds);
         else if (moving.contains(layer.object.value("parent").toInteger(-1))) moving.insert(layer.id);
-        else if (!ancestors.contains(layer.id) && layer.visible && layer.opacity > 0 && !bounds.isEmpty() &&
+        else if (!ancestors.contains(layer.id) && layer.drawn() && !bounds.isEmpty() &&
                  bounds.intersects(QRectF(QPointF(),scene))) peers.append(bounds);
     }
 }

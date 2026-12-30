@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "inspector.h"
 #include "preview/layout.h"
+#include "scene/blend.h"
+#include <QComboBox>
 
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -20,6 +22,14 @@
 
 namespace wpe::gui {
 namespace {
+class BlendBox final : public QComboBox {
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if (hasFocus()) QComboBox::wheelEvent(event);
+        else event->ignore();
+    }
+};
+
 class LayerName final : public QLabel {
     void paintEvent(QPaintEvent *) override
     {
@@ -151,6 +161,29 @@ Inspector::Inspector(QWidget *parent) : QWidget(parent)
     m_opacity = number(5, tr("不透明度"), "layerOpacity", "opacity", 2, 1, " %", 100.);
     m_opacity->setRange(0, 100);
 
+    m_blendLabel=new QLabel(tr("混合模式"));
+    m_blend=new BlendBox;
+    m_blend->setObjectName("layerBlend");
+    m_blend->setAccessibleName(m_blendLabel->text());
+    m_blend->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    m_blend->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_blend->setMaxVisibleItems(14);
+    m_blend->setFocusPolicy(Qt::StrongFocus);
+    for (const auto &v : scene::blend::catalog()) {
+        const auto item=v.toObject();
+        const auto mode=item.value("mode").toInt();
+        m_blend->addItem(item.value("name").toString(),mode);
+        m_blend->setItemData(m_blend->count()-1,QString("colorBlendMode = %1").arg(mode),Qt::ToolTipRole);
+    }
+    m_blendLabel->setBuddy(m_blend);
+    grid->addWidget(m_blendLabel,6,0);
+    grid->addWidget(m_blend,6,1);
+    connect(m_blend,&QComboBox::activated,this,[this](int index){
+        if (index>=0) submit("blendMode",m_blend->itemData(index).toInt());
+    });
+
+    m_blendNote=hint(tr("此模式忽略不透明度。取消勾选“可见”可隐藏图层。"));
+    m_blendNote->setObjectName("blendNotice");
     m_style=new QPushButton(tr("图层样式…"));
     m_style->setObjectName("editLayerStyle");
     m_style->setToolTip(tr("调整图层样式    Ctrl+Alt+T"));
@@ -249,12 +282,25 @@ void Inspector::display(const Layer &layer, bool live)
     if (live && !changing) return;
 
     const auto &obj = layer.object;
+    const bool blends=scene::blend::surface(obj);
+    m_blendLabel->setVisible(blends);
+    m_blend->setVisible(blends);
+    m_blendNote->setVisible(blends && layer.ignoresOpacity());
+    if (blends) {
+        const auto mode=scene::blend::mode(obj);
+        const bool known=scene::blend::supported(mode);
+        m_blend->setPlaceholderText(mode<0 ? tr("保留原值") : tr("未知模式 %1").arg(mode));
+        m_blend->setCurrentIndex(m_blend->findData(mode));
+        m_blend->setEnabled(known && !layer.locked);
+        m_blend->setToolTip(known ? tr("图层与下方内容的混合方式。静态画布为近似结果，按 F5 查看原生效果。")
+                                  : tr("当前编号或绑定无法识别，保留工程中的原始值。"));
+    }
     const auto name = obj.value("name").toString().simplified();
     m_name->setText(name.isEmpty() ? tr("未命名图层") : name);
     m_name->setToolTip(m_name->text().toHtmlEscaped());
     m_number->setText(tr("ID %1").arg(m_id));
     bool bound = false;
-    for (auto key : {"origin", "scale", "angles", "alpha", "visible", "text"})
+    for (auto key : {"origin", "scale", "angles", "alpha", "visible", "text", "colorBlendMode"})
         bound |= obj.value(key).isObject();
     m_binding->setVisible(bound);
     const auto caption = plain(obj.value("text"));

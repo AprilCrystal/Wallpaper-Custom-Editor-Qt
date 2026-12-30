@@ -119,7 +119,7 @@ std::optional<LivePick> match(const Layer &layer,QPointF click,const QImage &fra
 
 bool foreground(const Layer &layer,QPointF local,QRgb pixel)
 {
-    if (layer.proxy.isNull() || layer.opacity<.98 || layer.composition()!=QPainter::CompositionMode_SourceOver)
+    if (layer.proxy.isNull() || layer.opacity<.98 || layer.blendMode()!=0)
         return false;
     const auto p=layer.imageMatrix().inverted().map(local)-layer.rect.topLeft();
     const int x=qBound(0,int(p.x()/layer.rect.width()*layer.proxy.width()),layer.proxy.width()-1);
@@ -147,7 +147,7 @@ HitList Layout::hits(QPointF point,const QImage &frame,const Layout *defaults) c
     for (auto it=layers.crbegin();it!=layers.crend();++it) {
         if (it->locked || it->rect.isEmpty() || !it->world.isInvertible()) continue;
         const auto &pose=defaults && defaults->index.contains(it->id) ? defaults->at(it->id) : *it;
-        if (!pose.visible || pose.opacity<=0) continue;
+        if (!pose.drawn()) continue;
         LivePick hit{it->id,{}};
         if (it->moving && !frame.isNull()) {
             if (budget<=0) result.limited=true;

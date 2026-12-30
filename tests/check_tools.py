@@ -304,6 +304,7 @@ def authoring_requests(work):
         fragment="uniform sampler2D g_Texture0; void main(){gl_FragColor=texSample2D(g_Texture0,vec2(0.5,0.5));}")])
     return {
         "close_before_create": request("scene_close"),
+        "blend_modes": request("canvas_blend_modes"),
         "templates": request("effect_list", root="authoring/assets"),
         "reject_no_doc": request("image_import", path="scene.png"),
         "fresh": request("scene_new", **fresh),
@@ -496,6 +497,15 @@ def authoring_requests(work):
         "control_saved": request("scene_status"),
         "control_reopened": request("scene_open",input="with-properties"),
         "same_defaults": request("scene_controls"),
+        "blend_new": request("scene_new",discard=True,**fresh),
+        "blend_image": request("image_import",path="scene.png"),
+        "blend_after": request("canvas_blend",mode=21),
+        "reject_blend_unknown": request("canvas_blend",id=1,mode=33),
+        "reject_blend_fraction": request("canvas_blend",id=1,mode=3.5),
+        "blend_undo": request("scene_undo"),
+        "blend_default": request("canvas_state"),
+        "blend_redo": request("scene_redo"),
+        "blend_result": request("canvas_state"),
         "design_new": request("scene_new",discard=True,**fresh),
         "design_shape": request("solid_create",width=48,height=48,color="#ff0000"),
         "audio_initial": request("audio_list",id=1),
@@ -725,6 +735,10 @@ def check_authoring(results, png_hash):
     assert results["empty_controls"]["controls"] == {}
     assert results["empty_tex"] == results["removed_tex"] == {"entries": []}
     assert results["empty_render"]["rgbaSha256"] == hashlib.sha256(bytes.fromhex("2468acff") * 64 * 48).hexdigest()
+    assert [entry["mode"] for entry in results["blend_modes"]["modes"]] == list(range(33))
+    assert results["blend_after"] == results["blend_result"]
+    assert results["blend_result"]["blendMode"] == 21 and results["blend_result"]["blendEditable"]
+    assert results["blend_default"]["blendMode"] == 0 and not results["blend_default"]["blendBound"]
     added = results["added_image"]
     assert (added["id"], added["name"], added["width"], added["height"]) == (1, "导入图层", 4, 4)
     assert results["more_images"]["name"] == "scene"
@@ -994,7 +1008,7 @@ def check_wallpaper(rows, work, png_digest):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 166
+    assert len(advertised) == len(tools) == 168
     for name, tool in tools.items():
         if name.startswith(("recovery_", "recent_")):
             assert tool["inputSchema"]["properties"]["type"] == {

@@ -27,6 +27,9 @@ struct Layer {
     QSize nativeSize;
     QByteArray mask;
     QPointF anchor() const { return world.map(QPointF()); }
+    int blendMode() const;
+    bool ignoresOpacity() const;
+    bool drawn() const { return visible && (opacity>0 || ignoresOpacity()); }
     QTransform imageMatrix() const;
     QPainter::CompositionMode composition() const;
     QPointF localDelta(QPointF canvasDelta) const;

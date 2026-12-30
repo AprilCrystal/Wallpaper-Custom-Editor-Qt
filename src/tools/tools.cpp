@@ -2,6 +2,7 @@
 #include "tools.h"
 #include "project/web.h"
 #include "scene/properties.h"
+#include "scene/blend.h"
 #include "scene/scripts.h"
 #include "scene/timeline.h"
 #include "scene/watchpoints.h"
@@ -417,6 +418,9 @@ QJsonArray definitions(bool mcp)
     add("canvas_transform", "Set any local x,y (Y up), scale factors or counterclockwise rotation in degrees in one undo step.",
         {{"id",layer},{"x",real},{"y",real},{"scaleX",real},{"scaleY",real},{"rotation",real}});
     add("canvas_visible", "Change local visibility.", {{"id",layer},{"visible",boolean}}, {"visible"});
+    add("canvas_blend_modes","List numeric layer blend modes and localized names. Independent of material and effect parameters.");
+    add("canvas_blend","Set an image or text layer blend mode, retaining the binding. Reload an active Edit preview.",
+        {{"id",layer},{"mode",QJsonObject{{"type","integer"},{"minimum",0},{"maximum",scene::blend::last}}}},{"mode"});
     add("canvas_opacity", "Change local opacity from 0 to 1.",
         {{"id",layer},{"opacity",QJsonObject{{"type","number"},{"minimum",0},{"maximum",1}}}}, {"opacity"});
     add("canvas_text", "Edit the text default and keep bindings.", {{"id",layer},{"text",str}}, {"text"});
@@ -740,6 +744,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto key=args.value("key").toString();
     const auto recType=args.value("type").toString("scene");
     auto &store=recType=="video" ? m_videoRecovery : recType=="web" ? m_webRecovery : m_recovery;
+    if (name=="canvas_blend_modes") return {{"modes",scene::blend::catalog()}};
     if (name=="recovery_configure") {
         // Validate the output parent, even when a read-only source root
         // happens to contain a state directory created by a different tool.
@@ -1434,6 +1439,14 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             return id ? layout.at(*id).state() : QJsonObject{{"selected",false}};
         }
         if (!id) throw Error("Select a layer first or specify id");
+        if (name=="canvas_blend") {
+            if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
+            const auto previous=m_doc->editStamp();
+            const auto state=editLayer(*m_doc,*id,{{"blendMode",args.value("mode")}});
+            if (args.contains("id")) select(id);
+            if (m_surface && previous!=m_doc->editStamp()) refresh();
+            return state;
+        }
         if (name == "canvas_align") return alignment(*id,args,args.value("scale").toDouble(1)).json();
         auto fields = args;
         if (name == "canvas_drag" && m_guides.snap) {

@@ -22,6 +22,7 @@
 #include <QAction>
 #include <QProcess>
 #include "preview/media.h"
+#include "preview/blend.h"
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QDialog>
@@ -3549,6 +3550,158 @@ export function update(value) {
         QTRY_VERIFY_WITH_TIMEOUT(complete,30000);
         QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
         QVERIFY(w.windowTitle().contains("*"));
+    }
+
+    void layerBlend_data() { nativePreview_data(); }
+    void layerBlend()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+
+        scene::Document doc("远山",960,540,"#162b46");
+        QImage img(960,540,QImage::Format_RGBA8888);
+        {
+            QPainter painter(&img);
+            QLinearGradient sky(0,0,0,540);
+            sky.setColorAt(0,QColor("#324470"));
+            sky.setColorAt(.58,QColor("#de967f"));
+            sky.setColorAt(1,QColor("#ffda97"));
+            painter.fillRect(img.rect(),sky);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor("#fff3ce"));
+            painter.drawEllipse(QPoint(646,235),61,61);
+            const QColor ridges[]{"#9b667b","#674e70","#384160","#202d49","#162338"};
+            for (int i=0;i<5;++i) {
+                QPolygonF ridge{{0,540}};
+                for (int x=0;x<=960;x+=6)
+                    ridge << QPointF(x,268+44*i+40*std::sin(.008*x+3*i)+19*std::cos(.026*x+i)
+                                         +6*std::cos(.082*x+2*i)+3*std::sin(.19*x));
+                ridge << QPointF(960,540);
+                painter.setBrush(ridges[i]);
+                painter.drawPolygon(ridge);
+            }
+        }
+        QVERIFY(img.save(dir.filePath("ridges.png")));
+        scene::importImage(doc,dir.filePath("ridges.png"),"远山与落日");
+        {
+            QPainter painter(&img);
+            QRadialGradient haze(QPointF(646,235),520);
+            haze.setColorAt(0,QColor("#ffe5ac"));
+            haze.setColorAt(.5,QColor("#b76c57"));
+            haze.setColorAt(1,QColor("#223455"));
+            painter.fillRect(img.rect(),haze);
+        }
+        QVERIFY(img.save(dir.filePath("haze.png")));
+        scene::importImage(doc,dir.filePath("haze.png"),"暖色渐变");
+        doc.exportProject(dir.filePath("ridges"),"packed","远山");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.show();
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        w.open(dir.filePath("ridges/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        QVERIFY(tree && tree->topLevelItemCount()==2);
+        tree->setCurrentItem(tree->topLevelItem(1));
+        auto *box=w.findChild<QComboBox *>("layerBlend");
+        auto *hint=w.findChild<QLabel *>("blendNotice");
+        auto ready=[&](int mode){
+            return box && box->isVisible() && box->isEnabled() && box->currentData().toInt()==mode && !w.busy();
+        };
+        QTRY_VERIFY(ready(0) && hint && !hint->isVisible());
+        QCOMPARE(box->count(),33);
+        auto *whole=w.findChild<QPushButton *>("all");
+        QVERIFY(whole && !whole->icon().isNull());
+        auto sceneIcon=[&]{return whole->icon().pixmap(QSize(44,26)).toImage();};
+        const auto initial=sceneIcon();
+        auto choose=[&](int mode) {
+            box->setCurrentIndex(box->findData(mode));
+            emit box->activated(box->currentIndex());
+        };
+        choose(12);
+        QTRY_VERIFY(ready(12) && w.isWindowModified() && act("undo")->isEnabled());
+        const auto soft=sceneIcon();
+        QVERIFY(soft!=initial);
+        if (layout=="studio") capture(w,"layer-blend-"+layout+"-"+theme);
+        choose(10);
+        QTRY_VERIFY(ready(10) && hint->isVisible());
+        QVERIFY(soft!=sceneIcon());
+        if (layout=="classic") capture(w,"layer-blend-"+layout+"-"+theme);
+        act("undo")->trigger();
+        QTRY_VERIFY(ready(12) && !hint->isVisible());
+        QCOMPARE(sceneIcon(),soft);
+        act("undo")->trigger();
+        QTRY_VERIFY(ready(0) && !w.isWindowModified());
+        act("redo")->trigger();
+        QTRY_VERIFY(ready(12));
+        act("undo")->trigger();
+        QTRY_VERIFY(ready(0) && !w.isWindowModified());
+        w.close();
+    }
+
+    void blendCoverage()
+    {
+        QImage raw(8,8,QImage::Format_RGBA8888);
+        raw.fill(QColor(80,224,16,0));
+        QImage surface(32,32,QImage::Format_ARGB32_Premultiplied);
+        const auto base=qRgb(180,20,100);
+        const auto low=qRgb(80,20,16);
+        Layer l;
+        l.object={{"image","models/demo.json"},{"colorBlendMode",5}};
+        l.rect=QRectF(-4,-4,8,8);
+        l.world=QTransform::fromScale(1,-1)*QTransform::fromTranslate(16,16);
+        l.opacity=0;
+        l.proxy=raw;
+        QVERIFY(l.hit({16,16}));
+        QVERIFY(!l.hit({12,20}));
+        QVERIFY(l.state().value("effectiveVisible").toBool());
+        for (int angle : {0,45,90}) {
+            surface.fill(base);
+            QTransform view;
+            view.translate(12,14);
+            view.rotate(angle);
+            view.scale(2,2);
+            view.translate(-16,-16);
+            QVERIFY(composite::draw(surface,l,view,l.rect,raw));
+            QCOMPARE(surface.pixel(12,14),low);
+            QCOMPARE(surface.pixel(1,1),base);
+            if (angle==45) QCOMPARE(surface.pixel(4,6),base);
+        }
+        l.visible=false;
+        QVERIFY(!l.drawn() && !l.hit({16,16}));
+        l.visible=true;
+        l.object["colorBlendMode"]=10;
+        surface.fill(base);
+        QVERIFY(composite::draw(surface,l,QTransform::fromTranslate(-17,-17),l.rect,raw));
+        QCOMPARE(surface.pixel(0,0),qRgb(180,224,100));
+        QCOMPARE(surface.pixel(3,3),base);
+        l.object["colorBlendMode"]=21;
+        QVERIFY(!l.drawn() && !l.hit({16,16}));
+        l.opacity=.5;
+        QVERIFY(l.drawn() && !l.hit({16,16}));
+        raw.fill(QColor(80,224,16,128));
+        surface.fill(Qt::transparent);
+        QVERIFY(composite::draw(surface,l,{},l.rect,raw));
+        QCOMPARE(surface.pixel(16,16),qRgba(20,56,4,64));
+        surface.fill(Qt::transparent);
+        l.proxy=raw;
+        Layout layout;
+        layout.layers={l};
+        layout.size=surface.size();
+        QPainter p(&surface);
+        QVERIFY(composite::drag(p,layout,QRectF(14,14,5,5)));
+        p.end();
+        QCOMPARE(surface.pixel(16,16),qRgba(20,56,4,64));
+        QCOMPARE(surface.pixel(13,13),0u);
+        QCOMPARE(surface.pixel(19,19),0u);
     }
 
     void staticBlendAndLibrary()

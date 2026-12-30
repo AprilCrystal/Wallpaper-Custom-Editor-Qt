@@ -6,6 +6,7 @@
 #include <functional>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -37,6 +38,8 @@ private:
     QScrollArea *m_scroll;
     QLabel *m_name, *m_number, *m_anchor, *m_binding;
     QCheckBox *m_visible;
+    QLabel *m_blendLabel, *m_blendNote;
+    QComboBox *m_blend;
     PropertyBox *m_x, *m_y, *m_scaleX, *m_scaleY, *m_rotation, *m_opacity;
     QWidget *m_caption;
     QPlainTextEdit *m_text;

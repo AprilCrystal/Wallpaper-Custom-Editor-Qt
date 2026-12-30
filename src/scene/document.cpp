@@ -2,6 +2,7 @@
 #include "document.h"
 #include "authoring.h"
 #include "audio.h"
+#include "blend.h"
 #include "properties.h"
 
 #include <QFileInfo>
@@ -572,6 +573,11 @@ void Document::applyFields(const QMap<qint64,QJsonObject> &changes,bool designEd
             } else if (key == "alpha") {
                 if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1)
                     throw Error("Expected opacity in [0, 1]");
+            } else if (key=="colorBlendMode") {
+                if (!blend::surface(expected)) throw Error("Select an image or text layer");
+                if (!blend::supported(value.toInt(-1))) throw Error("Unknown layer blend mode");
+                if (!blend::supported(blend::mode(expected))) throw Error("Cannot rewrite an unknown layer blend mode");
+                if (property.isUndefined() && value.toInt()==0) continue;
             } else if ((key=="zoom" || key=="fov") && expected.value("camera")=="default") {
                 if (!value.isDouble() || (key=="zoom" ? value.toDouble()<0.01 || value.toDouble()>100 :
                                           value.toDouble()<1 || value.toDouble()>179))

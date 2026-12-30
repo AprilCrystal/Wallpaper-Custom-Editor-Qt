@@ -77,7 +77,7 @@ with os.add_dll_directory(str(root)):
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",
-                    "canvas_selection", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
+                    "canvas_selection", "canvas_blend", "canvas_blend_modes", "canvas_nudge", "canvas_view", "canvas_hits", "effect_batch",
                     "script_list", "script_targets", "script_get", "script_edit", "script_check", "script_find",
                     "script_complete", "script_templates", "script_watchpoints", "script_watch", "native_spectrum", "audio_list", "audio_bind",
                     "wallpaper_open", "wallpaper_status", "wallpaper_update", "wallpaper_cover", "wallpaper_replace",
@@ -151,7 +151,7 @@ with os.add_dll_directory(str(root)):
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer", "blockBrokenParticles",
-                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "audioEditor", "audioInput", "programEditor", "rigEditor", "rigBuilder", "directVideo", "directWeb", "wallpaperRecovery", "recovery", "refreshEffectProxies",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "audioEditor", "audioInput", "layerBlend", "blendCoverage", "programEditor", "rigEditor", "rigBuilder", "directVideo", "directWeb", "wallpaperRecovery", "recovery", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

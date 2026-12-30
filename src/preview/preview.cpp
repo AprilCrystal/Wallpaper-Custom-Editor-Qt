@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
 #include "projection.h"
+#include "blend.h"
+#include "scene/blend.h"
 #include "scene/components.h"
 #include "scene/assets.h"
 #include "scene/typography.h"
@@ -320,8 +322,6 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
     if (projection.isEmpty()) issue(issues, -1, "default-projection");
     output.fill(value(general.value("clearenabled")).toBool()
                     ? color(general.value("clearcolor"), {}) : QColor(Qt::transparent));
-    QPainter painter(&output);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
     layout.background = output.pixel(0, 0);
     const auto scaling = QTransform::fromScale(double(size.width()) / canvas.width(),
                                               double(size.height()) / canvas.height());
@@ -336,7 +336,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
         try {
             const auto angle = vector(obj.value("angles"));
             if (angle.x() || angle.y()) issue(issues, id, "3d-rotation");
-            if (!state.visible || !state.opacity) {
+            if (!state.drawn()) {
                 ++hidden;
                 continue;
             }
@@ -368,14 +368,12 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                 layout.cacheImage(id, p.pixels);
                 if (isText) layout.layers[layout.index.value(id)].rect=target;
             }
-            painter.setWorldTransform(state.imageMatrix() * scaling);
             if (!state.imageMatrix().mapRect(target).intersects(QRectF(QPointF(),canvas)))
                 issue(issues,id,"off-canvas");
-            if (plain(obj.value("colorBlendMode")).toInt() && state.composition()==QPainter::CompositionMode_SourceOver)
+            if (!scene::blend::supported(state.blendMode()))
                 issue(issues,id,"blend-fallback");
-            painter.setCompositionMode(state.composition());
-            painter.setOpacity(state.opacity);
-            painter.drawImage(target, p.pixels);
+            if (!composite::draw(output,state,scaling,target,p.pixels))
+                throw pkg::Error("Cannot allocate static blend surface");
             ++drawn;
             solids += solid;
             texts += isText;
@@ -386,7 +384,6 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
             if (!special) ++failed;
         }
     }
-    painter.end();
     if (interactive) { layout.includeGroupBounds(); *interactive = std::move(layout); }
     return {std::move(output).convertToFormat(QImage::Format_RGBA8888),
             {{"width", canvas.width()}, {"height", canvas.height()}, {"drawn", drawn},

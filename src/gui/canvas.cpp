@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "canvas.h"
+#include "preview/blend.h"
 #include <QGraphicsPixmapItem>
 #include <QPainter>
 #include <QWheelEvent>
@@ -326,22 +327,12 @@ void Canvas::drawBackground(QPainter *p, const QRectF &)
 void Canvas::drawForeground(QPainter *p, const QRectF &)
 {
     if (!m_item->isVisible()) {
-        // Draw each cached layer through its current hierarchy, including children
-        // of a dragged group. The worker replaces this with the native render.
-        p->save();
-        const auto view = p->worldTransform();
-        const QRectF frame(QPointF(), current.size);
-        p->setClipRect(frame);
-        p->fillRect(frame, QColor::fromRgba(current.background));
-        p->setRenderHint(QPainter::SmoothPixmapTransform);
-        for (const auto &layer : std::as_const(current.layers)) {
-            if (!layer.visible || layer.opacity <= 0 || layer.proxy.isNull()) continue;
-            p->setWorldTransform(layer.imageMatrix() * view);
-            p->setCompositionMode(layer.composition());
-            p->setOpacity(layer.opacity);
-            p->drawImage(layer.rect, layer.proxy);
+        if (!composite::drag(*p,current,viewport()->rect())) {
+            p->save();
+            p->resetTransform();
+            p->drawText(viewport()->rect(),Qt::AlignCenter,tr("内存不足，无法绘制拖动预览"));
+            p->restore();
         }
-        p->restore();
     }
     p->save();
     p->resetTransform();
