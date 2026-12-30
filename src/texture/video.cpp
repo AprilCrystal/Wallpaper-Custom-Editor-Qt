@@ -33,12 +33,18 @@ void configure(QProcess &process)
     process.setStandardErrorFile(QProcess::nullDevice());
 }
 
-QStringList inputArgs(const QString &file,int timeMs)
+QStringList movieInput(int timeMs)
 {
     QStringList args{"-nostdin", "-v", "error", "-max_alloc", "268435456",
                      "-protocol_whitelist", "file,pipe", "-f", "mov",
                      "-enable_drefs", "0", "-use_absolute_path", "0", "-threads", "2", "-noautorotate"};
     if (timeMs) args << "-ss" << QString::number(timeMs / 1000.0, 'f', 3);
+    return args;
+}
+
+QStringList inputArgs(const QString &file,int timeMs)
+{
+    auto args=movieInput(timeMs);
     // Uppercase V excludes attached album art.
     args << "-i" << file << "-map" << "0:V:0" << "-an" << "-sn" << "-dn"
          << "-frames:v" << "1" << "-threads" << "1";
@@ -78,6 +84,72 @@ QImage decode(const QString &file,QSize size,int timeMs)
     return image;
 }
 } // namespace
+
+QImage movieFrame(const QString &localSnapshot,QSize size,int timeMs)
+{
+    if (timeMs<0) throw pkg::Error("Negative video time");
+    return decode(localSnapshot,size,timeMs);
+}
+
+void exportMovie(const QString &localSnapshot,const QString &output,int start,int end,
+                 int audioTrack,bool encode,const std::function<bool(int)> &progress)
+{
+    if (start<0 || end<=start || audioTrack< -2 || (!encode && start!=0))
+        throw pkg::Error("Invalid MP4 export range");
+    const int length=end-start;
+    auto seconds=[](int ms){return QString::number(ms/1000.0,'f',3);};
+    auto args=movieInput(start);
+    args << "-n" << "-progress" << "pipe:1" << "-nostats" << "-xerror" << "-i" << localSnapshot;
+    if (encode) args << "-t" << seconds(length);
+    args << "-map" << "0:V:0";
+    if (audioTrack== -1) args << "-an";
+    else if (audioTrack== -2) args << "-map" << "0:a?";
+    else args << "-map" << QString("0:a:%1").arg(audioTrack);
+    args << "-sn" << "-dn" << "-map_chapters" << "-1" << "-map_metadata" << "-1";
+    if (encode) {
+        args << "-c:v" << "libx264" << "-preset" << "veryfast" << "-crf" << "17"
+             << "-pix_fmt" << "yuv420p" << "-fps_mode" << "passthrough" << "-threads:v" << "3";
+        if (audioTrack!= -1) args << "-c:a" << "aac" << "-b:a" << "192k" << "-threads:a" << "1";
+    } else {
+        args << "-c" << "copy"; // muting or selecting a track over the complete duration
+    }
+    args << "-movflags" << "+faststart" << "-f" << "mp4" << output;
+    if (progress && !progress(0)) throw pkg::Error("Video export cancelled");
+    QProcess process;
+    configure(process);
+    process.start(helperPath(),args,QIODevice::ReadOnly);
+    if (!process.waitForStarted(5000)) throw pkg::Error("Cannot start FFmpeg for MP4 export");
+    QElapsedTimer idle;
+    idle.start();
+    int percent=0;
+    qint64 latest=0;
+    auto abort=[&](const QString &message){
+        if (process.state()!=QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(5000);
+        }
+        throw pkg::Error(message);
+    };
+    while (process.state()!=QProcess::NotRunning) {
+        process.waitForReadyRead(150);
+        while (process.canReadLine()) {
+            auto line=process.readLine(4096);
+            if (!line.startsWith("out_time_us=")) continue;
+            const auto us=line.sliced(12).trimmed().toLongLong();
+            if (us>latest) {
+                latest=us;
+                percent=int(qMin<qint64>(99,us/10/length));
+                idle.restart();
+            }
+        }
+        if (progress && !progress(percent)) abort("Video export cancelled");
+        if (idle.elapsed()>120000) abort("MP4 encoder stopped reporting progress");
+        if (QFileInfo(output).size()>MaxMovie) abort("Edited MP4 exceeds the 1 GiB limit");
+    }
+    if (process.exitStatus()!=QProcess::NormalExit || process.exitCode()!=0 || QFileInfo(output).size()<24)
+        throw pkg::Error("Cannot export MP4. Verify the selected interval, file and available disk space.");
+    if (progress && !progress(100)) throw pkg::Error("Video export cancelled");
+}
 
 QSize inspectMovie(const QString &file)
 {
