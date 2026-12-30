@@ -161,7 +161,7 @@ QString diagnostic(const QJsonObject &v)
     static const QHash<QString, QString> words{
         {"effects", "静态画布仅显示底图，按 F5 查看原生效果"}, {"effect-carrier", "跳过承载特效的纯色层"},
         {"glyph-fallback", "所选字体缺少部分字形，静态预览尝试使用系统后备字体"},
-        {"system-font", "以系统字体近似绘制文本"}, {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "静态画布不播放粒子，按 F5 查看"},
+        {"system-font", "以系统字体近似绘制文本"}, {"puppet", "静态画布仅显示底图，Ctrl+F11 编辑网格，F5 查看原生变形"}, {"text", "文本尚未绘制"}, {"particle", "静态画布不播放粒子，按 F5 查看"},
         {"engine-layer", "引擎合成层没有独立底图，按 F5 查看"}, {"instanced", "仅预览单个实例"},
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
         {"extra-passes", "仅使用第一张基础贴图"}, {"camera", "未模拟相机运动"},

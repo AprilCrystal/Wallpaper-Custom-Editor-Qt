@@ -221,6 +221,10 @@ AssetChoice showAssets(QWidget *parent, const QJsonObject &report, const QString
     if (!particles.isEmpty() && !particles.value("ready").toBool())
         note(QString("粒子依赖    图层 %1    %2    %3").arg(particles.value("id").toInteger())
              .arg(particles.value("reason").toString(),particles.value("path").toString()));
+    const auto rigs=report.value("rigCheck").toObject();
+    if (!rigs.isEmpty() && !rigs.value("ready").toBool())
+        note(QString("骨骼依赖    图层 %1    %2    %3").arg(rigs.value("id").toInteger())
+             .arg(rigs.value("reason").toString(),rigs.value("path").toString()));
     totals.clear();
     for (auto key : {"mouse", "cursorPosition", "cursorOrigin", "audio", "audioBars", "particle", "effect"})
         totals.append(title(key) + " " + QString::number(counts.value(key).toInteger()));

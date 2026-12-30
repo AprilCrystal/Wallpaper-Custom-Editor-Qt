@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "assets.h"
 #include "effects.h"
+#include "rig.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -436,6 +437,17 @@ QJsonArray AssetCatalog::gaps(const QJsonObject &report) const
 
 QJsonObject AssetCatalog::particleCheck(ObjectId id)
 {
+    return dependencyCheck(id,Dependency::Particle);
+}
+
+QJsonObject AssetCatalog::rigCheck(ObjectId id)
+{
+    return dependencyCheck(id,Dependency::Rig);
+}
+
+QJsonObject AssetCatalog::dependencyCheck(ObjectId id,Dependency kind)
+{
+    const bool puppet=kind==Dependency::Rig;
     // Check exactly the package index the player will receive. A loose project
     // may also contain unrelated files that are NOT in wpe-package.json.
     QHash<QString,qint64> entries;
@@ -447,6 +459,7 @@ QJsonObject AssetCatalog::particleCheck(ObjectId id)
     auto status=[&](bool ok) {
         QJsonObject result{{"ready",ok},{"instances",instances},{"systems",systems},
                            {"materials",materials},{"textures",textures.size()}};
+        if (puppet) result.insert("models",result.take("systems"));
         if (!ok) {
             result.insert("id",owner);
             result.insert("path",problem);
@@ -455,7 +468,7 @@ QJsonObject AssetCatalog::particleCheck(ObjectId id)
         return result;
     };
     auto check=[&](bool ok,const QString &message) {
-        if (!ok) throw Error(message);
+        if (!ok) throw Error(puppet ? QString(message).replace("粒子","骨骼") : message);
     };
     auto texture=[&](const QJsonValue &ref) {
         if (ref.isNull()) return;
@@ -465,7 +478,7 @@ QJsonObject AssetCatalog::particleCheck(ObjectId id)
         problem=key;
         check(!name.isEmpty() && validPath(key),"粒子纹理路径无效");
         if (name.startsWith("_rt_") || textures.contains(key)) return;
-        if (entries.contains(key)) check(entries.value(key)>0,"粒子纹理为空");
+        if (entries.contains(key)) check(entries.value(key)>(puppet ? 24 : 0),"粒子纹理为空或已截断");
         else {
             const auto local=external(root,key);
             check(!local.isEmpty() && QFileInfo(local).size()>0,root.isEmpty() ?
@@ -524,6 +537,23 @@ QJsonObject AssetCatalog::particleCheck(ObjectId id)
     try {
         for (const auto &v : layers) {
             const auto layer=v.toObject();
+            if (puppet) {
+                // Only validate the model format WPE writes. Newer third-party
+                // formats outside this namespace stay playable by the engine.
+                const auto image=fileValue(layer.value("image"));
+                if (!image.startsWith("models/wpe_rigs/",Qt::CaseInsensitive)) continue;
+                owner=layer.value("id").toInteger(-1);
+                problem=image;
+                ++instances;
+                const auto draft=rig::Draft::open(doc,owner,root);
+                check(!draft.external,"包内未收录骨骼模型");
+                if (!verified.contains(image)) {
+                    ++systems;
+                    verified.insert(image);
+                }
+                visit(visit,draft.model.material,true);
+                continue;
+            }
             const auto asset=layer.value("particle");
             if (asset.isUndefined() || asset.isNull()) continue;
             ++instances;
@@ -540,6 +570,14 @@ QJsonObject AssetCatalog::particleCheck(ObjectId id)
 void AssetCatalog::requireNativeParticles()
 {
     const auto result=particleCheck();
+    if (!result.value("ready").toBool())
+        throw Error(QString("图层 %1    %2    %3").arg(result.value("id").toInteger())
+                    .arg(result.value("reason").toString(),result.value("path").toString()));
+}
+
+void AssetCatalog::requireNativeRigs()
+{
+    const auto result=rigCheck();
     if (!result.value("ready").toBool())
         throw Error(QString("图层 %1    %2    %3").arg(result.value("id").toInteger())
                     .arg(result.value("reason").toString(),result.value("path").toString()));
@@ -562,6 +600,7 @@ QJsonObject AssetCatalog::check(ObjectId id)
     }
     report.insert("missingAssets",targets);
     report.insert("particleCheck",particleCheck(id));
+    report.insert("rigCheck",rigCheck(id));
     return report;
 }
 

@@ -250,6 +250,8 @@ def corpus(api, source, assets):
         new = entries(packed)
         stats["assetsPreserved"] += unchanged(path, packed, scene, ranges, new_files)
         api("scene_open", input=output)
+        preflight = api("asset_check", root=str(assets))["rigCheck"]
+        require(preflight["ready"] and preflight["instances"] == len(saved), f"private rig graph: {preflight}")
         for oid, (after, binary, desc) in saved.items():
             require(new[after["file"]] == binary, "modified unrelated MDL bytes")
             model = new[after["image"]]

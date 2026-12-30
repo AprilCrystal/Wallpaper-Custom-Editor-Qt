@@ -376,7 +376,9 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
     // Missing particle JSON has caused a real player crash. Resolve only the
     // indexed snapshot and the assets adjacent to the selected executable.
     const auto assets=QFileInfo(path).dir().filePath("assets");
-    scene::AssetCatalog(doc,QFileInfo(assets).isDir() ? assets : QString()).requireNativeParticles();
+    scene::AssetCatalog catalog(doc,QFileInfo(assets).isDir() ? assets : QString());
+    catalog.requireNativeParticles();
+    catalog.requireNativeRigs();
     const auto pid = runningPlayer(path);
     if (!pid) {
         const auto other=checkPlayer(path).value("alternative").toString();

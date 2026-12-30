@@ -1,6 +1,6 @@
-# WPE Tools 0.16.2 · CLI 和 MCP
+# WPE Tools 0.17.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **125 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **131 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -166,6 +166,26 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 | `session` | 每行接收一个 `{"name":"scene_status","arguments":{}}` 形式的请求，返回带 `result` 或 `error` 的 JSON。出错仍可继续 |
 | `mcp` | 启动 stdio 服务，标准输出仅发送 JSON-RPC，断开即结束会话 |
 
+## 编辑已有骨骼动画
+
+选中图层，按 `Ctrl+F11` 打开骨骼与网格。也可在一个 CLI 会话或 MCP 连接里先用 `rig_list` 找到图层，再从 `rig_get` 读取动作和播放实例。下例假设图层 ID 为 10，动作 ID 为 45，有两根骨骼，末帧至少是 12。将这些编号换成所选模型的实际值。帧号、骨骼和顶点从 0 开始。旋转单位为度，位移以模型坐标表示，子骨骼位置相对于父骨骼。
+
+```json
+[
+  {"name":"rig_get","arguments":{"id":10}},
+  {"name":"rig_preview","arguments":{"id":10,"bone":1,"weights":true,"output":"weights.png"}},
+  {"name":"rig_edit","arguments":{"id":10,"steps":[
+    {"op":"weights","index":0,"influences":[{"bone":0,"weight":0.8},{"bone":1,"weight":0.2}]},
+    {"op":"frame","clip":45,"bone":1,"frame":12,"angle":15},
+    {"op":"tween","clip":45,"bone":1,"frame":0,"end":12,"easing":"smooth"}
+  ]}},
+  {"name":"rig_preview","arguments":{"id":10,"clip":45,"frame":6,"output":"middle.png"}},
+  {"name":"scene_save","arguments":{"output":"posed.pkg"}}
+]
+```
+
+预览单次姿态或笔划时把同一组 `steps` 传给读取工具。多个实例、脚本、裁剪与物理响应须在可信场景按 F5 验证。修改模型会写入独立资源，`asset_check.rigCheck` 检查 WPE 生成的引用和材质。参阅[编辑步骤及原生验证边界](puppet.md)。
+
 ## 属性时间轴
 
 | 工具 | 参数 | 操作 |
@@ -239,6 +259,17 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 ## 工具清单
 
 参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+
+### 骨骼与变形网格（6 个）
+
+| 工具名 | 参数 | 用途 |
+| --- | --- | --- |
+| `rig_list` | root? | 查看带骨骼模型和纯网格的图层，单列当前无法编辑的模型 |
+| `rig_get` | id、root?、steps? | 读取绑定矩阵、模型摘要、动作、播放实例和签名 |
+| `rig_pose` | id、root?、steps?、clip?、frame? | 读取某一帧的骨骼局部变换及关节位置，省略动作时查看绑定姿态 |
+| `rig_mesh` | id、root?、steps?、clip?、frame?、start?、triangleStart?、limit? | 分页列出顶点、UV、权重与变形后的位置。两个分页起点独立使用，每页上限 2048 |
+| `rig_preview` | id、root?、steps?、clip?、frame?、bone?、vertex?、weights?、wire?、texture?、joints?、theme?、zoom?、panX?、panY?、width?、height?、output?、metadataOnly? | 静态网格、骨骼与权重图。theme 可选 dark 或 light，默认 800 × 600 |
+| `rig_edit` | id、root?、steps、expected?、validateOnly? | 对所选图层应用 1–4096 个步骤。传入签名可防止覆盖已经改变的模型，整批撤销或重做 |
 
 ### 音频响应（3 个）
 

@@ -119,7 +119,7 @@ QByteArray effectTexture(const QImage &pixels, bool normalMap)
     return encodeTexture(pixels,true,normalMap);
 }
 
-qint64 nextObjectId(const Document &doc)
+ObjectId availableObjectId(const Document &doc)
 {
     // Layer, effect and pass IDs share a namespace. Include nested components
     // in documents produced by other editors too.
@@ -134,9 +134,15 @@ qint64 nextObjectId(const Document &doc)
         }
     };
     visit(visit, doc.get({}, "/objects"));
-    if (largest >= std::numeric_limits<int>::max() - 1024)
-        throw pkg::Error("Scene IDs exhausted");
+    if (largest >= std::numeric_limits<int>::max() - 1024) return {};
     return largest + 1;
+}
+
+qint64 nextObjectId(const Document &doc)
+{
+    auto id=availableObjectId(doc);
+    if (!id) throw pkg::Error("Scene IDs exhausted");
+    return *id;
 }
 
 QString replacementTarget(Document &doc,qint64 id)

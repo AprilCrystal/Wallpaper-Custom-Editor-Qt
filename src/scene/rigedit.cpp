@@ -249,7 +249,7 @@ private:
         if (op=="attach") {
             fields(s,{"clip","name"});
             const auto &c=m.clip(index(s,"clip"));
-            require(d.instances.size()<4096 && d.nextId<=2147483647,"Animation ID limit reached");
+            require(d.instances.size()<4096 && d.nextId>0 && d.nextId<=2147483647,"Animation ID limit reached");
             d.instances.append(Obj{{"id",d.nextId++},{"name",s.contains("name") ? title(s) : c.name},
                 {"animation",c.id},{"rate",1},{"blend",1},{"visible",true},{"additive",false},
                 {"blendin",false},{"blendout",false},{"blendtime",0.5}});

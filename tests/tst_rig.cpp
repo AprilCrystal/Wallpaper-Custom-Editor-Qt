@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "rigfixture.h"
 #include "scene/rig.h"
+#include "scene/assets.h"
+#include "scene/authoring.h"
 #include <QtTest>
 #include <QtEndian>
 
@@ -164,6 +166,35 @@ private slots:
         const QJsonArray same{QJsonObject{{"op","vertex"},{"index",2},{"x",32}}};
         QVERIFY(!edit(doc,10,{},same).value("changed").toBool());
         QCOMPARE(doc.revision(),revision);
+    }
+
+    void nativePreflight()
+    {
+        scene::Document doc("Mesh",64,64,"#000000");
+        rigfixture::append(doc);
+        scene::AssetCatalog catalog(doc);
+        // Preserve the native player's ability to handle other MDL versions.
+        QCOMPARE(catalog.rigCheck()["instances"].toInt(),0);
+        edit(doc,10,{},{QJsonObject{{"op","vertex"},{"index",2},{"x",24}}});
+        const auto bad=catalog.check()["rigCheck"].toObject();
+        QVERIFY(!bad["ready"].toBool());
+        QCOMPARE(bad["id"].toInteger(),10);
+        QCOMPARE(bad["path"].toString(),"materials/body.tex");
+        QVERIFY_EXCEPTION_THROWN(catalog.requireNativeRigs(),pkg::Error);
+        QVERIFY(catalog.rigCheck(11)["ready"].toBool());
+        QImage pixels(64,64,QImage::Format_RGBA8888);
+        pixels.fill(Qt::white);
+        doc.appendAsset("materials/body.tex",scene::effectTexture(pixels,false));
+        catalog.requireNativeRigs();
+        QCOMPARE(catalog.rigCheck()["models"].toInt(),1);
+        doc.appendLayer({{"id",2147483646},{"image","models/body.json"}},{});
+        // Exhausted IDs prevent attaching another instance, not inspection.
+        catalog.requireNativeRigs();
+        QVERIFY_EXCEPTION_THROWN(edit(doc,10,{},{QJsonObject{{"op","attach"},{"clip",45}}}),pkg::Error);
+        doc.appendLayer({{"id",12},{"image","models/wpe_rigs/bad.json"}},
+                        {{"models/wpe_rigs/bad.json",R"({"puppet":"models/wpe_rigs/missing.mdl"})"}});
+        QCOMPARE(catalog.rigCheck()["id"].toInteger(),12);
+        QVERIFY_EXCEPTION_THROWN(catalog.requireNativeRigs(),pkg::Error);
     }
 
     void boundedRead()

@@ -61,7 +61,7 @@ Draft Draft::open(Document &doc,qint64 id,const QString &root)
 {
     Draft out;
     out.id=id;
-    out.nextId=nextObjectId(doc);
+    out.nextId=availableObjectId(doc).value_or(-1);
     out.locked=doc.locked(id);
     const auto layer=doc.get(id,"").toObject();
     out.image=plain(layer.value("image"));

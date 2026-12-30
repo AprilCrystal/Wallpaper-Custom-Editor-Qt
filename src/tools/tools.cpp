@@ -372,7 +372,7 @@ QJsonArray definitions(bool mcp)
     add("canvas_text", "Edit the text default and keep bindings.", {{"id",layer},{"text",str}}, {"text"});
     add("media_replace","Use a new local picture, MP4 or Video descriptor for one selected image layer. Keep its ID, effects and transforms.",
         {{"id",id},{"path",file}},{"id","path"});
-    add("asset_check","Inspect references and group missing dependencies by path, including affected layers and locks. particleCheck reports the first unsafe particle, material or texture link. Check a manual engine root before restoration.",
+    add("asset_check","Inspect references and group missing dependencies by path, including affected layers and locks. particleCheck and rigCheck report the first unsafe particle or private puppet model, material or texture link. Check a manual engine root before restoration.",
         {{"id",id},{"root",file}});
     add("asset_restore","Supply one unresolved dependency at its declared path for all referring layers. No overwrites. Use asset_check first.",
         {{"target",file},{"path",file},{"root",file}},{"target","path","root"});

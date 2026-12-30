@@ -16,10 +16,14 @@ public:
     QJsonObject check(ObjectId id = {});
     QJsonObject particleCheck(ObjectId id = {});
     void requireNativeParticles();
+    QJsonObject rigCheck(ObjectId id = {});
+    void requireNativeRigs();
     QJsonArray gaps(const QJsonObject &report) const;
     QJsonObject extract(qint64 id, const QString &newDirectory);
 
 private:
+    enum class Dependency { Particle, Rig };
+    QJsonObject dependencyCheck(ObjectId id,Dependency kind);
     Document &doc;
     QString root;
 };
