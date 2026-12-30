@@ -22,7 +22,8 @@ void assign(QJsonObject &object, const QString &key, QJsonValue value)
 }
 
 struct Pass {
-    QJsonObject values, ranges, combos, options;
+    QJsonObject values, ranges, combos, options, bindings;
+    QString definitionName;
     QMap<int,QJsonObject> masks;
 
     void inspect(const QByteArray &shader)
@@ -77,6 +78,7 @@ struct Pass {
         auto read=[&](const QString &name){return doc.assets().readEntry(name,1024*1024);};
         try {
             auto definition=QJsonDocument::fromJson(read(effect.value("file").toString())).object();
+            definitionName=definition.value("name").toString();
             auto file=definition.value("passes").toArray().at(index).toObject().value("material").toString();
             auto material=QJsonDocument::fromJson(read(file)).object().value("passes").toArray().at(0).toObject();
             const auto shader="shaders/"+material.value("shader").toString();
@@ -86,6 +88,9 @@ struct Pass {
         } catch (const Error &) { /* Existing overrides remain editable without shader metadata. */ }
         const auto constants=pass.value("constantshadervalues").toObject();
         for (auto it=constants.begin(); it!=constants.end(); ++it) {
+            const auto wrapper=it.value().toObject();
+            if (wrapper.contains("script")) bindings.insert(it.key(),"script");
+            else if (wrapper.contains("user")) bindings.insert(it.key(),"user");
             const auto v=plain(it.value());
             if (v.isDouble() || v.isString()) values.insert(it.key(),v);
             else values.remove(it.key());
@@ -108,7 +113,7 @@ struct Pass {
     {
         QJsonArray list;
         for (const auto &mask : masks) list.append(mask);
-        return {{"parameters",values},{"ranges",ranges},{"options",options},{"combos",combos},{"masks",list}};
+        return {{"bindings",bindings},{"parameters",values},{"ranges",ranges},{"options",options},{"combos",combos},{"masks",list}};
     }
 
     void update(QJsonObject &pass, const QJsonObject &args) const
@@ -159,8 +164,13 @@ QJsonObject effectStack(const Document &doc, qint64 id)
     for (const auto &v : layer.value("effects").toArray()) {
         const auto e=v.toObject();
         QJsonArray passes;
-        for (int i=0; i<e.value("passes").toArray().size(); ++i) passes.append(Pass(doc,e,i).describe());
-        result.append(QJsonObject{{"file",e.value("file")},{"name",e.value("name")},{"id",e.value("id")},
+        QString definitionName;
+        for (int i=0; i<e.value("passes").toArray().size(); ++i) {
+            const Pass pass(doc,e,i);
+            if (!i) definitionName=pass.definitionName;
+            passes.append(pass.describe());
+        }
+        result.append(QJsonObject{{"definitionName",definitionName},{"file",e.value("file")},{"name",e.value("name")},{"id",e.value("id")},
                                   {"visible",plain(e.value("visible")).toBool(true)},{"index",result.size()},{"passes",passes}});
     }
     QJsonArray textures;

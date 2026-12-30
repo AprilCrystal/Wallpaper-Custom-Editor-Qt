@@ -20,6 +20,11 @@ namespace {
 QString label(QString key)
 {
     static const QMap<QString,QString> names{
+        {"ui_browse_properties_scheme_color","颜色 RGB"},{"圆圈起点/终点角度","起止角度"},
+        {"blend","混合"},{"blendangle","混合角度"},{"blendoffset","混合偏移"},{"blendscale","混合缩放"},
+        {"NUMBLENDTEXTURES","混合数量"},{"TRANSFORMREPEAT","边界处理"},{"TRANSFORMUV","变换 UV"},
+        {"WRITEALPHA","写入透明度"},{"ui_editor_properties_clip","裁切"},{"ui_editor_properties_repeat","平铺"},
+        {"ui_editor_properties_clamp_uvs","限制 UV"},{"消除锯齿模糊","边缘模糊"},
         {"Bar Color","颜色 RGB"},{"Bar Count","条数"},{"Bar Spacing","间距"},{"Lower/Upper Bar Bounds","上下限"},
         {"ui_editor_properties_opacity","不透明度"},{"Anti-alias blurring","边缘模糊"},{"Circle Start/End Angles","起止角度"},
         {"SHAPE","排列"},{"RESOLUTION","频段"},{"TRANSPARENCY","透明方式"},{"ANTIALIAS","抗锯齿"},
@@ -45,7 +50,7 @@ void row(QVBoxLayout *box,const QString &key,QWidget *input)
 {
     auto *line=new QHBoxLayout;
     auto *title=new QLabel;
-    title->setFixedWidth(78);
+    title->setFixedWidth(94);
     title->setTextFormat(Qt::PlainText);
     title->setText(title->fontMetrics().elidedText(label(key),Qt::ElideRight,title->width()));
     title->setToolTip(key.toHtmlEscaped());
@@ -176,6 +181,8 @@ void EffectPanel::display(const QJsonObject &stack)
         const auto e=entry.toObject();
         const auto file=e.value("file").toString();
         auto title=e.value("name").toString();
+        const auto definition=e.value("definitionName").toString();
+        if (title.isEmpty() && !definition.startsWith("ui_")) title=definition;
         if (title.isEmpty()) title=label(file.section('/',-2,-2));
         auto *line=new QListWidgetItem(QString("%1    %2%3").arg(effects->count()+1,2,10,QChar('0'))
                                      .arg(title,e.value("visible").toBool() ? "" : "  (关)"),effects);
@@ -196,7 +203,7 @@ void EffectPanel::display(const QJsonObject &stack)
 void EffectPanel::edit(const QString &op, QJsonObject args)
 {
     args.insert("index",effects->currentRow());
-    if (op=="effect_update" || op=="effect_mask") args.insert("pass",passes->currentIndex());
+    if (op=="effect_update" || op=="effect_mask" || op=="paint_mask") args.insert("pass",passes->currentIndex());
     submit(op,args);
 }
 
@@ -229,7 +236,19 @@ void EffectPanel::fields(QVBoxLayout *box, const QJsonObject &params, bool parti
         const auto range=pass.value("ranges").toObject().value(key).toArray();
         if (range.size()==2)
             input->setToolTip(QString("%1 – %2").arg(range.at(0).toDouble()).arg(range.at(1).toDouble()));
-        row(box,key,input);
+        const auto binding=pass.value("bindings").toObject().value(key).toString();
+        auto caption=key;
+        if (!particle && current().value("file")=="effects/blend/effect.json" && key.startsWith("multiply")) {
+            const int slot=key=="multiply" ? 1 : key.mid(8).toInt();
+            if (slot>0) caption=QString("权重 %1").arg(slot);
+        }
+        if (!particle && !binding.isEmpty()) {
+            const auto kind=binding=="script" ? QString("脚本") : QString("属性");
+            caption+=" · "+kind;
+            input->setToolTip(QString("%1 由%2控制。这里的值为绑定基础值，播放时可被覆盖。").arg(key,kind));
+        }
+        row(box,caption,input);
+        if (caption!=key) input->setAccessibleName(caption+" ("+key+")");
         connect(input,&QLineEdit::returnPressed,this,[=,this]{
             QJsonValue v=input->text().simplified();
             if (before.isDouble()) {
@@ -263,13 +282,48 @@ void EffectPanel::showPass()
         auto *hint=new QLabel(data.contains("id") ? "此图层尚无效果" : "请先选择图层");
         box->addWidget(hint);
     }
+    auto *sources=choice();
+    sources->setObjectName("inputTextures");
+    sources->setAccessibleName("图层底图和当前通道输入");
+    for (const auto &v : data.value("sources").toArray()) {
+        const auto source=v.toObject();
+        const int index=source.value("effect").toInt(), slot=source.value("slot").toInt();
+        if (index>=0 && (index!=effects->currentRow() || source.value("pass").toInt()!=passes->currentIndex())) continue;
+        if (!source.contains("codec")) continue;
+        const auto entry=source.value("entry").toString();
+        const auto kind=source.value("codec")=="MP4" ? "视频" : "贴图";
+        const auto full=entry.section('/',-1).chopped(4);
+        const auto name=full.size()>7 ? QString("…")+full.right(6) : full;
+        sources->addItem(QString("%1%2  %3").arg(index<0 ? QString("底图") : QString("槽%1").arg(slot),kind,name),entry);
+        sources->setItemData(sources->count()-1,entry,Qt::ToolTipRole);
+    }
+    if (sources->count()) {
+        const auto updateHint=[sources] {sources->setToolTip(sources->currentData().toString().toHtmlEscaped());};
+        connect(sources,&QComboBox::currentIndexChanged,sources,updateHint);
+        updateHint();
+        auto *inputs=new QHBoxLayout;
+        inputs->addWidget(sources,1);
+        auto *view=new QPushButton("查看");
+        view->setObjectName("browseInput");
+        view->setToolTip("在 TEX 侧栏查看所选输入，视频可按毫秒取帧");
+        connect(view,&QPushButton::clicked,this,[this,sources] {
+            if (browseTexture) browseTexture(sources->currentData().toString());
+        });
+        inputs->addWidget(view);
+        box->addLayout(inputs);
+        if (!pass.value("bindings").toObject().isEmpty()) {
+            auto *note=new QLabel("绑定参数显示基础值，播放时由脚本或用户属性控制。");
+            note->setWordWrap(true);
+            box->addWidget(note);
+        }
+    } else delete sources;
     fields(box,pass.value("parameters").toObject(),false);
     const auto choices=pass.value("options").toObject();
     for (auto it=choices.begin(); it!=choices.end(); ++it) {
         auto *combo=choice();
         const auto key=it.key();
         const auto options=it.value().toObject();
-        for (auto opt=options.begin();opt!=options.end();++opt) combo->addItem(opt.key(),opt.value().toInt());
+        for (auto opt=options.begin();opt!=options.end();++opt) combo->addItem(label(opt.key()),opt.value().toInt());
         combo->setCurrentIndex(combo->findData(pass.value("combos").toObject().value(key).toInt()));
         combo->setToolTip(combo->currentText());
         connect(combo,&QComboBox::activated,this,[=,this]{
@@ -299,12 +353,22 @@ void EffectPanel::showPass()
             if (i==0) edit("effect_mask",{{"slot",slot},{"clear",true}});
             else edit("effect_mask",{{"slot",slot},{"texture",selector->currentData().toString()}});
         });
-        auto *button=new QPushButton("导入遮罩…");
+        auto *actions=new QHBoxLayout;
+        if (mask.value("mode")=="flowmask" || mask.value("mode")=="opacitymask") {
+            auto *paint=new QPushButton("绘制遮罩…");
+            paint->setObjectName("paintMask_"+QString::number(slot));
+            paint->setAccessibleName(title->text()+" 绘制遮罩");
+            connect(paint,&QPushButton::clicked,this,[this,slot]{edit("paint_mask",{{"slot",slot}});});
+            actions->addWidget(paint,1);
+        }
+        auto *button=new QPushButton("导入…");
+        button->setToolTip("导入遮罩");
         connect(button,&QPushButton::clicked,this,[this,slot]{
             const auto path=QFileDialog::getOpenFileName(this,"导入遮罩",{},"图片 (*.png *.jpg *.jpeg *.bmp)");
             if (!path.isEmpty()) edit("effect_mask",{{"slot",slot},{"path",path}});
         });
-        box->addWidget(button);
+        actions->addWidget(button);
+        box->addLayout(actions);
     }
     box->addStretch();
     scroll->setWidget(body);

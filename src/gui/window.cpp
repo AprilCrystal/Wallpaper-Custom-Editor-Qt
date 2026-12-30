@@ -6,6 +6,7 @@
 #include "exportdialog.h"
 #include "createdialog.h"
 #include "effectpanel.h"
+#include "maskdialog.h"
 #include "scene/components.h"
 #include "scene/authoring.h"
 #include "scene/effects.h"
@@ -132,9 +133,9 @@ QHBoxLayout *row(QWidget *w, int h, int v)
 QString diagnostic(const QJsonObject &v)
 {
     static const QHash<QString, QString> words{
-        {"effects", "仅显示基础图像，未模拟特效"}, {"effect-carrier", "跳过承载特效的纯色层"},
+        {"effects", "静态画布仅显示底图，按 F5 查看原生效果"}, {"effect-carrier", "跳过承载特效的纯色层"},
         {"system-font", "以系统字体近似绘制文本"}, {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "静态画布不播放粒子，按 F5 查看"},
-        {"engine-layer", "需要引擎内置图层"}, {"instanced", "仅预览单个实例"},
+        {"engine-layer", "引擎合成层没有独立底图，按 F5 查看"}, {"instanced", "仅预览单个实例"},
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
         {"extra-passes", "仅使用第一张基础贴图"}, {"camera", "未模拟相机运动"},
         {"path", "未模拟路径"}, {"model", "未模拟三维模型"}, {"default-projection", "使用默认画布尺寸"},
@@ -143,7 +144,7 @@ QString diagnostic(const QJsonObject &v)
     const auto id = v.value("id").toInteger();
     auto result = id < 0 ? QString("场景") : QString("图层 %1").arg(id);
     result += "    " + words.value(code, code);
-    if (v.contains("detail")) result += "    " + v.value("detail").toString();
+    if (v.contains("detail") && code!="engine-layer") result += "    " + v.value("detail").toString();
     return result;
 }
 } // namespace
@@ -202,9 +203,29 @@ Window::Window(QString style, QString mode)
             refreshEffects();
         }
     });
+    effectsPanel->browseTexture=[this](const QString &entry) {
+        if (nativeMode) {
+            status->setText(tr("请先按 F5 停止动态预览，再查看单张 TEX"));
+            return;
+        }
+        for (int i=0;i<entries->topLevelItemCount();++i) {
+            auto *item=entries->topLevelItem(i);
+            if (item->data(0,Qt::UserRole).toString()!=entry) continue;
+            toggle->setChecked(true);
+            tabs->setCurrentIndex(1);
+            entries->setCurrentItem(item);
+            return;
+        }
+    };
     effectsPanel->add=[this]{ chooseEffect(); };
     effectsPanel->submit=[this](const QString &op,const QJsonObject &args){
         if (!selected || selected!=requestedStack || !effectsPanel->isEnabled()) return;
+        if (op=="paint_mask") {
+            auto request=args;
+            request.insert("id",*selected);
+            openMask(request);
+            return;
+        }
         change([id=*selected,op,args](scene::Document &doc){
             if (op=="particle_update") scene::updateParticle(doc,id,args.value("parameters").toObject());
             else if (op=="component_follow") scene::followCursor(doc,id,args.value("enabled").toBool());
@@ -533,6 +554,15 @@ void Window::menus()
         if (m_id) {
             select(layers->currentItem());
         } else {
+            if (const auto *layer=canvas->selection()) {
+                const auto image=plain(layer->object.value("image")).toString();
+                if ((image.isEmpty() && !plain(layer->object.value("text")).isString()) ||
+                    (image.startsWith("models/util/") && image!="models/util/solidlayer.json")) {
+                    showEffects();
+                    status->setText(tr("此层没有独立底图，已保留整张场景。按 F5 预览，F6 编辑"));
+                    return;
+                }
+            }
             m_id = selected;
             load();
         }
@@ -1478,6 +1508,7 @@ void Window::select(QTreeWidgetItem *item, bool revealInspector)
         canvas->select(selected);
         refreshInspector();
         updateActions();
+        status->setText(selected ? tr("已选中图层 %1").arg(*selected) : tr("整张场景"));
     } else load();
 }
 
@@ -1734,13 +1765,44 @@ void Window::refreshEffects()
     if (!selected) { effectsPanel->display({}); return; }
     QMetaObject::invokeMethod(worker,[this,ticket,id=*selected]{
         QJsonObject result;
-        try { if (worker->doc) result=scene::effectStack(*worker->doc,id); }
+        try { if (worker->renderer) result=worker->renderer->effectStack(id); }
         catch (const pkg::Error &) {}
         QMetaObject::invokeMethod(this,[this,ticket,result]{
             if (ticket!=stackTicket) return;
             effectsPanel->display(result);
             effectsPanel->setProperty("loaded",!result.isEmpty());
             updateActions();
+        });
+    });
+}
+
+void Window::openMask(const QJsonObject &request)
+{
+    const auto ticket=stackTicket;
+    const auto heading=m_title;
+    effectsPanel->setProperty("loaded",false);
+    effectsPanel->setEnabled(false);
+    status->setText(tr("正在读取遮罩…"));
+    QMetaObject::invokeMethod(worker,[this,ticket,heading,request]{
+        std::shared_ptr<MaskDraft> draft;
+        QString error;
+        try {
+            if (worker->doc) draft=std::make_shared<MaskDraft>(*worker->doc,*worker->renderer,request);
+        } catch (const pkg::Error &e) { error=QString::fromUtf8(e.what()); }
+        QMetaObject::invokeMethod(this,[this,ticket,heading,draft,error]{
+            if (ticket!=stackTicket) return;
+            effectsPanel->setProperty("loaded",true);
+            updateActions();
+            if (!draft) {
+                status->setText(tr("无法打开遮罩    ")+error);
+                status->setToolTip(error.toHtmlEscaped());
+                return;
+            }
+            if (!effectsPanel->isEnabled()) return;
+            status->setText(tr("绘制遮罩"));
+            if (paintMask(this,*draft,theme,heading) && ticket==stackTicket)
+                change([draft](scene::Document &doc){draft->apply(doc);});
+            else status->setText(tr("已取消遮罩绘制"));
         });
     });
 }
@@ -1943,7 +2005,11 @@ void Window::apply(Reply reply)
     problems->clear();
     auto meta = reply.preview.meta;
     const auto notes = meta.value("issues").toArray();
-    for (const auto &v : notes) problems->addItem(diagnostic(v.toObject()));
+    for (const auto &v : notes) {
+        const auto note=v.toObject();
+        auto *item=new QListWidgetItem(diagnostic(note),problems);
+        item->setToolTip(note.value("detail").toString().toHtmlEscaped());
+    }
     QString explanation = reply.error;
     if (!ok) {
         if (reply.error == "Layer has no base image") explanation = tr("此图层没有基础贴图。请选择图片图层或返回整张场景。");

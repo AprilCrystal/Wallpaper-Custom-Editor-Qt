@@ -525,7 +525,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         m_mask->stroke(brush,points);
         return m_mask->status();
     }
-    if (name=="effect_stack") return scene::effectStack(*m_doc,*id);
+    if (name=="effect_stack") return m_renderer->effectStack(*id);
     const bool component=name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");

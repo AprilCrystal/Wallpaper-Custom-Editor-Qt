@@ -174,6 +174,8 @@ QLabel#sample { background:@control; border:1px solid @line; }
 QDialog[authoring="true"] QPushButton, QDialog#exportDialog QPushButton { min-width:66px; border:1px solid @line; background:@control; }
 QDialog[authoring="true"] QPushButton:hover, QDialog#exportDialog QPushButton:hover { background:@hover; }
 QDialog[authoring="true"] QPushButton:focus, QDialog#exportDialog QPushButton:focus { border-color:@action; }
+QDialog#maskDialog QPushButton:checked { background:@selection; color:@accent; border-color:@action; }
+QDialog#maskDialog QSpinBox, QDialog#maskDialog QComboBox { background:@control; border-color:@line; }
 QPushButton#createConfirm:enabled, QDialog#exportDialog QPushButton#exportConfirm:enabled { background:@selection; color:@accent; border-color:@action; }
 QListWidget#effectList::item:selected { background:@selection; color:@accent; }
 QListWidget#effectList::item { min-height:23px; }

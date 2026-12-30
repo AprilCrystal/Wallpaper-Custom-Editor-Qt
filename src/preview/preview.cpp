@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
+#include "scene/components.h"
+#include <QJsonDocument>
 #include <QBuffer>
 #include <QPainter>
 #include <QVector3D>
@@ -113,6 +115,50 @@ QJsonObject Renderer::exportProject(const QString &directory, const QString &for
 {
     const auto cover = preview ? scene(512).png() : QByteArray{};
     return doc.exportProject(directory, format, title, cover);
+}
+
+QJsonObject Renderer::effectStack(qint64 id)
+{
+    auto result=scene::effectStack(doc,id);
+    QJsonArray sources;
+    auto append=[&](int effect,int pass,int slot,const QJsonValue &input) {
+        const auto name=value(input).toString();
+        if (name.isEmpty()) return;
+        const auto entry="materials/"+name+".tex";
+        QJsonObject item{{"effect",effect},{"pass",pass},{"slot",slot},{"entry",entry}};
+        try {
+            const auto info=textures.info(entry);
+            item.insert("codec",info.codec);
+            item.insert("width",info.size().width());
+            item.insert("height",info.size().height());
+        } catch (const pkg::Error &) {
+            // May be an engine resource or a render target. Never resolve outside the archive.
+        }
+        sources.append(item);
+    };
+    const auto layer=doc.get(id,"").toObject();
+    const auto image=value(layer.value("image")).toString();
+    if (!image.isEmpty() && !image.startsWith("models/util/")) {
+        auto read=[this](const QString &file) {
+            return QJsonDocument::fromJson(doc.assets().readEntry(file,16*1024*1024)).object();
+        };
+        try {
+            const auto material=read(image).value("material").toString();
+            const auto first=read(material).value("passes").toArray().at(0).toObject();
+            append(-1,0,0,first.value("textures").toArray().at(0));
+        } catch (const pkg::Error &) {}
+    }
+    const auto effects=layer.value("effects").toArray();
+    for (int i=0;i<effects.size();++i) {
+        const auto passes=effects.at(i).toObject().value("passes").toArray();
+        for (int p=0;p<passes.size();++p) {
+            const auto maps=passes.at(p).toObject().value("textures").toArray();
+            for (int slot=0;slot<maps.size() && slot<16;++slot)
+                append(i,p,slot,maps.at(slot));
+        }
+    }
+    result.insert("sources",sources);
+    return result;
 }
 
 Preview Renderer::texture(const QString &entry, int edge, int frame, int timeMs)

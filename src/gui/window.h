@@ -58,6 +58,7 @@ private:
     void chooseEffect();
     void addComponent();
     void showEffects();
+    void openMask(const QJsonObject &request);
     void refreshEffects();
     bool discardChanges();
     void change(Command command);

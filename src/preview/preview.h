@@ -15,6 +15,7 @@ struct Preview {
 class Renderer {
 public:
     explicit Renderer(scene::Document &document) : textures(document.assets()), doc(document) {}
+    QJsonObject effectStack(qint64 id);
     Preview texture(const QString &entry, int edge, int frame = 0, int timeMs = 0);
     Preview layer(qint64 id, int edge, int frame = 0, int timeMs = 0);
     // Render from the current scene, independent of the active TEX/solo view and zoom.

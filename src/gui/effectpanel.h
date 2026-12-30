@@ -20,6 +20,7 @@ public:
     void display(const QJsonObject &stack);
     std::function<void(QString,QJsonObject)> submit;
     std::function<void()> add;
+    std::function<void(const QString &)> browseTexture;
 private:
     void selectEffect();
     void showPass();

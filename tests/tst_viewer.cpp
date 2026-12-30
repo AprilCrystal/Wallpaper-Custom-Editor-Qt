@@ -3,6 +3,7 @@
 #include "gui/canvas.h"
 #include "gui/livesurface.h"
 #include "scene/authoring.h"
+#include "scene/effects.h"
 #include <QAction>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -334,8 +335,8 @@ private slots:
         QTRY_VERIFY(!w.busy());
         w.findChild<QAction *>("layerPreview")->trigger();
         QTRY_VERIFY(!w.busy());
-        QVERIFY(w.image().isNull());
-        QVERIFY(!w.findChild<QPushButton *>("export")->isEnabled());
+        QCOMPARE(w.image(),composite);
+        QVERIFY(w.findChild<QPushButton *>("export")->isEnabled());
         capture(w, "unsupported");
         all->click();
         QTRY_VERIFY(!w.busy());
@@ -829,6 +830,130 @@ private slots:
         QTest::addColumn<QString>("theme");
         QTest::newRow("studio-dark") << QString("studio") << QString("dark");
         QTest::newRow("classic-light") << QString("classic") << QString("light");
+    }
+
+    void videoSources()
+    {
+        const auto path=qEnvironmentVariable("WPE_TEST_COMPOSE");
+        if (path.isEmpty()) QSKIP("Set WPE_TEST_COMPOSE to the local S05 package");
+        gui::Window w("studio","dark");
+        w.resize(1280,820);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        const auto full=w.image();
+        QVERIFY(!full.isNull());
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto *list=w.findChild<QListWidget *>("effectStack");
+        tree->setCurrentItem(tree->topLevelItem(1));
+        w.findChild<QAction *>("layerPreview")->trigger();
+        QTRY_VERIFY(list->count()==1 && list->isVisible());
+        QVERIFY(list->item(0)->text().contains("简单的音频响应"));
+        QCOMPARE(w.image(),full);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        auto inputs=[&]{return w.findChild<QComboBox *>("inputTextures");};
+        QTRY_VERIFY(inputs() && inputs()->count()==4);
+        QVERIFY(inputs()->itemText(2).contains("白天"));
+        QVERIFY(inputs()->itemText(2).contains("视频"));
+        QVERIFY(w.findChild<QLineEdit *>("field_multiply2")->accessibleName().contains("脚本"));
+        inputs()->setCurrentIndex(2);
+        capture(w,"video-sources");
+        w.findChild<QPushButton *>("browseInput")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        QVERIFY(!w.image().isNull() && w.image()!=full);
+    }
+
+    void paintMask_data() { nativePreview_data(); }
+    void paintMask()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto assets=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (assets.isEmpty()) QSKIP("Set WPE_TEST_ASSETS to exercise native mask slots");
+        const bool flow=layout=="classic";
+        QTemporaryDir dir;
+        scene::Document reference(fixture(dir));
+        Renderer renderer(reference);
+        auto file=dir.filePath("lake.png");
+        QVERIFY(renderer.scene(0).pixels.save(file));
+        scene::Document doc("Lake",1280,720,"#000000");
+        scene::importImage(doc,file,"暮色湖湾");
+        scene::addEffect(doc,1,assets,flow?"shake":"opacity");
+        auto path=dir.filePath("paint.pkg");
+        doc.save(path);
+        gui::Window w(layout,theme);
+        w.resize(1280,820);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY(!w.busy());
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTRY_VERIFY(w.findChild<QAction *>("editEffects")->isEnabled());
+        w.findChild<QAction *>("editEffects")->trigger();
+        auto open=[&]{return w.findChild<QPushButton *>("paintMask_1");};
+        QTRY_VERIFY(open() && open()->isEnabled());
+        for (bool apply : {false,true}) {
+            bool done=false;
+            QTimer poll;
+            connect(&poll,&QTimer::timeout,&w,[&]{
+                auto *d=w.findChild<QDialog *>("maskDialog");
+                if (!d || !d->isVisible()) return;
+                poll.stop();
+                QTimer::singleShot(6000,d,&QDialog::reject);
+                auto *board=d->findChild<QWidget *>("maskBoard");
+                auto *ok=d->findChild<QPushButton *>("createConfirm");
+                auto *undo=d->findChild<QPushButton *>("maskUndo");
+                auto *redo=d->findChild<QPushButton *>("maskRedo");
+                QVERIFY(board && ok && undo && redo && !ok->isEnabled());
+                if (flow) d->findChild<QSpinBox *>("maskAngle")->setValue(35);
+                d->findChild<QSpinBox *>("maskRadius")->setValue(65);
+                d->findChild<QSpinBox *>("maskFeather")->setValue(62);
+                const auto c=board->rect().center();
+                const auto start=c+QPoint(-194,83);
+                QTest::mousePress(board,Qt::LeftButton,{},start);
+                for (int i=0;i<=34;++i) {
+                    const auto pos=c+QPoint(-194+i*11,83+qRound(16*std::sin(i*.21)));
+                    QMouseEvent event(QEvent::MouseMove,pos,board->mapToGlobal(pos),Qt::NoButton,Qt::LeftButton,{});
+                    QApplication::sendEvent(board,&event);
+                }
+                QTest::mouseRelease(board,Qt::LeftButton,{},c+QPoint(188,92));
+                QVERIFY(undo->isEnabled() && ok->isEnabled());
+                undo->click();
+                QVERIFY(redo->isEnabled() && !ok->isEnabled());
+                redo->click();
+                QVERIFY(ok->isEnabled());
+                auto *mode=d->findChild<QComboBox *>("maskView");
+                mode->setCurrentIndex(1);
+                mode->setCurrentIndex(0);
+                d->findChild<QPushButton *>("maskErase")->click();
+                d->findChild<QSpinBox *>("maskRadius")->setValue(21);
+                QTest::mouseClick(board,Qt::LeftButton,{},c+QPoint(0,83));
+                undo->click();
+                d->findChild<QPushButton *>("maskBrush")->click();
+                d->findChild<QSpinBox *>("maskRadius")->setValue(65);
+                if (apply) capture(*d,"mask-"+layout);
+                done=true;
+                if (apply) ok->click(); else d->reject();
+            });
+            poll.start(100);
+            open()->click();
+            QTRY_VERIFY_WITH_TIMEOUT(done && !w.busy(),12000);
+            QCOMPARE(w.isWindowModified(),apply);
+        }
+        auto saved=dir.filePath("edited.pkg");
+        w.savePackage(saved);
+        QTRY_VERIFY(!w.busy());
+        scene::Document edited(saved);
+        const auto name=edited.get(1,"/effects/0/passes/0/textures/1").toString();
+        QVERIFY(name.startsWith("masks/wpe_"));
+        Renderer verify(edited);
+        const auto pixels=verify.textures.image("materials/"+name+".tex");
+        QCOMPARE(pixels.size(),QSize(1280,720));
+        QVERIFY(pixels.pixelColor(640,499).red()>180);
+        QCOMPARE(pixels.pixelColor(2,2).red(),flow?127:0);
+        w.findChild<QAction *>("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(w.isWindowModified());
     }
 
     void componentEdit_data() { nativePreview_data(); }
