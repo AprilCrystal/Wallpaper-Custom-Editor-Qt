@@ -16,6 +16,7 @@ struct NativeTarget {
 // may be called from another thread. Frame acquisition never edits the model.
 class NativePreview final {
 public:
+    static QJsonObject checkPlayer(const QString &player);
     NativePreview();
     ~NativePreview();
     NativePreview(const NativePreview &) = delete;

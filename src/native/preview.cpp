@@ -75,7 +75,6 @@ DWORD runningPlayer(const QString &exe)
         }
     }
     CloseHandle(snapshot);
-    if (!result) throw Error("Start the selected Wallpaper Engine player before previewing");
     return result;
 }
 
@@ -117,6 +116,31 @@ Preview decode(const QByteArray &bytes, int w, int h, qint64 timestamp, quint64 
 }
 #endif
 } // namespace
+
+QJsonObject NativePreview::checkPlayer(const QString &player)
+{
+#ifdef Q_OS_WIN
+    const QFileInfo file(player);
+    const auto name=file.fileName().toLower();
+    if (!file.isAbsolute() || !file.isFile() || file.isSymLink() ||
+        (name!="wallpaper32.exe" && name!="wallpaper64.exe"))
+        throw Error("Select an installed wallpaper32.exe or wallpaper64.exe");
+    const auto exe=file.canonicalFilePath();
+    if (exe.isEmpty()) throw Error("Cannot resolve player path");
+    QJsonObject result{{"selected",name},{"running",bool(runningPlayer(exe))}};
+    if (!result.value("running").toBool()) {
+        const QString other=name=="wallpaper32.exe" ? "wallpaper64.exe" : "wallpaper32.exe";
+        const QFileInfo sibling(file.dir(),other);
+        const auto path=sibling.canonicalFilePath();
+        if (sibling.isFile() && !sibling.isSymLink() && !path.isEmpty() &&
+            QFileInfo(path).absolutePath().compare(QFileInfo(exe).absolutePath(),Qt::CaseInsensitive)==0 &&
+            runningPlayer(path)) result.insert("alternative",other);
+    }
+    return result;
+#else
+    throw Error("Native preview requires Windows");
+#endif
+}
 
 bool NativeTarget::valid() const
 {
@@ -287,6 +311,11 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
     if (size.width() < 320 || size.height() < 180 || size.width() > 1920 || size.height() > 1080)
         throw Error("Native preview size must be within 320x180 to 1920x1080");
     const auto pid = runningPlayer(path);
+    if (!pid) {
+        const auto other=checkPlayer(path).value("alternative").toString();
+        throw Error(other.isEmpty() ? "Start "+file+" in the selected directory before previewing"
+                                     : file+" is not running. Select "+other+" in the same directory");
+    }
     stop();
     cancelled = false;
     session = std::make_unique<Session>();

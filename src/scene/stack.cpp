@@ -171,7 +171,7 @@ QJsonObject effectStack(const Document &doc, qint64 id)
             {"canFollow",!layer.contains("parent") && (layer.value("origin").isString() || followsCursor(layer))}};
 }
 
-void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args)
+void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &args, const QImage &painted)
 {
     auto stack=doc.get(id,"").toObject().value("effects").toArray();
     const int index=args.value("index").toInt(-1);
@@ -203,12 +203,12 @@ void editEffect(Document &doc, qint64 id, const QString &op, const QJsonObject &
                 const auto mask=spec.masks.value(slot);
                 if (mask.isEmpty()) throw Error("Choose a mask slot declared in this pass");
                 const bool clear=args.value("clear").toBool();
-                if (int(clear)+args.contains("path")+args.contains("texture")!=1)
+                if (int(clear)+args.contains("path")+args.contains("texture")+int(!painted.isNull())!=1)
                     throw Error("Choose one mask source or clear");
                 QString texture=mask.value("default").toString();
                 if (!clear) {
-                    if (args.contains("path")) {
-                        auto data=maskTexture(args.value("path").toString());
+                    if (!painted.isNull() || args.contains("path")) {
+                        auto data=painted.isNull() ? maskTexture(args.value("path").toString()) : maskTexture(painted);
                         const auto hash=QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();
                         texture="masks/wpe_"+QString::fromLatin1(hash.left(24));
                         const auto key="materials/"+texture+".tex";

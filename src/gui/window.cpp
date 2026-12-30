@@ -133,7 +133,7 @@ QString diagnostic(const QJsonObject &v)
 {
     static const QHash<QString, QString> words{
         {"effects", "仅显示基础图像，未模拟特效"}, {"effect-carrier", "跳过承载特效的纯色层"},
-        {"system-font", "以系统字体近似绘制文本"}, {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "未模拟粒子"},
+        {"system-font", "以系统字体近似绘制文本"}, {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "静态画布不播放粒子，按 F5 查看"},
         {"engine-layer", "需要引擎内置图层"}, {"instanced", "仅预览单个实例"},
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
         {"extra-passes", "仅使用第一张基础贴图"}, {"camera", "未模拟相机运动"},
@@ -678,6 +678,30 @@ void Window::toggleNative()
 {
     if (nativeMode) { stopNative(); return; }
     if (!QFileInfo::exists(playerPath) && !choosePlayer()) return;
+    try {
+        const auto check=NativePreview::checkPlayer(playerPath);
+        if (!check.value("running").toBool()) {
+            const auto other=check.value("alternative").toString();
+            const auto selectedName=check.value("selected").toString();
+            if (other.isEmpty()) {
+                QMessageBox::information(this,tr("播放器未运行"),
+                    tr("请先启动所选的 %1，再按 F5。\n\n%2\n\n若正在使用另一份安装，请从「播放」菜单重新选择播放器。")
+                    .arg(selectedName,QDir::toNativeSeparators(playerPath)));
+                return;
+            }
+            const auto path=QFileInfo(playerPath).dir().filePath(other);
+            if (QMessageBox::question(this,tr("切换到正在运行的播放器？"),
+                    tr("当前选中的 %1 未运行。同目录的 %2 正在运行。\n\n切换并记住这个路径？\n%3")
+                    .arg(selectedName,other,QDir::toNativeSeparators(path)),
+                    QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes) return;
+            playerPath=path;
+            QSettings().setValue("nativePlayer",playerPath);
+            updateActions();
+        }
+    } catch (const pkg::Error &e) {
+        status->setText(tr("检查播放器失败    ")+QString::fromUtf8(e.what()));
+        return;
+    }
     const auto text = tr("Wallpaper Engine 将运行此场景的脚本和特效，可能播放声音。"
                          "请仅预览可信的项目。\n\n播放器需已启动。播放时可在交互与编辑之间切换。");
     if (QMessageBox::question(this, tr("播放当前场景？"), text,

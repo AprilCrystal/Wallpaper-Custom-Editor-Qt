@@ -114,6 +114,7 @@ def editor_requests(work, files, raw, mcp):
         "after_project": request("scene_status"),
         "after_selection": request("canvas_state"),
         "native_idle": request("native_status"),
+        "reject_check_no_player": request("native_check"),
         "reject_no_player": request("native_start"),
         "reject_other_exe": request("native_start", player=str(work / "original.pkg")),
         "reject_relative": request("native_start", player="wallpaper32.exe"),
@@ -344,6 +345,26 @@ def authoring_requests(work):
         "redo_effect": request("scene_redo"),
         "restored_graph": request("scene_resources", id=1),
         "reused_effect": request("effect_add", **effect),
+        "reject_no_draft": request("mask_apply"),
+        "reject_unknown_mask": request("mask_open",id=1,index=0,slot=0),
+        "draft": request("mask_open",id=1,index=0,slot=1),
+        "reject_second_draft": request("mask_open",id=1,index=1,slot=1),
+        "reject_point": request("mask_stroke",points=[dict(x=1,y=0),dict(x=4,y=0)]),
+        "reject_invalid_point": request("mask_stroke",points=[dict(x=1)]),
+        "reject_empty_stroke": request("mask_stroke",points=[]),
+        "reject_angle": request("mask_stroke",points=[dict(x=1,y=1)],angle=70),
+        "draft_blank": request("mask_preview",metadataOnly=True),
+        "draft_paint": request("mask_stroke",points=[dict(x=0,y=1),dict(x=3,y=1)],radius=0.5,strength=.5),
+        "draft_preview": request("mask_preview",metadataOnly=True),
+        "draft_overlay": request("mask_preview",overlay=True,metadataOnly=True),
+        "draft_undo": request("mask_undo"),
+        "draft_redo": request("mask_redo"),
+        "draft_apply": request("mask_apply"),
+        "draft_opened": request("mask_open",id=1,index=0,slot=1),
+        "draft_reopened": request("mask_preview",metadataOnly=True),
+        "draft_erase": request("mask_stroke",points=[dict(x=1,y=1)],erase=True,radius=1),
+        "draft_cancel": request("mask_cancel"),
+        "draft_restore": request("scene_undo"),
         "reject_bad_slot": request("effect_mask", id=1, index=0, slot=2, clear=True),
         "reject_bad_combo": request("effect_update", id=1, index=0, combos={"MASK":1}),
         "reject_bad_value": request("effect_update", id=1, index=0, parameters={"speedx":10}),
@@ -391,6 +412,13 @@ def authoring_requests(work):
 
 
 def check_authoring(results, png_hash):
+    rgba=bytes.fromhex("000000ff")*4 + bytes.fromhex("800000ff")*4 + bytes.fromhex("000000ff")*8
+    mask=hashlib.sha256(rgba).hexdigest()
+    assert results["draft_preview"]["rgbaSha256"]==results["draft_reopened"]["rgbaSha256"]==mask
+    assert results["draft_overlay"]["rgbaSha256"]!=mask
+    assert not results["draft_undo"]["dirty"] and results["draft_redo"]["dirty"]
+    assert results["draft_apply"]["changed"] and results["draft_cancel"]["cancelled"]
+    assert results["draft_blank"]["undoCount"]==0 and results["draft_opened"]["texture"].startswith("masks/")
     e, = results["stack_result"]["effects"]
     assert not e["visible"] and e["passes"][0]["parameters"]["speedx"] == 0.6
     assert e["passes"][0]["masks"][0]["active"] and results["stack_cursor"]["follow"]
@@ -482,8 +510,9 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 71
+    assert len(advertised) == len(tools) == 79
     assert set(tools) == {c["name"] for c in calls}
+    assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
     assert set(cli["properties"]) == {"width", "height", "player", "interactive"}
@@ -498,7 +527,8 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 71
+        assert len(server) == len(remote) == 79
+        assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]

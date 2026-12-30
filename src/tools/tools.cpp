@@ -7,6 +7,7 @@
 #include "scene/components.h"
 
 #include <QCryptographicHash>
+#include <QPainter>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -71,6 +72,23 @@ QJsonArray definitions(bool mcp)
     add("effect_mask","Assign a local image path, reuse a project mask texture or clear one declared mask slot.",
         {{"id",id},{"index",index},{"pass",index},{"slot",index},{"path",file},{"texture",file},{"clear",boolean}},
         {"id","index","slot"});
+    add("mask_open","Open a layer-local mask draft. Returns size, mode, source and history state.",
+        {{"id",id},{"index",index},{"pass",index},{"slot",index}},{"id","index","slot"});
+    const QJsonObject coordinate{{"type","number"},{"minimum",0}};
+    const QJsonObject point{{"type","object"},{"properties",QJsonObject{{"x",coordinate},{"y",coordinate}}},
+                            {"required",QJsonArray{"x","y"}},{"additionalProperties",false}};
+    const QJsonObject pathPoints{{"type","array"},{"minItems",1},{"maxItems",4096},{"items",point}};
+    const QJsonObject fraction{{"type","number"},{"minimum",0},{"maximum",1}};
+    add("mask_stroke","Paint one continuous stroke in pixels from the top left. Flow angle is clockwise from +X.",
+        {{"points",pathPoints},{"erase",boolean},{"strength",fraction},{"feather",fraction},
+         {"radius",QJsonObject{{"type","number"},{"minimum",.5},{"maximum",1024}}},
+         {"angle",QJsonObject{{"type","number"},{"minimum",-360},{"maximum",360}}}},{"points"});
+    add("mask_undo","Undo one draft stroke.");
+    add("mask_redo","Redo one draft stroke.");
+    add("mask_preview","Read draft pixels as PNG or hashes. Set overlay=true to see the layer underneath.",
+        {{"metadataOnly",boolean},{"output",file},{"overlay",boolean}});
+    add("mask_apply","Commit the mask to the target slot in one undoable edit and close the draft.");
+    add("mask_cancel","Discard the draft without changing the document.");
     add("scene_open", "Open a PKG, workspace, exported project directory or project.json. Auto-detect metadata or specify project.",
         {{"input", file}, {"project", file}, {"discard", boolean}}, {"input"});
     add("scene_status", "Get document versions, counts, dirty state and undo/redo availability.");
@@ -175,6 +193,8 @@ QJsonArray definitions(bool mcp)
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
                         "Set interactive=true for a Qt canvas. Only use trusted local projects. This executes scene scripts and may play audio. " + player,
         native, required);
+    add("native_check","Check selected player and report a running sibling by name only. Never launches or changes players.",
+        mcp ? QJsonObject{} : QJsonObject{{"player",file}},required);
     add("native_status", "Check if this session's native preview is active and if its scene or assets changed.");
     add("native_focus", "Request foreground focus for this session's active native preview so the user can interact "
                         "with it directly. Windows may deny focus. Check foreground in the response.");
@@ -202,6 +222,7 @@ bool matches(const QString &type, const QJsonValue &v)
 {
     if (type == "string") return v.isString();
     if (type == "object") return v.isObject();
+    if (type == "array") return v.isArray();
     if (type == "integer") return v.toInteger(-1) >= 0;
     if (type == "boolean") return v.isBool();
     if (type == "number") return v.isDouble();
@@ -229,8 +250,17 @@ void validate(const QJsonObject &schema, const QJsonObject &args)
             || (spec.contains("minimum") && v.toDouble() < spec.value("minimum").toDouble())
             || (spec.contains("maximum") && v.toDouble() > spec.value("maximum").toDouble()))
             throw Error("Unknown or invalid argument: " + it.key());
-        if (v.isObject())
-            validate(spec, v.toObject());
+        if (v.isObject()) validate(spec, v.toObject());
+        if (v.isArray()) {
+            const auto array=v.toArray();
+            const auto item=spec.value("items").toObject();
+            if (array.size()<spec.value("minItems").toInt() || array.size()>spec.value("maxItems").toInt())
+                throw Error("Invalid array length: "+it.key());
+            for (const auto &entry : array) {
+                if (!matches(item.value("type").toString(),entry)) throw Error("Invalid array item");
+                validate(item,entry.toObject());
+            }
+        }
     }
 }
 
@@ -359,8 +389,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return result;
     }
     if (name == "native_stop") return stopNative();
-    if (name == "native_start" && !m_root.isEmpty() && m_player.isEmpty())
+    if ((name == "native_start" || name=="native_check") && !m_root.isEmpty() && m_player.isEmpty())
         throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
+    if (name=="native_check")
+        return NativePreview::checkPlayer(playerFile(m_root.isEmpty()?args.value("player").toString():m_player));
     if (name.startsWith("pkg_")) {
         const auto file = input();
         if (name == "pkg_pack") {
@@ -386,11 +418,13 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name == "effect_list")
         return {{"effects", scene::effectTemplates(path(args.value("root").toString()))}};
     if (name == "scene_close" || name == "scene_open" || name == "scene_new") {
+        if (m_mask && !discard) throw Error("Apply or cancel the mask draft first");
         if (m_doc && m_doc->dirty() && !discard)
             throw Error("Unsaved changes. Save first or explicitly discard.");
         if (name == "scene_close") {
             stopNative();
             m_renderer.reset();
+            m_mask.reset();
             m_doc.reset();
             m_selected.reset();
             return {{"closed", true}};
@@ -411,6 +445,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         stopNative();
         m_filename = filename;
         m_renderer = std::move(renderer);
+        m_mask.reset();
         m_doc = std::move(document);
         select({});
         m_zoom=1; m_pan={};
@@ -460,15 +495,49 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         for (auto member : m_group) ids.append(member);
         return {{"ids",ids},{"changed",changed}};
     }
+    if (name=="mask_open") {
+        if (m_mask) throw Error("Apply or cancel the current mask draft first");
+        m_mask=std::make_unique<MaskDraft>(*m_doc,*m_renderer,args);
+        return m_mask->status();
+    }
+    if (name.startsWith("mask_") && !m_mask) throw Error("Open a mask draft first");
+    if (name=="mask_cancel") {
+        m_mask.reset();
+        return {{"cancelled",true}};
+    }
+    if (name=="mask_undo" || name=="mask_redo") {
+        m_mask->step(name=="mask_redo");
+        return m_mask->status();
+    }
+    if (name=="mask_stroke") {
+        MaskBrush brush;
+        brush.radius=args.value("radius").toDouble(brush.radius);
+        brush.strength=args.value("strength").toDouble(brush.strength);
+        brush.feather=args.value("feather").toDouble(brush.feather);
+        brush.angle=args.value("angle").toDouble();
+        brush.erase=args.value("erase").toBool();
+        if (!m_mask->flow() && args.contains("angle")) throw Error("Angle requires a flow mask");
+        QList<QPointF> points;
+        for (const auto &v : args.value("points").toArray()) {
+            const auto p=v.toObject();
+            points.append({p.value("x").toDouble(),p.value("y").toDouble()});
+        }
+        m_mask->stroke(brush,points);
+        return m_mask->status();
+    }
     if (name=="effect_stack") return scene::effectStack(*m_doc,*id);
-    const bool component=name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+    const bool component=name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
         const auto revision = m_doc->revision();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
-        if (name == "image_import") {
+        if (name=="mask_apply") {
+            result=m_mask->status();
+            result.insert("changed",m_mask->apply(*m_doc));
+            m_mask.reset();
+        } else if (name == "image_import") {
             result = scene::importImage(*m_doc, path(args.value("path").toString()), args.value("name").toString());
             select(result.value("id").toInteger());
         } else if (name == "effect_add") {
@@ -593,7 +662,19 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
         const auto dest = args.contains("output") ? output() : QString();
         Preview preview;
-        if (name == "native_frame") {
+        if (name=="mask_preview") {
+            preview={m_mask->image(),m_mask->status()};
+            if (args.value("overlay").toBool()) {
+                QImage overlay(m_mask->size(),QImage::Format_RGBA8888);
+                if (overlay.isNull()) throw Error("Cannot allocate mask overlay");
+                overlay.fill(QColor(38,38,38));
+                QPainter painter(&overlay);
+                painter.drawImage(overlay.rect(),m_mask->background());
+                painter.drawImage(0,0,m_mask->overlay(overlay.rect()));
+                painter.end();
+                preview.pixels=overlay;
+            }
+        } else if (name == "native_frame") {
             preview = m_native.frame(args.value("timeoutMs").toInt(10000));
             if (preview.pixels.isNull()) throw Error("No frame from native preview");
             if (m_surface) m_surface->present(preview);

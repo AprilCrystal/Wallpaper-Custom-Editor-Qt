@@ -93,6 +93,14 @@ QByteArray maskTexture(const QString &path)
     return encodeTexture(readImage(path));
 }
 
+QByteArray maskTexture(const QImage &pixels)
+{
+    if (pixels.isNull() || pixels.format()!=QImage::Format_RGBA8888 ||
+        pixels.width()>8192 || pixels.height()>8192 || pixels.sizeInBytes()>128*1024*1024)
+        throw pkg::Error("Invalid RGBA mask");
+    return encodeTexture(pixels);
+}
+
 qint64 nextObjectId(const Document &doc)
 {
     // Layer, effect and pass IDs share a namespace. Include nested components
