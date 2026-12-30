@@ -36,6 +36,7 @@
 #include <QPushButton>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QStackedWidget>
 #include <QTreeWidget>
 #include <QtTest>
 #include <cmath>
@@ -941,6 +942,214 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void programEditor_data() { nativePreview_data(); }
+    void programEditor()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto player=qEnvironmentVariable("WPE_TEST_PROGRAM");
+        const auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (!root.isEmpty()) QSettings().setValue("assetRoot",root);
+        QImage image(384,220,QImage::Format_RGBA8888);
+        image.fill(QColor(28,112,204));
+        const auto file=dir.filePath("tile.png");
+        QVERIFY(image.save(file));
+        scene::Document doc("Graph",640,360,"#000000");
+        scene::importImage(doc,file,"蓝色图块");
+        doc.exportProject(dir.filePath("original"),"packed","Graph");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        if (player.isEmpty()) {
+            w.setAttribute(Qt::WA_DontShowOnScreen);
+            w.show();
+        } else {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QVERIFY(gui::showIsolatedHost(w));
+        }
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        auto *open=act("editProgram");
+        QVERIFY(open && !open->isEnabled());
+        QCOMPARE(open->shortcut(),QKeySequence("F12"));
+        QCOMPARE(act("newProgram")->shortcut(),QKeySequence("Shift+F12"));
+        w.open(dir.filePath("original/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),12000);
+        auto *layers=w.findChild<QTreeWidget *>("layers");
+        auto *canvas=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        auto *view=static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        QVERIFY(layers && canvas && view);
+        layers->setCurrentItem(layers->topLevelItem(0));
+        QTRY_VERIFY(open->isEnabled());
+        const auto cleanup=qScopeGuard([&] {if (w.nativeActive()) w.stopNative();});
+        auto color=[&](int r,int g,int b){
+            if (w.busy()) return false;
+            if (player.isEmpty()) return true;
+            if (!w.nativeActive() || w.image().isNull()) return false;
+            const auto im=w.image();
+            for (int x : {-20,0,20}) for (int y : {-20,0,20}) {
+                const auto c=im.pixelColor(im.width()/2+x,im.height()/2+y);
+                if (qAbs(c.red()-r)>2 || qAbs(c.green()-g)>2 || qAbs(c.blue()-b)>2) return false;
+            }
+            return true;
+        };
+        if (!player.isEmpty()) {
+            w.startNative(player);
+            QTRY_VERIFY_WITH_TIMEOUT(color(28,112,204),24000);
+            w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
+            QTRY_VERIFY(view->editing() && !view->direct());
+            layers->setCurrentItem(layers->topLevelItem(0));
+            QTRY_VERIFY(open->isEnabled());
+        } else if (!root.isEmpty()) {
+            QTimer poll;
+            bool inspected=false;
+            connect(&poll,&QTimer::timeout,&w,[&]{
+                auto *d=w.findChild<QDialog *>("effectDialog");
+                if (!d || !d->isVisible()) return;
+                poll.stop();
+                const auto closer=qScopeGuard([&]{d->reject();});
+                auto *search=d->findChild<QLineEdit *>("effectSearch");
+                auto *list=d->findChild<QListWidget *>("effectList");
+                QVERIFY(search && list);
+                search->setText("blur");
+                QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),"blur");
+                QVERIFY(d->findChild<QLabel *>("effectPass_3"));
+                capture(*d,"routes-"+suffix);
+                inspected=true;
+            });
+            poll.start(40);
+            act("addEffect")->trigger();
+            QVERIFY(inspected);
+        }
+        act("editEffects")->trigger();
+        auto *launch=w.findChild<QPushButton *>("programButton");
+        auto *effects=w.findChild<QListWidget *>("effectStack");
+        QVERIFY(launch && effects);
+        QTRY_VERIFY(launch->isVisible() && launch->isEnabled());
+        auto exercise=[&](int phase) {
+            QTimer poll;
+            bool done=false;
+            connect(&poll,&QTimer::timeout,&w,[&]{
+                auto *d=w.findChild<QDialog *>("programDialog");
+                if (!d || !d->isVisible()) return;
+                poll.stop();
+                auto guard=qScopeGuard([&]{if(d->isVisible()) d->reject();});
+                auto btn=[&](const char *k){return d->findChild<QPushButton *>(k);};
+                auto combo=[&](const char *k){return d->findChild<QComboBox *>(k);};
+                auto *passes=d->findChild<QTreeWidget *>("programPasses");
+                auto *name=d->findChild<QLineEdit *>("programName");
+                auto *pages=d->findChild<QStackedWidget *>("programSources");
+                auto *trust=d->findChild<QCheckBox *>("programTrust");
+                auto *apply=btn("programApply");
+                auto *preset=combo("programPreset");
+                QVERIFY(passes && name && pages && apply && preset && trust);
+                QCOMPARE(trust->isVisible(),!player.isEmpty());
+                if (phase==1 || phase==2) {
+                    QCOMPARE(passes->topLevelItemCount(),3);
+                    QCOMPARE(name->text(),"柔和反相");
+                    QVERIFY(!apply->isEnabled());
+                    passes->setCurrentItem(passes->topLevelItem(2));
+                    QCOMPARE(combo("programInput1")->currentData().toString(),"p1");
+                    btn("programRemove")->click();
+                    if (phase==1) {
+                        btn("programCancel")->click();
+                        done=true;
+                        return;
+                    }
+                    QCOMPARE(passes->topLevelItemCount(),2);
+                } else {
+                    QCOMPARE(passes->topLevelItemCount(),1);
+                    if (phase==3) {
+                        btn("programCancel")->click();
+                        done=true;
+                        return;
+                    }
+                    name->setText("柔和反相");
+                    preset->setCurrentIndex(preset->findData("negative"));
+                    btn("programAdd")->click();
+                    btn("programUp")->click();
+                    QVERIFY(!btn("programUp")->isEnabled());
+                    btn("programDown")->click();
+                    passes->setCurrentItem(passes->topLevelItem(0));
+                    auto *scale=combo("programScale");
+                    scale->setCurrentIndex(scale->findData(2));
+                    auto *vp=pages->currentWidget()->findChild<QPlainTextEdit *>("vertexSource");
+                    QVERIFY(vp && vp->isReadOnly() && !vp->toPlainText().contains("ProjectionMatrix"));
+                    auto *aut=pages->currentWidget()->findChild<QCheckBox *>("programAutoVertex");
+                    aut->click();
+                    QVERIFY(!vp->isReadOnly());
+                    aut->click();
+                    preset->setCurrentIndex(preset->findData("mix"));
+                    btn("programAdd")->click();
+                    auto *frag=pages->currentWidget()->findChild<QPlainTextEdit *>("fragmentSource");
+                    QVERIFY(frag && frag->toPlainText().contains("g_Texture1"));
+                    frag->insertPlainText("}");
+                    QTest::qWait(180);
+                    QVERIFY(!apply->isEnabled());
+                    frag->undo();
+                    btn("programLess")->click();
+                    QVERIFY(!apply->isEnabled());
+                    btn("programMore")->click();
+                    auto *second=combo("programInput1");
+                    QVERIFY(second->findData("tex:materials/wpe_image_1.tex")>=0);
+                    second->setCurrentIndex(second->findData("p1"));
+                    btn("programUp")->click();
+                    btn("programUp")->click();
+                    QVERIFY(!apply->isEnabled()); // input p1 is now downstream
+                    btn("programDown")->click();
+                    btn("programDown")->click();
+                    QTRY_VERIFY(d->findChild<QLabel *>("programStatus")->text().contains("检查通过"));
+                    if (player.isEmpty()) capture(*d,"program-"+suffix);
+                }
+                if (!player.isEmpty()) {
+                    QVERIFY(!apply->isEnabled());
+                    trust->click();
+                }
+                QTRY_VERIFY(apply->isEnabled());
+                apply->click();
+                done=true;
+            });
+            poll.start(40);
+            if (phase==1) launch->click();
+            else if (phase==3) act("newProgram")->trigger();
+            else open->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(done,12000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),24000);
+            QTRY_VERIFY_WITH_TIMEOUT(launch->isEnabled(),12000);
+        };
+        exercise(0);
+        QTRY_COMPARE(effects->count(),1);
+        QTRY_VERIFY(launch->text().contains("编辑"));
+        QTRY_VERIFY_WITH_TIMEOUT(color(128,128,128),22000);
+        QVERIFY(w.isWindowModified());
+        if (player.isEmpty()) {
+            QCOMPARE(canvas->selection()->object["effects"][0]["passes"].toArray().size(),3);
+            capture(w,"program-stack-"+suffix);
+        }
+        exercise(1);
+        QTRY_VERIFY_WITH_TIMEOUT(color(128,128,128),22000);
+        exercise(2);
+        QTRY_VERIFY_WITH_TIMEOUT(color(227,143,51),22000);
+        if (player.isEmpty()) QCOMPARE(canvas->selection()->object["effects"][0]["passes"].toArray().size(),2);
+        act("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(color(128,128,128),22000);
+        if (player.isEmpty()) QCOMPARE(canvas->selection()->object["effects"][0]["passes"].toArray().size(),3);
+        QTRY_VERIFY(act("redo")->isEnabled());
+        act("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(color(227,143,51),22000);
+        if (player.isEmpty()) QCOMPARE(canvas->selection()->object["effects"][0]["passes"].toArray().size(),2);
+        exercise(3);
+        if (w.nativeActive()) {
+            w.stopNative();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(),18000);
+        }
     }
 
     void audioEditor_data() { nativePreview_data(); }

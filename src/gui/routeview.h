@@ -13,6 +13,7 @@ inline QString passTitle(const QJsonObject &row)
     if (row["compose"].toBool()) return "合成背景";
     const auto material=row["material"].toString().section('/',-1);
     const auto stem=material.endsWith(".json") ? material.chopped(5) : material;
+    if (stem.startsWith("wpe_") && stem.size()>29 && stem[28]=='_') return stem.mid(29); // wpe_<24 hexadecimal digits>_<key>
     static const QMap<QString,QString> names{
         {"downsample4","四分之一采样"},{"downsample2","二分之一采样"},
         {"gaussian_x","横向高斯模糊"},{"gaussian_y","纵向高斯模糊"},

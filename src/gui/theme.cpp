@@ -143,6 +143,9 @@ QTabBar::tab:selected { background:@surface; color:@primary; border-bottom-color
                        border-top-color:@action; font-weight:500; }
 QDialog#particleDialog QPushButton#particleUp, QDialog#particleDialog QPushButton#particleDown {
   min-width:30px; max-width:30px; padding:1px 2px; }
+QDialog#programDialog QTabWidget::pane { border:1px solid @line; }
+QDialog#programDialog QPushButton#programApply:enabled,
+QDialog#programDialog QPushButton#programAdd:enabled,
 QDialog#particleDialog QPushButton#particleApply:enabled,
 QDialog#particleDialog QPushButton#particleAdd:enabled { background:@selection; color:@accent; border-color:@action; }
 QDialog#particleDialog QLabel#particleError { color:@hint; font-size:@smallpt; }

@@ -31,6 +31,8 @@ QDialogButtonBox *actions(QDialog &dialog, const QString &caption)
 
 QGridLayout *grid(QDialog &dialog)
 {
+    if ((dialog.parentWidget() && dialog.parentWidget()->testAttribute(Qt::WA_DontShowOnScreen)) ||
+        qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1) dialog.setAttribute(Qt::WA_DontShowOnScreen);
     dialog.setProperty("authoring", true);
     auto *layout = new QGridLayout(&dialog);
     layout->setContentsMargins(18, 16, 18, 14);

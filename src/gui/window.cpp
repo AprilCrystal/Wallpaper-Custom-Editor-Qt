@@ -12,6 +12,8 @@
 #include "timelinedialog.h"
 #include "particledialog.h"
 #include "audiodialog.h"
+#include "programdialog.h"
+#include "scene/effectprogram.h"
 #include "scene/audio.h"
 #include "scene/particles.h"
 #include "preview/projection.h"
@@ -245,6 +247,7 @@ Window::Window(QString style, QString mode)
     };
     effectsPanel->particles=[this]{showParticleEditor();};
     effectsPanel->add=[this]{ chooseEffect(); };
+    effectsPanel->custom=[this]{showProgram(false);};
     effectsPanel->submit=[this](const QString &op,const QJsonObject &args){
         if (!selected || selected!=requestedStack || !effectsPanel->isEnabled()) return;
         if (op=="effect_update" && nativeMode && liveSurface->editing() && !stopping && !m_busy) {
@@ -586,6 +589,12 @@ void Window::menus()
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
     effectAction->setToolTip(tr("选中图片或文本图层后添加 Wallpaper Engine 效果"));
+    programAction=layerMenu->addAction(tr("自定义效果…"),QKeySequence("F12"),this,[this]{showProgram(false);});
+    programAction->setObjectName("editProgram");
+    programAction->setToolTip(tr("编辑选中的自定义效果，未选中时新建"));
+    newProgramAction=layerMenu->addAction(tr("新建自定义效果…"),QKeySequence("Shift+F12"),this,[this]{showProgram(true);});
+    newProgramAction->setObjectName("newProgram");
+    layers->addAction(programAction);
     layers->setContextMenuPolicy(Qt::ActionsContextMenu);
     auto operation=[&](QString key,QString text,QString shortcut) {
         auto *action=layerMenu->addAction(text,QKeySequence(shortcut),this,[this,key]{ arrangeLayers(key); });
@@ -1952,6 +1961,8 @@ void Window::updateActions()
     styleAction->setEnabled(writable && (text || image=="models/util/solidlayer.json" || image=="models/util/composelayer.json"));
     editor->styleEnabled(styleAction->isEnabled());
     effectAction->setEnabled(writable && (text || !image.isEmpty()));
+    programAction->setEnabled(effectAction->isEnabled());
+    newProgramAction->setEnabled(effectAction->isEnabled());
     designAction->setEnabled(canAdd);
     bindingAction->setEnabled(writable);
     scriptAction->setEnabled(canAdd && !canvas->sceneLayout().layers.isEmpty());
@@ -2307,6 +2318,36 @@ void Window::addComponent()
         showEffects();
         change([root,key](scene::Document &doc){scene::addComponent(doc,root,key);});
     } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
+}
+
+void Window::showProgram(bool create)
+{
+    if (!programAction->isEnabled() || !selected || m_busy) return;
+    const auto id=*selected;
+    const quint64 ticket=serial;
+    const auto current=effectsPanel->current();
+    int index=-1;
+    if (!create && selected==requestedStack && effectsPanel->property("loaded").toBool() &&
+        current.value("file").toString().startsWith("effects/wpe_"))
+        index=current.value("index").toInt(-1);
+    const bool live=nativeMode;
+    runJob([id,index](scene::Document &doc) {
+        auto info=scene::program::inspect(doc,id,index);
+        info.insert("layer",doc.get(id,"").toObject().value("name"));
+        return info;
+    },[this,ticket,id,index,live](const QJsonObject &state) {
+        const auto valid=[&]{
+            return ticket==serial && selected==id && !stopping && nativeMode==live &&
+                   (!nativeMode || liveSurface->editing());
+        };
+        if (!valid()) return;
+        const auto result=editProgram(this,state,theme,live);
+        if (!result || !valid()) return;
+        showEffects();
+        change([id,index,program=*result,revision=state.value("expected").toString()](scene::Document &doc) {
+            scene::program::build(doc,id,program,index,revision);
+        });
+    });
 }
 
 void Window::chooseEffect()

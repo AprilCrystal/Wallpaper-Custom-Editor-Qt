@@ -62,6 +62,10 @@ def prepare(api,assets):
                     "lost moved override")
         if i in (6,7):
             api("effect_update",id=layer,index=0,parameters={"ratio":0.25},**{"pass":len(parts)-1})
+        if i==7:
+            inputs=api("effect_stack",id=layer)["sources"]
+            require(any(x["effect"]==0 and x["slot"]==1 and x["entry"]==secondary and x["width"]==120
+                        for x in inputs),"secondary TEX missing from the preview panel")
         recipe[layer]=api("effect_program",id=layer,index=0)
         require(recipe[layer]["program"]==program,"recipe round trip")
     # The texture catalog is project-wide and grows with each imported tile.

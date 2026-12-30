@@ -27,6 +27,7 @@ struct Pass {
     QJsonObject values, ranges, combos, options, bindings;
     QString definitionName, shaderName, materialName;
     QJsonObject definition;
+    QJsonArray materialTextures;
     QSet<int> audioBands;
     QMap<int,QJsonObject> masks;
 
@@ -102,6 +103,7 @@ struct Pass {
             if (!materialName.isEmpty()) {
                 const auto material=QJsonDocument::fromJson(read(materialName)).object().value("passes").toArray().at(0).toObject();
                 shaderName=material.value("shader").toString();
+                materialTextures=material.value("textures").toArray();
                 const auto shader="shaders/"+shaderName;
                 for (auto suffix : {".frag",".vert"}) {
                     try { inspect(read(shader+suffix)); } catch (const Error &) {}
@@ -147,6 +149,7 @@ struct Pass {
             for (int b : {16,32,64}) if (audioBands.contains(b)) choices.append(b);
             info.insert("audioBands",choices);
         }
+        if (!materialTextures.isEmpty()) info.insert("materialTextures",materialTextures);
         if (!materialName.isEmpty()) info.insert("material",materialName);
         if (!shaderName.isEmpty()) info.insert("shader",shaderName);
         return info;

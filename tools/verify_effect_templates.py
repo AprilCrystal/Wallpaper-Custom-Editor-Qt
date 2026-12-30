@@ -146,6 +146,22 @@ def corpus(api,source,assets,summary):
             require(api("effect_stack",id=ident)==edited,"pass redo")
             saved=edited
             summary["passEdits"]+=1
+        # Chain a new, independent graph after the stock template. Cover
+        # stable keys, non-adjacent reads, masked lower layers, and no-op edits.
+        source_info=api("effect_program",id=ident)
+        presets=source_info["presets"]
+        graph=dict(name="Stack",passes=[dict(presets["gain"],scale=2),presets["negative"],
+                                        dict(presets["mix"],inputs=["last","gain"])])
+        built=api("effect_build",id=ident,program=graph)
+        require(built["index"]==1 and built["newFiles"]==11,"custom effect import")
+        api("scene_undo")
+        require(api("effect_stack",id=ident)==saved,"custom undo")
+        api("scene_redo")
+        api("effect_update",id=ident,index=1,parameters={"ratio":0.375},**{"pass":2})
+        recipe=api("effect_program",id=ident,index=1)
+        same=api("effect_build",id=ident,index=1,expected=recipe["expected"],program=graph)
+        require(not same["changed"] and not same["newFiles"],"no-op edit mutated the graph")
+        saved=api("effect_stack",id=ident)
         doc["objects"].append(api("scene_get",id=ident)["value"])
         output=f"edited{seq}.pkg"
         api("scene_save",output=output)
@@ -153,10 +169,18 @@ def corpus(api,source,assets,summary):
         identical(file,api.mcp_root/output)
         added=set(table(file)[2])-set(before)
         expected=json.loads((assets/"effects"/name/"effect.json").read_bytes())["dependencies"]
-        require(added==({*expected,"effects/"+name+"/effect.json"}-set(before)),"unexpected dependencies")
+        stem=built["file"].rsplit("/",1)[0]
+        private={built["file"],stem+"/source.json"}
+        for stage in graph["passes"]:
+            shader=stem+"_"+stage["key"]
+            private.update(["materials/"+shader+".json","shaders/"+shader+".frag","shaders/"+shader+".vert"])
+        require(added==({*expected,"effects/"+name+"/effect.json"}-set(before)) | private,
+                "unexpected dependencies")
         summary["preservedAssets"]+=unchanged(path,file,doc,[],added)
         api("scene_open",input=output)
         require(api("effect_stack",id=ident)==saved,"scene reopen")
+        require(api("effect_program",id=ident,index=1)==recipe,"custom program lost on reopen")
+        summary["customGraphs"]+=1
         api("scene_close")
         file.unlink()
         (api.mcp_root/output).unlink()

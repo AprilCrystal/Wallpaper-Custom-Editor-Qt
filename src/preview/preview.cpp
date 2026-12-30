@@ -162,8 +162,13 @@ QJsonObject Renderer::effectStack(qint64 id)
         const auto passes=effects.at(i).toObject().value("passes").toArray();
         for (int p=0;p<passes.size();++p) {
             const auto maps=passes.at(p).toObject().value("textures").toArray();
-            for (int slot=0;slot<maps.size() && slot<16;++slot)
-                append(i,p,slot,maps.at(slot));
+            const auto info=result.value("effects").toArray().at(i).toObject();
+            const auto defaults=info.value("passes").toArray().at(p).toObject().value("materialTextures").toArray();
+            for (int slot=0;slot<qMax(maps.size(),defaults.size()) && slot<16;++slot) {
+                auto tex=maps.at(slot);
+                if (tex.isNull() || tex.isUndefined()) tex=defaults.at(slot);
+                append(i,p,slot,tex);
+            }
         }
     }
     result.insert("sources",sources);

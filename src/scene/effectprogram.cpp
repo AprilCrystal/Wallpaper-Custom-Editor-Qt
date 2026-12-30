@@ -425,13 +425,26 @@ Obj inspect(const Document &doc,qint64 id,int index)
         info.insert("index",index);
         info.insert("expected",old.expected);
         info.insert("program",old.recipe);
+        info.insert("overrides",stack.at(index).toObject().value("passes"));
     }
     return info;
 }
 
-Obj check(const Obj &program,const Arr &textures)
+Obj check(const Obj &program,const Arr &textures,const Obj &existing)
 {
-    return compile(program,textures).graph;
+    const auto next=compile(program,textures);
+    if (existing.contains("index")) {
+        Existing old;
+        old.recipe=existing.value("program").toObject();
+        old.contracts=compile(old.recipe,textures).contracts;
+        auto passes=old.recipe.value("passes").toArray();
+        const auto states=existing.value("overrides").toArray();
+        require(passes.size()==states.size(),"Unexpected number of overrides");
+        for (int i=0;i<passes.size();++i)
+            old.overrides.insert(passes.at(i).toObject().value("key").toString(),states.at(i).toObject());
+        protect(old,next);
+    }
+    return next.graph;
 }
 
 Obj build(Document &doc,qint64 id,const Obj &program,int index,const QString &expected,bool validateOnly)

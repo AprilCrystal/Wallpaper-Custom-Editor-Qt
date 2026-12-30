@@ -160,6 +160,10 @@ EffectPanel::EffectPanel(QWidget *parent) : QWidget(parent)
     down=button("↓","下移效果",[this]{edit("effect_move",{{"to",effects->currentRow()+1}});});
     remove=button("移除","移除效果",[this]{edit("effect_remove");});
     box->addLayout(tools);
+    sourceButton=new QPushButton("自定义效果…    F12");
+    sourceButton->setObjectName("programButton");
+    connect(sourceButton,&QPushButton::clicked,this,[this]{if (custom) custom();});
+    box->addWidget(sourceButton);
     auto *bar=new QHBoxLayout;
     visible=new QCheckBox("启用");
     passes=choice();
@@ -238,7 +242,12 @@ void EffectPanel::selectEffect()
     up->setEnabled(effects->currentRow()>0);
     down->setEnabled(!e.isEmpty() && effects->currentRow()+1<effects->count());
     remove->setEnabled(!e.isEmpty());
-    insert->setEnabled(data.value("image").toBool() || data.value("text").toBool());
+    const bool canApply=data.value("image").toBool() || data.value("text").toBool();
+    insert->setEnabled(canApply);
+    // The entire panel is disabled while the worker populates it.
+    sourceButton->setVisible(canApply);
+    sourceButton->setText(e.value("file").toString().startsWith("effects/wpe_") ?
+                          "编辑自定义效果…    F12" : "新建自定义效果…    F12");
     visible->setVisible(!e.isEmpty());
     visible->setChecked(e.value("visible").toBool());
     passes->clear();

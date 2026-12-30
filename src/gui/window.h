@@ -58,6 +58,7 @@ private:
     void load(const QString &path = {}, Command command = {}, Factory create = {});
     void createScene();
     void chooseEffect();
+    void showProgram(bool create);
     void addComponent();
     void showParticleEditor();
     void showAudio();
@@ -146,7 +147,7 @@ private:
     scene::ObjectId requestedStack;
     quint64 stackTicket=0;
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;
-    QAction *newAction, *importAction, *videoAction, *effectAction;
+    QAction *newAction, *importAction, *videoAction, *effectAction, *programAction, *newProgramAction;
     QString assetRoot;
     bool exclusive = false;
     Canvas *canvas;
