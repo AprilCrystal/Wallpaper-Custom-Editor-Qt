@@ -1,6 +1,6 @@
-# WPE Tools 0.19.0 · CLI 和 MCP
+# WPE Tools 0.19.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **155 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **165 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -293,7 +293,7 @@ MCP 中 `directory` 须在可写的 `--root` 下。`--read-root` 可用于读取
 ```
 
 - `--root` 指定可读写目录，省略时使用进程当前目录。相对路径相对于该目录解析。`--read-root` 可重复指定额外的输入目录。请用绝对路径访问附加目录，并让它们与可写目录互不包含。
-- 默认禁止 MCP 启动原生预览。**授权后，客户端可通过播放器执行场景脚本并播放声音。** 仅对可信本地项目和可信客户端启用。需要时由服务启动者在 `args` 末尾追加 `"--player", "D:/Steam/steamapps/common/wallpaper_engine/wallpaper64.exe"`，替换成实际正在运行的播放器路径。每个进程只能指定一次。客户端在工具调用中传入 `player` 会被拒绝，`--read-root` 也不会授权启动播放器。
+- 默认禁止 MCP 启动原生预览。**授权后，客户端可通过播放器执行场景脚本或网页代码，网页可能联网，项目也可能播放声音。** 仅对可信本地项目和可信客户端启用。需要时由服务启动者在 `args` 末尾追加 `"--player", "D:/Steam/steamapps/common/wallpaper_engine/wallpaper64.exe"`，替换成实际正在运行的播放器路径。每个进程只能指定一次。客户端在工具调用中传入 `player` 会被拒绝，`--read-root` 也不会授权启动播放器。
 - 服务不监听网络端口。客户端初始化后调用 `tools/list` 和 `tools/call`。所有工具返回 JSON 对象，兼容版本还返回 `structuredContent`。工具调用失败时检查 `isError`。[MCP 会话规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) [stdio 传输](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) [工具接口](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 - 同一进程中用 `scene_new` 创建文档，或用 `scene_open` 打开已有项目。后续查询和编辑使用当前文档。建议先读取 `scene_tree`、`scene_bindings` 及相关属性，保存前核对 `scene_status`。
 
@@ -309,13 +309,13 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、独立壁纸工具及其原生取帧、恢复与最近项目的管理操作、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
 
-### 独立 Video 壁纸（12 个）
+### 独立壁纸与视频编辑（12 个）
 
 这组工具与场景共用进程，各自保留当前文档和历史。单独打开视频工程也能使用。桌面入口为 **文件 → 编辑视频工程**（Ctrl+Shift+V）。想叠加场景组件时，仍可用 Ctrl+Alt+V 或 `scene_open` 转成场景图层。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `wallpaper_open` | input, discard? | 打开本机 MP4、Video 工程目录或 project.json，只读取。新 MP4 会生成未保存的独立文档。切换前须保存未提交的修改或显式丢弃 |
+| `wallpaper_open` | input, type?, discard? | 默认 video 打开本机 MP4、Video 工程目录或 project.json。指定 type=web 读取网页工程目录或 project.json。新 MP4 会生成未保存的独立文档。切换前须保存未提交的修改或显式丢弃 |
 | `wallpaper_status` | 无 | 查看工程元数据、用户属性、原片和结果的尺寸、字节数、SHA-256、时长、帧数、音轨、范围与历史 |
 | `wallpaper_update` | title?, description?, tags?, values? | 至少提供一项。tags 是字符串数组，values 是已有工程属性键到值的映射。整次更新可一步撤销 |
 | `wallpaper_cover` | path? 或 remove? | 选择与扩展名匹配的 PNG、JPG、JPEG、BMP 或 GIF，或传 remove=true 移除。保留导入文件的原字节 |
@@ -324,7 +324,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `wallpaper_preview` | view?, timeMs?, maxEdge?, output?, metadataOnly? | 默认 video 读取结果，也可选 source 原片或 cover 封面首帧。时间相对于选中的视频，末尾回退时另报 seekMs。最长边默认 1600，0 保留原尺寸。输出方式与 scene_preview 一致 |
 | `wallpaper_undo` / `wallpaper_redo` | 无 | 仅操作独立壁纸文档 |
 | `wallpaper_save` | output | 输出到源工程之外的全新目录。导出保留工程内的媒体相对路径，移除原工坊发布标识 |
-| `wallpaper_play` | trusted, width?, height?, CLI 另需 player | 仅限已信任的本机项目，要求 trusted=true。视频可能播放声音。MCP 需服务启动者授权播放器。用 native_status 和 native_frame 读取独立窗口，native_stop 关闭后再编辑 |
+| `wallpaper_play` | trusted, width?, height?, CLI 另需 player | 仅限已信任的本机项目，要求 trusted=true。可播放声音或执行网页代码。MCP 需服务启动者授权播放器。用 native_status 和 native_frame 读取独立窗口，native_stop 关闭后再编辑 |
 | `wallpaper_close` | discard? | 关闭独立壁纸。未保存时需 discard=true 或先另存 |
 
 同一 `wpe-tools.exe session` 的逐行输入示例。替换实际路径，先确保输出目录不存在。
@@ -340,6 +340,38 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 ```
 
 裁切要求可读取时长、单一视频轨、至多 8 条音轨且没有额外类型轨道。剪辑会重编码，返回的实际时长由帧边界决定。取帧与编码、原生验证和限制详见 [独立壁纸工程](standalone.md)。
+
+### Web 工程（10 个）
+
+`Ctrl+Alt+W` 创建工程，`Ctrl+Shift+W` 选择网页壁纸的 project.json。仅选择专用工程目录，程序会读取入口所在工程中的可支持文件，包括脚本可能动态使用的资源。打开工程、检查引用、语法着色和保存均离线运行，不启动浏览器或执行脚本。Web 与 Video 共用一个独立编辑会话，独立于 Scene。
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `web_new` | title, discard? | 新建含 HTML、CSS、JS 和主题色绑定的未保存工程 |
+| `web_files` | 无 | 列出入口、封面、略过的项目数、相对路径、原字节摘要、编码及文本长度 |
+| `web_source` | path, start?, length? | 读取 UTF-8 文本，返回 LF 换行的页面、起点、实际长度、行列及整个文件的 sha256 |
+| `web_edit` | path, expectedHash, start, length, text | 从 start 处替换 length 个单位。长度为 0 表示插入。沿用原 BOM 和主要换行，保留修改范围外的字节 |
+| `web_add` | path, text? 或 input? | 工程内的新路径。指定文本内容或本机输入文件，二选一 |
+| `web_replace` | path, expectedHash, input | 用本机文件替换工程副本中的指定资源 |
+| `web_remove` | path, expectedHash | 移除资源。禁止直接删除当前入口或封面 |
+| `web_entry` | path | 把现有 HTML 文件设为入口 |
+| `web_check` | 无 | 从入口追踪引用、报告语法、缺失、大小写、外链、越界、动态依赖和略过的文件，详见[依赖边界](standalone.md) |
+| `web_syntax` | language, text, tokens? | 独立解析 html、css、javascript、json 或 text，不需要打开工程。tokens=true 返回高亮范围，JSON 仅做语法检查 |
+
+`path` 始终指工程内相对路径。`expectedHash` 必须取最新的 `sha256`，防止误改旧页面。索引单位为换行归一化后的 UTF-16 代码单元，起点为 0，行号和列号从 1 开始。每次默认读 65,536，最多读取或写入 262,144 个单位。下一页取返回的 start 加实际 length，避免切开代理对。编辑后重新读取再定位下一次修改。
+
+```json
+{"name":"web_new","arguments":{"title":"潮汐"}}
+{"name":"web_add","arguments":{"path":"other.html","text":"<!doctype html><html><body>海岸</body></html>"}}
+{"name":"web_entry","arguments":{"path":"other.html"}}
+{"name":"web_files","arguments":{}}
+{"name":"web_source","arguments":{"path":"other.html"}}
+{"name":"web_check","arguments":{}}
+{"name":"wallpaper_save","arguments":{"output":"my-web"}}
+{"name":"wallpaper_open","arguments":{"input":"my-web/project.json","type":"web"}}
+```
+
+网页可共用 `wallpaper_update`、`wallpaper_cover`、`wallpaper_preview`（仅 view=cover）、独立撤销重做、关闭和保存。显式授权 `wallpaper_play` 才会执行网页，运行期间请先 `native_stop` 再编辑。未逐一验证的项目请勿交给播放器。静态检查无法拦截任意动态地址或保证代码安全。
 
 ### 恢复与最近项目（10 个）
 

@@ -4,7 +4,7 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 ## 当前进度
 
-**WPE 0.19.0 支持[独立编辑 Video 壁纸](docs/standalone.md)，共 155 个 CLI 和 MCP 工具。** 按 `Ctrl+Shift+V` 打开 MP4 或视频工程，选择入点和出点、音轨、更换封面，按 F5 原生预览，按 Ctrl+S 另存到新目录。需要叠加图层和效果时，用 `Ctrl+Alt+V` 导入到场景。
+**WPE 0.19.1 支持[独立编辑 Video 和 Web 壁纸](docs/standalone.md)，共 165 个 CLI 和 MCP 工具。** 按 `Ctrl+Alt+W` 新建网页工程，`Ctrl+Shift+W` 打开网页工程的 project.json，编辑 HTML、CSS 和 JS，双击引用定位文件。按 `Ctrl+Shift+V` 打开 MP4 或视频工程，选择入点和出点、音轨、更换封面。按 F5 原生预览，Ctrl+S 另存到新目录。只预览可信工程，网页代码可能联网。需要叠加图层和效果时，用 `Ctrl+Alt+V` 导入视频到场景。
 
 场景编辑器支持新建文本、纯色和合成层，以及视频图层、原生组件、效果参数、顺序和遮罩绘制。按 `Ctrl+Shift+O` 打开[最近项目与恢复](docs/recovery.md)，按 `Ctrl+Alt+S` 创建手动备份。未保存的场景默认每 120 秒自动备份有变动的内容。恢复会打开独立副本，请另存到新位置。
 
