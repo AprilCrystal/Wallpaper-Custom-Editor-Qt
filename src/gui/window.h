@@ -84,6 +84,7 @@ private:
     void updateActions();
     void exportProject(bool savePoint = false);
     void assetReport(scene::ObjectId id);
+    void fontReport();
     void runJob(std::function<QJsonObject(scene::Document &)> work,
                 std::function<void(const QJsonObject &)> finished);
     void apply(Reply reply);
@@ -154,7 +155,7 @@ private:
     QPushButton *createLayerButton;
     scene::ObjectId requestedStack;
     quint64 stackTicket=0;
-    QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;
+    QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *fontAction, *clearRoot, *projectionAction;
     QAction *wallpaperAction,*webAction,*newWebAction, *newAction, *importAction, *videoAction, *effectAction, *programAction, *newProgramAction;
     QString assetRoot;
     QAction *recoveryAction=nullptr,*checkpointAction=nullptr;

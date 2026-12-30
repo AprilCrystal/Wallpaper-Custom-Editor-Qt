@@ -84,6 +84,8 @@ QJsonArray definitions(bool mcp)
                      "Explicit discard is required to replace an unsaved document.",
         {{"title", file}, {"width", dimension}, {"height", dimension}, {"background", color}, {"discard", boolean}},
         {"title", "width", "height", "background"});
+    add("font_check","Check every stored text layer or one id. Report requested fonts, actual Qt glyph runs, fallback families, missing codepoints and bindings without evaluating scripts.",
+        {{"root",file},{"id",id}});
     add("font_list","List packaged fonts, fonts from an optional manual engine root and installed aliases.",
         {{"root",file}});
     const auto between=[](double low,double high) {
@@ -1262,6 +1264,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return scene::program::build(*m_doc,*id,args.value("program").toObject(),args.value("index").toInt(-1),
                                      args.value("expected").toString(),true);
     if (name=="effect_stack") return m_renderer->effectStack(*id);
+    if (name=="font_check") return scene::checkFonts(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString(),id);
     if (name=="font_list") return scene::fontList(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString());
     const bool design=name=="text_create" || name=="text_style" || name=="solid_create" ||
                       name=="compose_create" || name=="surface_style";

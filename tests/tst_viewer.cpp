@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "scene/typography.h"
 #include "gui/wallpaperdialog.h"
 #include "gui/webpane.h"
 #include "project/wallpaper.h"
@@ -3550,6 +3551,135 @@ export function update(value) {
         QTRY_VERIFY_WITH_TIMEOUT(complete,30000);
         QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
         QVERIFY(w.windowTitle().contains("*"));
+    }
+
+    void fontCoverage()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid() && QDir().mkpath(folder.filePath("assets/fonts")));
+        const auto root=folder.filePath("assets");
+        scene::Document doc("Fonts",640,360,"#000000");
+        doc.appendLayer({{"id",1},{"text","Plain"},{"font","systemfont_arial"}},
+                        {{"fonts/Bad.ttf","invalid"}});
+        doc.appendLayer({{"id",2},{"text","Missing"},{"font","fonts/Missing.ttf"}},{});
+        doc.appendLayer({{"id",3},{"text",QJsonObject{{"script","function x() {}"}}},{"font","systemfont_arial"}},{});
+        doc.appendLayer({{"id",4},{"text","Bad"},{"font","fonts/Bad.ttf"}},{});
+        doc.appendLayer({{"id",5},{"text","Long"},{"font","systemfont_unknownwpetest"}},{});
+        const auto before=doc.get({},"");
+        const auto layers=scene::checkFonts(doc,root).value("layers").toArray();
+        QCOMPARE(layers.size(),5);
+        auto at=[&](int index){return layers.at(index).toObject();};
+        auto info=[&](int index){return at(index).value("details").toObject();};
+        QCOMPARE(info(0).value("unresolvedGlyphCount").toInt(),0);
+        QCOMPARE(info(1).value("fontStatus").toString(),"missing");
+        QCOMPARE(at(2).value("state").toString(),"runtime");
+        QCOMPARE(at(2).value("bindings").toArray(),QJsonArray{"text.script"});
+        QCOMPARE(info(3).value("fontStatus").toString(),"invalid");
+        QCOMPARE(at(4).value("state").toString(),"alias-unavailable");
+        QCOMPARE(scene::fontInput(doc,root,"fonts/../escape.ttf").error,"unreadable");
+        QCOMPARE(scene::fontInput(doc,root,"remote.ttf").error,"unsupported");
+        QCOMPARE(scene::fontInput(doc,{},"fonts/Missing.ttf").error,"library-unset");
+        const auto single=scene::checkFonts(doc,root,2).value("layers").toArray();
+        QCOMPARE(single,QJsonArray{layers.at(1)});
+        QCOMPARE(before,doc.get({},""));
+        auto text=QJsonObject{{"font","systemfont_arial"},{"text",QString::fromUcs4(U"A\U0010fffd")}};
+        auto meta=scene::typeset(text,{}, {},false).meta;
+        QCOMPARE(meta,scene::typeset(text,{}, {},true).meta);
+        QCOMPARE(meta.value("missingGlyphs").toArray(),QJsonArray{"U+10FFFD"});
+        QCOMPARE(meta.value("unresolvedGlyphs").toArray(),QJsonArray{"U+10FFFD"});
+        QCOMPARE(scene::fontIssue(meta),"unresolved");
+        text["text"]="Hello\n\nWorld";
+        meta=scene::typeset(text,{}, {},true).meta;
+        QCOMPARE(meta.value("rows").toInt(),3);
+        QCOMPARE(meta.value("unresolvedGlyphCount").toInt(),0);
+    }
+
+    void fontReview_data() { nativePreview_data(); }
+    void fontReview()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        const bool engine=QFileInfo::exists(root+"/fonts/Segment7Standard.otf");
+        if (!engine) {
+            root=dir.filePath("assets");
+            QVERIFY(QDir().mkpath(root));
+        }
+        QSettings().setValue("assetRoot",root);
+        scene::Document doc("车站时刻表",960,540,"#162b46");
+        auto add=[&](int id,QString name,QString font, QJsonValue content) {
+            doc.appendLayer({{"id",id},{"name",name},{"font",font},{"text",content},
+                             {"origin",QString("480 %1 0").arg(510-id*60)},
+                             {"pointsize",9},{"visible",id!=6}},{});
+        };
+        add(1,"车站名称","systemfont_arial","Shinjuku");
+        add(2,"发车时间",engine ? "fonts/Segment7Standard.otf" : "systemfont_arial",
+            QJsonObject{{"value","08：26"},{"script","export function update(v) { return v; }"}});
+        add(3,"站台编号","systemfont_consolas","04");
+        add(4,"下一站","systemfont_arial","新宿");
+        add(5,"日期",engine ? "fonts/RobotoMono-Regular.ttf" : "systemfont_arial","12 / 30");
+        add(6,"到达时间","fonts/StationDisplay.ttf","09:08");
+        add(7,"线路代号","systemfont_consolas","E-27");
+        doc.exportProject(dir.filePath("station"),"packed","车站时刻表");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.show();
+        w.open(dir.filePath("station/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto *action=w.findChild<QAction *>("fontReviewAction");
+        QVERIFY(tree && tree->topLevelItemCount()==7 && action && action->isEnabled());
+        bool located=false;
+        QTimer probe;
+        connect(&probe,&QTimer::timeout,&w,[&]{
+            auto *dialog=w.findChild<QDialog *>("fontReview");
+            if (!dialog || !dialog->isVisible()) return;
+            probe.stop();
+            auto cleanup=qScopeGuard([&]{if (!located) dialog->reject();});
+            auto *list=dialog->findChild<QTreeWidget *>("fontLayers");
+            auto *query=dialog->findChild<QLineEdit *>("fontQuery");
+            auto *only=dialog->findChild<QCheckBox *>("fontProblems");
+            auto *details=dialog->findChild<QPlainTextEdit *>("fontDetails");
+            auto *locate=dialog->findChild<QPushButton *>("locateFontLayer");
+            QVERIFY(list && query && only && details && locate && details->isReadOnly());
+            QCOMPARE(list->topLevelItemCount(),7);
+            list->setCurrentItem(list->topLevelItem(1));
+            QVERIFY(details->toPlainText().contains("text.script"));
+            if (engine) {
+                QVERIFY(details->toPlainText().contains("U+FF1A"));
+                query->setText("u+ff1a");
+                QVERIFY(list->topLevelItem(0)->isHidden());
+                QVERIFY(!list->topLevelItem(1)->isHidden());
+                query->clear();
+            }
+            list->setFocus();
+            QTest::qWait(60);
+            capture(*dialog,"fonts-"+layout+"-"+theme);
+            dialog->resize(620,405);
+            QTest::qWait(30);
+            QVERIFY(list->height()>60);
+            QVERIFY(dialog->rect().contains(locate->mapTo(dialog,locate->rect().center())));
+            query->setText("no such layer");
+            QVERIFY(!locate->isEnabled() && details->toPlainText().isEmpty());
+            only->setChecked(true);
+            query->setText("stationdisplay");
+            QCOMPARE(list->currentItem(),list->topLevelItem(5));
+            QVERIFY(locate->isEnabled());
+            located=true;
+            locate->click();
+        });
+        probe.start(25);
+        action->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(located && !w.busy(),10000);
+        QTRY_COMPARE(tree->currentItem(),tree->topLevelItem(5));
+        QVERIFY(!w.isWindowModified());
     }
 
     void layerBlend_data() { nativePreview_data(); }

@@ -467,7 +467,9 @@ def authoring_requests(work):
         "projected_preview": request("scene_preview",projectDefaults=True,metadataOnly=True),
         "camera_undo": request("scene_undo"),
         "font_options": request("font_list",root="authoring/assets"),
+        "fonts_empty": request("font_check"),
         "new_title": request("text_create",text="WPE",pointSize=6,backgroundColor="#010203",opaqueBackground=True),
+        "fonts_title": request("font_check",id=1),
         "title_style": request("text_style",id=1,text="Line One\nLine Two",horizontal="left",vertical="top",
                                letterSpacing=2,lineSpacing=4,limitRows=True,maxRows=1,ellipsis=True),
         "title_view": request("layer_preview",id=1,metadataOnly=True),
@@ -480,6 +482,7 @@ def authoring_requests(work):
         "reject_short_color": request("text_style",id=1,color="#fff"),
         "new_fill": request("solid_create",width=11,height=9,color="#ff8000"),
         "fill_style": request("surface_style",id=2,height=19,opacity=.75),
+        "reject_font_on_solid": request("font_check",id=2),
         "reject_text_on_solid": request("text_style",id=2,text="Wrong"),
         "reject_bad_surface": request("surface_style",id=2,width=8192,height=8192),
         "new_pass": request("compose_create",width=64,height=48),
@@ -688,6 +691,10 @@ def check_authoring(results, png_hash):
     assert results["same_defaults"]==results["edited_defaults"] and not results["control_saved"]["dirty"]
     assert "missingAssets" in results["asset_checked"]
     assert "fonts" in results["font_options"]
+    assert results["fonts_empty"]["total"] == 0
+    checked = results["fonts_title"]
+    assert checked["total"] == 1 and checked["mode"] == "stored-text"
+    assert checked["layers"][0]["id"] == 1 and checked["layers"][0]["details"]["drawFamilies"]
     assert results["new_title"]["id"] == 1 and results["new_title"]["created"]
     assert results["title_style"]["changed"] and results["title_view"]["truncated"]
     assert results["title_view"]["rows"] == 1 and results["title_view"]["left"] == -8
@@ -1008,7 +1015,7 @@ def check_wallpaper(rows, work, png_digest):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 168
+    assert len(advertised) == len(tools) == 169
     for name, tool in tools.items():
         if name.startswith(("recovery_", "recent_")):
             assert tool["inputSchema"]["properties"]["type"] == {
@@ -1142,6 +1149,7 @@ def exercise(exe, root, mcp):
                        request("image_import", path="../命令/scene.png"),
                        request("effect_list", root="../命令/authoring/assets"),
                        request("effect_add", id=7, name="scroll", root="../命令/authoring/assets"),
+                       request("font_check",root="../outside"),
                        request("pkg_list", input="../outside.pkg"),
                        request("scene_preview", output="../outside.png"),
                        request("native_frame", output="../outside-native.png", timeoutMs=100),

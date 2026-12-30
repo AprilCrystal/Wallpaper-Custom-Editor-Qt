@@ -4,6 +4,14 @@
 #include <QImage>
 
 namespace wpe::scene {
+struct FontInput {
+    QByteArray bytes;
+    QString origin, error;
+};
+FontInput fontInput(Document &doc,const QString &root,const QString &path);
+QString fontIssue(const QJsonObject &meta);
+QJsonObject checkFonts(Document &doc,const QString &root,ObjectId id={});
+
 struct TextSample {
     QImage image;
     QJsonObject meta;

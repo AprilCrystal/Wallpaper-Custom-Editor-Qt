@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.20.1 LANGUAGES CXX C)
+project(WallpaperCustomEditor VERSION 0.20.2 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -131,7 +131,7 @@ wpe_deploy_runtime(wpe-tools)
 add_library(wpe_widgets STATIC src/gui/canvas.cpp src/gui/pickmenu.cpp src/gui/livesurface.cpp src/gui/window.cpp src/gui/theme.cpp src/gui/effectpanel.cpp src/gui/programdialog.cpp src/gui/maskdialog.cpp
     src/gui/wallpaperdialog.cpp src/gui/videopane.cpp src/gui/webpane.cpp src/gui/rigcanvas.cpp src/gui/rigdialog.cpp src/gui/rigbuilder.cpp src/gui/recoverydialog.cpp src/gui/timelineview.cpp src/gui/timelinedialog.cpp src/gui/particledialog.cpp src/gui/audiodialog.cpp
     src/gui/inspector.cpp src/gui/propertydialog.cpp src/gui/propertydesign.cpp src/gui/scripttext.cpp src/gui/scriptdialog.cpp src/gui/watchdialog.cpp
-    src/gui/layerdialog.cpp src/gui/projectiondialog.cpp src/gui/assetdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
+    src/gui/layerdialog.cpp src/gui/projectiondialog.cpp src/gui/assetdialog.cpp src/gui/fontdialog.cpp src/gui/exportdialog.cpp src/gui/createdialog.cpp)
 target_link_libraries(wpe_widgets PUBLIC wpe_preview Qt6::Widgets)
 if(WIN32)
     target_link_libraries(wpe_widgets PRIVATE user32 gdi32)
@@ -142,7 +142,7 @@ add_dependencies(WPE wpe_media)
 wpe_deploy_runtime(WPE)
 install(TARGETS WPE wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.md docs/export.md docs/native-preview.md
-    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/blending.md docs/effects.md docs/puppet.md docs/recovery.md docs/standalone.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
+    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/blending.md docs/fonts.md docs/effects.md docs/puppet.md docs/recovery.md docs/standalone.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
     docs/asset-validation.json DESTINATION .)
 if(WIN32)
     install(FILES tools/verify_portable.ps1 DESTINATION .)

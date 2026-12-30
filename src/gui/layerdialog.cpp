@@ -362,11 +362,15 @@ std::optional<QJsonObject> layerDialog(QWidget *parent,const QString &kind,const
             auto label=QString("静态预览    %1 × %2 px    %3 行").arg(meta["width"].toInt())
                 .arg(meta["height"].toInt()).arg(meta["rows"].toInt());
             if (meta["fontSource"]=="system") label+="    字体未定位，暂用系统字体";
-            else if (meta["missingGlyphCount"].toInt()) label+=QString("    缺少 %1 个字形").arg(meta["missingGlyphCount"].toInt());
+            else if (meta["unresolvedGlyphCount"].toInt())
+                label+=QString("    仍缺 %1 个字形").arg(meta["unresolvedGlyphCount"].toInt());
+            else if (!meta["fallbackFamilies"].toArray().isEmpty()) label+="    使用后备字体";
+            else if (meta["missingGlyphCount"].toInt()) label+="    主字体覆盖不全";
             if (meta["truncated"].toBool()) label+="    已截断";
             QStringList details;
             for (const auto &g : meta["missingGlyphs"].toArray()) details.append(g.toString());
-            state->setToolTip(details.join(", "));
+            for (const auto &f : meta["fallbackFamilies"].toArray()) details.append(f.toString());
+            state->setToolTip(details.join("、").toHtmlEscaped());
             state->setText(label);
         });
     });

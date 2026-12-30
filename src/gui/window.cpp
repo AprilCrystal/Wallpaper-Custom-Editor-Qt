@@ -4,6 +4,7 @@
 #include "pickmenu.h"
 #include "inspector.h"
 #include "assetdialog.h"
+#include "fontdialog.h"
 #include "projectiondialog.h"
 #include "layerdialog.h"
 #include "propertydialog.h"
@@ -35,6 +36,7 @@
 #include "scene/authoring.h"
 #include "scene/effects.h"
 #include "scene/assets.h"
+#include "scene/typography.h"
 #include "native/preview.h"
 #include <QPainter>
 #include <QMessageBox>
@@ -176,7 +178,8 @@ QString diagnostic(const QJsonObject &v)
 {
     static const QHash<QString, QString> words{
         {"effects", "静态画布仅显示底图，按 F5 查看原生效果"}, {"effect-carrier", "跳过承载特效的纯色层"},
-        {"glyph-fallback", "所选字体缺少部分字形，静态预览尝试使用系统后备字体"},
+        {"glyph-fallback", "主字体缺少部分字符"}, {"glyph-missing","静态排版仍有缺字"},
+        {"font-file","字体文件缺失、不可用或受限，静态画布暂用系统字体"},
         {"system-font", "以系统字体近似绘制文本"}, {"puppet", "静态画布仅显示底图，Ctrl+F11 编辑网格，F5 查看原生变形"}, {"text", "文本尚未绘制"}, {"particle", "静态画布不播放粒子，按 F5 查看"},
         {"engine-layer", "引擎合成层没有独立底图，按 F5 查看"}, {"instanced", "仅预览单个实例"},
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
@@ -946,6 +949,9 @@ void Window::menus()
     layers->addAction(replaceAction);
     assetAction = assets->addAction(tr("查看场景资产…"), this, [this] { assetReport({}); });
     assetAction->setObjectName("sceneAssets");
+    fontAction=assets->addAction(tr("字体检查…"),this,&Window::fontReport);
+    fontAction->setObjectName("fontReviewAction");
+    fontAction->setToolTip(tr("查看所有文本层的字体来源、实际后备字体和缺少的字符"));
     assets->addSeparator();
     assets->addAction(tr("缓存设置"), this, [this] {
         toggle->setChecked(true);
@@ -2053,6 +2059,7 @@ void Window::updateActions()
     replaceAction->setEnabled(writable && !image.isEmpty() && !image.startsWith("models/util/",Qt::CaseInsensitive)
                               && !layer->object.value("size").isObject());
     assetAction->setEnabled(ready && !editor->hasDraft());
+    fontAction->setEnabled(ready && !editor->hasDraft());
     projectionAction->setEnabled(ready && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     clearRoot->setEnabled(!assetRoot.isEmpty());
     clearRoot->setToolTip(assetRoot.toHtmlEscaped());
@@ -2148,6 +2155,25 @@ void Window::replaceMediaFile(const QString &path)
 {
     if (!selected || !replaceAction->isEnabled() || path.isEmpty()) return;
     change([id=*selected,path](scene::Document &doc) { replaceMedia(doc,id,path); });
+}
+
+void Window::fontReport()
+{
+    if (nativeMode || m_busy || editor->hasDraft()) return;
+    const auto root=assetRoot;
+    status->setText(tr("正在检查文本图层…"));
+    runJob([root](scene::Document &doc){return scene::checkFonts(doc,root);},[this](const QJsonObject &data){
+        status->setText(tr("已检查 %1 个文本图层").arg(data.value("total").toInteger()));
+        const auto choice=fontDialog(this,data,selected);
+        if (!choice) return;
+        auto *item=layerItems.value(*choice);
+        if (!item) return;
+        tabs->setCurrentIndex(0);
+        if (item->isHidden()) search->clear();
+        for (auto *p=item->parent();p;p=p->parent()) p->setExpanded(true);
+        select(item);
+        layers->scrollToItem(item,QAbstractItemView::PositionAtCenter);
+    });
 }
 
 void Window::assetReport(scene::ObjectId id)
@@ -2930,7 +2956,8 @@ void Window::apply(Reply reply)
     group("native",tr("原生预览    静态画布未运行 %1 个对象的引擎功能，按 F5 查看"));
     group("static-limit",tr("静态近似    %1 个对象未完整呈现，悬停查看详情"));
     group("system-font",tr("字体替代    %1 个文本层暂用系统字体，请检查资产目录"));
-    group("glyph-fallback",tr("字形替代    %1 个文本层的字体不含部分字符，悬停查看编码"));
+    group("glyph-fallback",tr("字体覆盖    %1 层的主字体不含部分字符，可从“资源”查看字体检查"));
+    group("glyph-missing",tr("静态缺字    %1 个文本层仍有字形无法绘制，悬停查看编码"));
     group("off-canvas",tr("画布之外    %1 个图层超出画布，可在「视图」中查看工程投影"));
     QString explanation = reply.error;
     if (!ok) {

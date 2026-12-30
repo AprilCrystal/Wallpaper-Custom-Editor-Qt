@@ -7,7 +7,9 @@
 #include <QMutex>
 #include <QPainter>
 #include <QRawFont>
-#include <QScopeGuard>
+#include <QGlyphRun>
+#include <algorithm>
+#include <utility>
 #include <QTextLayout>
 #include <cmath>
 
@@ -81,41 +83,126 @@ QJsonObject fontList(Document &doc,const QString &root)
     return {{"fonts",items}};
 }
 
-TextSample typeset(const QJsonObject &layer,const QByteArray &fontBytes,const QString &source,bool paint)
+namespace {
+// The application font register is process-wide. A batch inspects one font
+// at a time and releases it before the next path, including on failed rows.
+class Typeface {
+public:
+    Typeface(const QString &requested,const QByteArray &bytes,const QString &source)
+        : guard(&registry), name(requested)
+    {
+        const auto key=name.toLower();
+        if (key.startsWith("systemfont_")) {
+            const auto family=aliases.value(key,key.mid(11)).toLower().remove(' ');
+            for (const auto &candidate : QFontDatabase::families()) {
+                if (candidate.toLower().remove(' ')!=family) continue;
+                base.setFamily(candidate);
+                origin="installed";
+                break;
+            }
+        } else if (!bytes.isEmpty()) {
+            dataFont=QRawFont(bytes,16);
+            if (dataFont.isValid()) handle=QFontDatabase::addApplicationFontFromData(bytes);
+            const auto names=handle<0 ? QStringList{} : QFontDatabase::applicationFontFamilies(handle);
+            if (!names.isEmpty()) {
+                base.setFamilies(names);
+                base.setStyleName(dataFont.styleName());
+                origin=source;
+            }
+        }
+        if (origin!="system") status="resolved";
+        else if (name.isEmpty()) status="default";
+        else if (key.startsWith("systemfont_")) status="alias-unavailable";
+        else if (!bytes.isEmpty() || source=="package" || source=="engine") status="invalid";
+        else if (!fontFile(name)) status="unsupported";
+        else status="unlocated";
+    }
+    ~Typeface() { if (handle>=0) QFontDatabase::removeApplicationFont(handle); }
+    Q_DISABLE_COPY_MOVE(Typeface)
+    TextSample render(const QJsonObject &layer,bool paint) const;
+    QString origin="system",status;
+private:
+    static QMutex registry;
+    QMutexLocker<QMutex> guard;
+    QString name;
+    QFont base;
+    QRawFont dataFont;
+    int handle=-1;
+};
+QMutex Typeface::registry;
+
+QString code(uint cp)
+{
+    return QString("U+%1").arg(cp,4,16,QChar('0')).toUpper();
+}
+
+bool visibleCharacter(uint cp)
+{
+    return !QChar::isSpace(cp) && QChar::category(cp)!=QChar::Other_Format &&
+           QChar::category(cp)!=QChar::Other_Control &&
+           !(cp>=0xfe00 && cp<=0xfe0f) && !(cp>=0xe0100 && cp<=0xe01ef);
+}
+
+struct GlyphAudit {
+    QStringList faces,substitutes;
+    QSet<uint> unresolved;
+    qsizetype zeroIndexes=0;
+    void record(const QTextLayout &layout,const QString &row,const QStringList &principal)
+    {
+        const auto runs=layout.glyphRuns(0,-1,QTextLayout::RetrieveGlyphIndexes|QTextLayout::RetrieveStringIndexes);
+        for (const auto &run : runs) {
+            const auto face=run.rawFont().familyName();
+            const auto glyphs=run.glyphIndexes();
+            const auto indices=run.stringIndexes();
+            if (glyphs.isEmpty()) continue;
+            if (!face.isEmpty() && !faces.contains(face)) faces.append(face);
+            for (qsizetype i=0;i<glyphs.size();++i) {
+                const auto pos=indices.value(i,-1);
+                if (pos<0 || pos>=row.size()) {
+                    if (!glyphs[i]) ++zeroIndexes;
+                    continue;
+                }
+                const auto ch=row.at(pos);
+                const uint cp=ch.isHighSurrogate() && pos+1<row.size() && row.at(pos+1).isLowSurrogate()
+                            ? QChar::surrogateToUcs4(ch,row.at(pos+1)) : ch.unicode();
+                if (!visibleCharacter(cp)) continue;
+                if (glyphs[i]) {
+                    if (!face.isEmpty() && !principal.contains(face,Qt::CaseInsensitive) &&
+                        !substitutes.contains(face)) substitutes.append(face);
+                } else {
+                    ++zeroIndexes;
+                    unresolved.insert(cp);
+                }
+            }
+        }
+    }
+    void describe(QJsonObject &result)
+    {
+        // QGlyphRun enumeration order varies across processes. Also sort
+        // before applying the sample limit, so CLI and MCP agree.
+        faces.sort();
+        substitutes.sort();
+        auto points=unresolved.values();
+        std::sort(points.begin(),points.end());
+        QJsonArray examples;
+        for (auto cp : std::as_const(points)) {
+            if (examples.size()>=12) break;
+            examples.append(code(cp));
+        }
+        result.insert("drawFamilies",QJsonArray::fromStringList(faces));
+        result.insert("fallbackFamilies",QJsonArray::fromStringList(substitutes));
+        result.insert("unresolvedGlyphs",examples);
+        result.insert("unresolvedGlyphCount",zeroIndexes);
+    }
+};
+
+TextSample Typeface::render(const QJsonObject &layer,bool paint) const
 {
     const auto get=[&](const QString &s){return property(layer,s);};
     auto text=get("text").toString().replace("\r\n","\n").replace('\r','\n');
     if (text.size()>65536) throw Error("Text exceeds static layout limit");
-    // Application font IDs are process-wide. Never retain data or handles
-    // across projects. The raster cache stores only finished images.
-    static QMutex mutex;
-    QMutexLocker guard(&mutex);
-    int handle=-1;
-    const auto remove=qScopeGuard([&]{ if (handle>=0) QFontDatabase::removeApplicationFont(handle); });
-    QFont font;
-    QString origin="system";
-    const auto key=get("font").toString().toLower();
-    QRawFont primary;
-    if (key.startsWith("systemfont_")) {
-        const auto family=aliases.value(key,key.mid(11)).toLower().remove(' ');
-        const auto families=QFontDatabase::families();
-        for (const auto &name : families) {
-            if (name.toLower().remove(' ')==family) {
-                font.setFamily(name);
-                origin="installed";
-                break;
-            }
-        }
-    } else if (!fontBytes.isEmpty()) {
-        primary=QRawFont(fontBytes,16);
-        if (primary.isValid()) handle=QFontDatabase::addApplicationFontFromData(fontBytes);
-        const auto names=handle<0 ? QStringList{} : QFontDatabase::applicationFontFamilies(handle);
-        if (!names.isEmpty()) {
-            font.setFamilies(names);
-            font.setStyleName(primary.styleName());
-            origin=source;
-        }
-    }
+    auto font=base;
+    auto primary=dataFont;
     const double points=qBound(1.,get("pointsize").toDouble(32),768.);
     font.setPixelSize(qRound(points*4));
     const auto spacing=get("spacing");
@@ -128,10 +215,10 @@ TextSample typeset(const QJsonObject &layer,const QByteArray &fontBytes,const QS
     QJsonArray examples;
     if (primary.isValid()) {
         for (const auto cp : text.toUcs4()) {
-            if (QChar::isSpace(cp) || QChar::category(cp)==QChar::Other_Format || cp==0xfe0f ||
+            if (!visibleCharacter(cp) ||
                 primary.supportsCharacter(cp) || absent.contains(cp)) continue;
             absent.insert(cp);
-            if (examples.size()<12) examples.append(QString("U+%1").arg(cp,4,16,QChar('0')).toUpper());
+            if (examples.size()<12) examples.append(code(cp));
         }
     }
     const QFontMetricsF metrics(font);
@@ -191,20 +278,128 @@ TextSample typeset(const QJsonObject &layer,const QByteArray &fontBytes,const QS
     TextSample result{{},{{"codec","text"},{"fontSource",origin},{"fontFamily",font.family()},
                           {"width",w},{"height",h},{"left",x},{"top",y},{"rows",lines.size()},
                           {"truncated",truncated},{"missingGlyphs",examples},{"missingGlyphCount",absent.size()}}};
-    if (!paint) return result;
-    result.image=QImage(w,h,QImage::Format_RGBA8888);
-    if (result.image.isNull()) throw Error("Cannot allocate text layer");
-    result.image.fill(get("opaquebackground").toBool()
-        ? ink(get("backgroundcolor"),get("backgroundbrightness").toDouble(1),0) : QColor(Qt::transparent));
-    QPainter painter(&result.image);
-    painter.setRenderHint(QPainter::TextAntialiasing);
-    painter.setFont(font);
-    painter.setPen(ink(get("color"),get("brightness").toDouble(1),1));
-    for (int i=0;i<lines.size();++i) {
-        const auto left=ha=="left" ? double(px) : ha=="right" ? w-px-widths[i] : (w-widths[i])*.5;
-        painter.drawText(QPointF(left,py+ascent+i*step),lines[i]);
+    result.meta.insert("requestedFont",name);
+    result.meta.insert("fontStatus",status);
+    result.meta.insert("primaryFamily",primary.familyName());
+    if (paint) {
+        result.image=QImage(w,h,QImage::Format_RGBA8888);
+        if (result.image.isNull()) throw Error("Cannot allocate text layer");
+        result.image.fill(get("opaquebackground").toBool()
+            ? ink(get("backgroundcolor"),get("backgroundbrightness").toDouble(1),0) : QColor(Qt::transparent));
     }
-    painter.end();
+    QPainter painter;
+    if (paint) {
+        if (!painter.begin(&result.image)) throw Error("Cannot start text rasterizer");
+        painter.setRenderHint(QPainter::TextAntialiasing);
+        painter.setPen(ink(get("color"),get("brightness").toDouble(1),1));
+    }
+    GlyphAudit glyphs;
+    for (int i=0;i<lines.size();++i) {
+        if (lines[i].isEmpty()) continue;
+        const auto left=ha=="left" ? double(px) : ha=="right" ? w-px-widths[i] : (w-widths[i])*.5;
+        QTextLayout row(lines[i],font);
+        QTextOption options;
+        options.setWrapMode(QTextOption::NoWrap);
+        row.setTextOption(options);
+        row.beginLayout();
+        auto line=row.createLine();
+        if (line.isValid()) line.setLineWidth(qMax(1.,widths[i]+qMax(0.,letter)));
+        row.endLayout();
+        if (!line.isValid()) continue;
+        // Qt may report an OpenType family name for the file and the
+        // preferred typographic family for runs from that very file.
+        glyphs.record(row,lines[i],{primary.familyName(),font.family()});
+        if (paint) row.draw(&painter,QPointF(left,py+ascent+i*step-line.ascent()));
+    }
+    if (paint) painter.end();
+    glyphs.describe(result.meta);
     return result;
+}
+} // namespace
+
+TextSample typeset(const QJsonObject &layer,const QByteArray &fontBytes,const QString &source,bool paint)
+{
+    Typeface face(property(layer,"font").toString(),fontBytes,source);
+    return face.render(layer,paint);
+}
+
+FontInput fontInput(Document &doc,const QString &root,const QString &path)
+{
+    FontInput result;
+    if (path.isEmpty() || path.startsWith("systemfont_",Qt::CaseInsensitive)) return result;
+    if (!fontFile(path)) {
+        result.error="unsupported";
+        return result;
+    }
+    try {
+        pkg::checkRelativePaths({path});
+        result.bytes=resolveFont(doc,root,path,result.origin);
+        if (result.origin.isEmpty()) result.error=root.isEmpty() ? "library-unset" : "missing";
+        else if (result.bytes.isEmpty()) result.error="invalid";
+    } catch (const pkg::Error &) {
+        result.error="unreadable";
+    }
+    return result;
+}
+
+QString fontIssue(const QJsonObject &meta)
+{
+    const auto status=meta.value("fontStatus").toString();
+    if (status=="layout-error") return status;
+    if (status=="missing" || status=="unreadable" || status=="invalid" || status=="unsupported")
+        return "resource-error";
+    if (status=="library-unset" || status=="unlocated") return "library-unset";
+    if (status=="alias-unavailable") return status;
+    if (meta.value("unresolvedGlyphCount").toInteger()>0) return "unresolved";
+    if (!meta.value("fallbackFamilies").toArray().isEmpty()) return "fallback";
+    if (meta.value("missingGlyphCount").toInteger()>0) return "coverage";
+    return status=="default" ? "default" : "ok";
+}
+
+QJsonObject checkFonts(Document &doc,const QString &root,ObjectId id)
+{
+    const auto objects=id ? QJsonArray{doc.get(id,"")} : doc.get({},"/objects").toArray();
+    QMap<QString,QList<int>> groups;
+    for (int i=0;i<objects.size();++i) {
+        const auto layer=objects.at(i).toObject();
+        if (layer.contains("text")) groups[property(layer,"font").toString()].append(i);
+    }
+    if (id && groups.isEmpty()) throw Error("Select a text layer to check its font");
+    QMap<int,QJsonObject> rows;
+    QJsonObject counts,origins;
+    for (auto it=groups.cbegin();it!=groups.cend();++it) {
+        const auto resource=fontInput(doc,root,it.key());
+        const Typeface face(it.key(),resource.bytes,resource.origin);
+        for (int index : it.value()) {
+            const auto layer=objects.at(index).toObject();
+            QJsonObject meta;
+            if (!property(layer,"text").isString()) {
+                meta={{"fontStatus","runtime"},{"fontSource",face.origin}};
+            } else {
+                try { meta=face.render(layer,false).meta; }
+                catch (const Error &e) {
+                    meta={{"fontStatus","layout-error"},{"fontSource",face.origin},{"message",QString::fromUtf8(e.what())}};
+                }
+            }
+            if (!resource.error.isEmpty()) meta.insert("fontStatus",resource.error);
+            const auto state=meta.value("fontStatus")=="runtime" ? QString("runtime") : fontIssue(meta);
+            QJsonArray bindings;
+            for (const auto &key : {"text","font","pointsize","visible"}) {
+                const auto wrapper=layer.value(key).toObject();
+                for (const auto &type : {"script","user","animation"})
+                    if (wrapper.contains(type)) bindings.append(QString(key)+"."+type);
+            }
+            const auto origin=meta.value("fontSource").toString();
+            auto &row=rows[index];
+            row={{"id",layer.value("id")},{"name",layer.value("name").toString()},{"font",it.key()},
+                 {"bindings",bindings},{"state",state},{"details",meta}};
+            counts.insert(state,counts.value(state).toInt()+1);
+            origins.insert(origin,origins.value(origin).toInt()+1);
+        }
+    }
+    QJsonArray layers;
+    for (const auto &row : std::as_const(rows)) layers.append(row);
+    return {{"layers",layers},{"counts",counts},{"sources",origins},{"requestedFonts",groups.size()},
+            {"total",layers.size()},{"library",!root.isEmpty()},{"mode","stored-text"}};
 }
 } // namespace wpe::scene

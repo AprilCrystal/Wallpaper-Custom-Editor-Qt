@@ -65,12 +65,12 @@ Preview fit(Preview p, int edge)
 
 void issue(QJsonArray &issues, qint64 id, const QString &code, const QString &detail = {})
 {
-    QJsonObject item{{"id", id}, {"code", code},
-                     {"severity", code=="resource-error" ? "error" : "info"}};
+    const bool resource=code=="resource-error" || code=="font-file";
+    QJsonObject item{{"id", id}, {"code", code},{"severity",resource ? "error" : "info"}};
     static const QSet<QString> approximate{"blend-fallback","3d-rotation","instanced","puppet",
                                             "default-projection","extra-passes","model","text"};
-    const auto category=code=="resource-error" ? QString("resource")
-        : code=="system-font" || code=="glyph-fallback" || code=="off-canvas" ? code
+    const auto category=resource ? QString("resource")
+        : code=="system-font" || code=="glyph-fallback" || code=="glyph-missing" || code=="off-canvas" ? code
         : approximate.contains(code) ? QString("static-limit") : QString("native");
     item.insert("category",category);
     if (!detail.isEmpty()) item.insert("detail", detail);
@@ -229,10 +229,9 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
     if (path.isEmpty() && plain(obj.value("text")).isString()) {
         if (frame || timeMs) throw pkg::Error("Text layer has no frames");
         const auto fontPath=plain(obj.value("font")).toString();
-        QString origin;
-        QByteArray bytes;
-        try { bytes=scene::resolveFont(doc,assetRoot,fontPath,origin); }
-        catch (const pkg::Error &) {}
+        const auto input=scene::fontInput(doc,assetRoot,fontPath);
+        const auto &bytes=input.bytes;
+        const auto &origin=input.origin;
         // Cache raster pixels only. No installed font or registration survives
         // the operation. Changing a loose file or style invalidates the key.
         QJsonObject style;
@@ -242,6 +241,7 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
                                "brightness","backgroundbrightness"})
             style.insert(key,plain(obj.value(key)));
         style.insert("_origin",origin);
+        style.insert("_resolution",input.error);
         QCryptographicHash hash(QCryptographicHash::Sha256);
         hash.addData(QJsonDocument(style).toJson(QJsonDocument::Compact));
         hash.addData(bytes);
@@ -250,14 +250,25 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
         if (const auto *cached=textImages.object(key)) result=*cached;
         else {
             auto sample=scene::typeset(obj,bytes,origin,true);
+            if (!input.error.isEmpty()) sample.meta.insert("fontStatus",input.error);
+            sample.meta.insert("fontIssue",scene::fontIssue(sample.meta));
             result={std::move(sample.image),std::move(sample.meta)};
             textImages.insert(key,new Preview(result),result.pixels.sizeInBytes()+1024);
         }
-        if (!fontPath.isEmpty() && result.meta.value("fontSource")=="system") issue(issues,id,"system-font",fontPath);
-        else if (result.meta.value("missingGlyphCount").toInteger()>0) {
+        const auto state=result.meta.value("fontIssue").toString();
+        if (state=="resource-error") issue(issues,id,"font-file",fontPath);
+        else if (!fontPath.isEmpty() && result.meta.value("fontSource")=="system")
+            issue(issues,id,"system-font",fontPath);
+        if (result.meta.value("unresolvedGlyphCount").toInteger()>0) {
             QStringList examples;
-            for (const auto &v : result.meta.value("missingGlyphs").toArray()) examples.append(v.toString());
-            issue(issues,id,"glyph-fallback",examples.join(", "));
+            for (const auto &v : result.meta.value("unresolvedGlyphs").toArray()) examples.append(v.toString());
+            issue(issues,id,"glyph-missing",examples.join("、"));
+        } else if (result.meta.value("missingGlyphCount").toInteger()>0) {
+            QStringList detail;
+            for (const auto &v : result.meta.value("missingGlyphs").toArray()) detail.append(v.toString());
+            const auto faces=result.meta.value("fallbackFamilies").toArray();
+            for (const auto &face : faces) detail.append(face.toString());
+            issue(issues,id,"glyph-fallback",detail.join("、"));
         }
         if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
         return result;
