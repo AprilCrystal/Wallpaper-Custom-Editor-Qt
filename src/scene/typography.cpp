@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <utility>
 #include <QTextLayout>
+#include <QtEndian>
 #include <cmath>
 
 namespace wpe::scene {
@@ -143,6 +144,27 @@ bool visibleCharacter(uint cp)
            !(cp>=0xfe00 && cp<=0xfe0f) && !(cp>=0xe0100 && cp<=0xe01ef);
 }
 
+struct VerticalMetrics {
+    double ascent,descent,lineHeight;
+};
+
+// The WinAscent of a font can differ substantially from its hhea ascender.
+// In the measured control scenes the native baseline, background and line
+// advance all follow the latter. Read the face already selected for this
+// layer. Unknown formats or unsuitable metrics retain Qt's layout values.
+VerticalMetrics verticalMetrics(const QRawFont &font,double pixels,VerticalMetrics fallback)
+{
+    if (!font.isValid()) return fallback;
+    const auto em=font.unitsPerEm();
+    const auto header=font.fontTable("hhea");
+    if (header.size()<36 || qFromBigEndian<quint32>(header.constData())!=0x00010000u ||
+        em<16 || em>16384 || !std::isfinite(em)) return fallback;
+    const auto read=[&](int offset){return qFromBigEndian<qint16>(header.constData()+offset);};
+    const int asc=read(4),desc=read(6),gap=read(8);
+    if (asc<=0 || desc>0 || gap<0 || asc-desc+gap>em*8) return fallback;
+    return {asc*pixels/em,-desc*pixels/em,(asc-desc+gap)*pixels/em};
+}
+
 struct GlyphAudit {
     QStringList faces,substitutes;
     QSet<uint> unresolved;
@@ -204,7 +226,12 @@ TextSample Typeface::render(const QJsonObject &layer,bool paint) const
     auto font=base;
     auto primary=dataFont;
     const double points=qBound(1.,get("pointsize").toDouble(32),768.);
-    font.setPixelSize(qRound(points*4));
+    // Native text uses scene units, independent of the editor monitor's DPI.
+    // Reference charts fit 300 scene pixels per 72 points. Keep fractional
+    // metrics when Qt selects the nearest integral raster size.
+    const double pixels=points*300./72.;
+    font.setPixelSize(qRound(pixels));
+    const double metricScale=pixels/font.pixelSize();
     const auto spacing=get("spacing");
     const auto letter=qBound(-1024.,component(spacing,0,0),1024.);
     const auto leading=qBound(-1024.,component(spacing,1,0),1024.);
@@ -248,7 +275,7 @@ TextSample Typeface::render(const QJsonObject &layer,bool paint) const
             auto row=layout.createLine();
             if (!row.isValid()) break;
             if (lines.size()>=maxRows) { truncated=true; break; }
-            row.setLineWidth(limit);
+            row.setLineWidth(limit/metricScale);
             lines.append(para.mid(row.textStart(),row.textLength()));
         }
         layout.endLayout();
@@ -256,28 +283,45 @@ TextSample Typeface::render(const QJsonObject &layer,bool paint) const
     }
     if (truncated && get("limituseellipsis").toBool()) {
         auto &line=lines.last();
-        line=metrics.elidedText(line+QChar(0x2026),Qt::ElideRight,limit);
+        line=metrics.elidedText(line+QChar(0x2026),Qt::ElideRight,limit/metricScale);
     }
     double width=1;
     QList<double> widths;
     for (const auto &row : std::as_const(lines)) {
-        const auto w=qMax(1.,metrics.horizontalAdvance(row)-(!row.isEmpty() ? letter : 0.));
+        // Align the last visible edge, preserving intentional trailing
+        // whitespace. Do not change strings, kerning or Unicode shaping.
+        const auto advance=metrics.horizontalAdvance(row)-(!row.isEmpty() ? letter : 0.);
+        const auto right=metrics.tightBoundingRect(row).right();
+        const auto w=qMax(1.,(row.isEmpty() || row.back().isSpace() || right<=0. ?
+                            advance : right)*metricScale);
         widths.append(w);
         width=qMax(width,w);
     }
-    const auto ascent=std::ceil(metrics.ascent()),descent=std::ceil(metrics.descent());
-    const double step=qMax(1.,std::ceil(metrics.lineSpacing())+leading);
+    const auto v=verticalMetrics(primary,pixels,{metrics.ascent()*metricScale,
+                                                metrics.descent()*metricScale,
+                                                metrics.lineSpacing()*metricScale});
+    const auto ascent=std::ceil(v.ascent),descent=std::ceil(v.descent);
+    const double lineHeight=qMax(1,qRound(v.lineHeight));
+    const double step=qMax(1.,lineHeight+leading);
     const auto extra=(lines.size()-1)*step;
-    const double height=ascent+descent+extra;
+    // The surface includes the space after the final line. The bottom
+    // anchor uses baseline + descent, excluding that last extra space.
+    const double height=step+extra;
     if (width+px*2>32768 || height+py*2>32768 || width<=0 || height<=0)
         throw Error("Text layout exceeds dimension limit");
     const int w=qMax(1,qRound(width)+2*px),h=qMax(1,qRound(height)+2*py);
     if (qint64(w)*h>32*1024*1024) throw Error("Text layout exceeds pixel limit");
-    const double x=ha=="left" ? -double(px) : ha=="right" ? px-w : -w*.5;
-    const double y=va=="top" ? -double(py) : va=="bottom" ? py-h : -(ascent+extra)*.5-py;
+    const double x=ha=="left" ? -double(px) : ha=="right" ? px-w : -std::ceil(w*.5);
+    const double y=va=="top" ? -double(py) : va=="bottom" ? -(ascent+descent+extra)-py :
+                                     -std::ceil((ascent+extra)*.5)-py;
     TextSample result{{},{{"codec","text"},{"fontSource",origin},{"fontFamily",font.family()},
                           {"width",w},{"height",h},{"left",x},{"top",y},{"rows",lines.size()},
                           {"truncated",truncated},{"missingGlyphs",examples},{"missingGlyphCount",absent.size()}}};
+    result.meta.insert("pixelSize",pixels);
+    result.meta.insert("baseline",ascent+py);
+    result.meta.insert("descent",descent);
+    result.meta.insert("lineHeight",lineHeight);
+    result.meta.insert("rowStep",step);
     result.meta.insert("requestedFont",name);
     result.meta.insert("fontStatus",status);
     result.meta.insert("primaryFamily",primary.familyName());
@@ -303,13 +347,21 @@ TextSample Typeface::render(const QJsonObject &layer,bool paint) const
         row.setTextOption(options);
         row.beginLayout();
         auto line=row.createLine();
-        if (line.isValid()) line.setLineWidth(qMax(1.,widths[i]+qMax(0.,letter)));
+        if (line.isValid()) line.setLineWidth(qMax(1.,widths[i]/metricScale+qMax(0.,letter)));
         row.endLayout();
         if (!line.isValid()) continue;
         // Qt may report an OpenType family name for the file and the
         // preferred typographic family for runs from that very file.
         glyphs.record(row,lines[i],{primary.familyName(),font.family()});
-        if (paint) row.draw(&painter,QPointF(left,py+ascent+i*step-line.ascent()));
+        if (paint) {
+            // Keep the fractional point size for long strings as well as
+            // the reported bounds, avoiding clipping at a rounded-up size.
+            painter.save();
+            painter.translate(left,py+ascent+i*step);
+            painter.scale(metricScale,metricScale);
+            row.draw(&painter,QPointF(0,-line.ascent()));
+            painter.restore();
+        }
     }
     if (paint) painter.end();
     glyphs.describe(result.meta);

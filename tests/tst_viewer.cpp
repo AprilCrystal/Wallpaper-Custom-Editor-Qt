@@ -3594,6 +3594,47 @@ export function update(value) {
         QCOMPARE(meta.value("unresolvedGlyphCount").toInt(),0);
     }
 
+    void textSurfaceMetrics()
+    {
+        QJsonObject text{{"font","systemfont_consolas"},{"text","WPE\n19"},{"pointsize",18},
+                         {"padding","8 5"},{"spacing","2 7"},{"verticalalign","top"},{"horizontalalign","left"}};
+        auto measure=[&]{return scene::typeset(text,{}, {},false).meta;};
+        auto m=measure();
+        QCOMPARE(m.value("pixelSize").toDouble(),75.);
+        QCOMPARE(m["left"].toDouble(),-8.);
+        QCOMPARE(m["top"].toDouble(),-5.);
+        const int step=m["rowStep"].toInt();
+        const int ascent=m["baseline"].toInt()-5;
+        const int descent=m["descent"].toInt();
+        QCOMPARE(step,m["lineHeight"].toInt()+7);
+        QCOMPARE(m["height"].toInt(),step*2+10);
+        if (m["fontSource"]=="installed") {
+            // The selected Windows font differs in hhea vs WinAscent.
+            // Allow one scene pixel of rounding across font revisions.
+            QVERIFY(qAbs(ascent-56)<=1);
+            QVERIFY(qAbs(descent-20)<=1);
+            QVERIFY(qAbs(step-95)<=1);
+        }
+        text["verticalalign"]="bottom";
+        text["horizontalalign"]="right";
+        m=measure();
+        QCOMPARE(m["top"].toInt(),-5-ascent-descent-step);
+        QCOMPARE(m["left"].toInt(),8-m["width"].toInt());
+        text["spacing"]="-1 -4";
+        text["verticalalign"]="center";
+        text["horizontalalign"]="center";
+        m=measure();
+        QCOMPARE(m["height"].toInt(),(step-11)*2+10);
+        QCOMPARE(m["top"].toInt(),-5-(ascent+step-11+1)/2);
+        QCOMPARE(m["left"].toInt(),-(m["width"].toInt()+1)/2);
+        text["text"]="WPE\n";
+        QCOMPARE(measure().value("rows").toInt(),2);
+        text["text"]="WPE";
+        const auto plain=measure().value("width").toInt();
+        text["text"]="WPE  ";
+        QVERIFY(measure().value("width").toInt()>plain);
+    }
+
     void fontReview_data() { nativePreview_data(); }
     void fontReview()
     {
