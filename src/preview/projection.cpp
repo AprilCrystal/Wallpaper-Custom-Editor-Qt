@@ -39,8 +39,10 @@ bool resolvePosition(QJsonObject &object,const QJsonObject &controls,const QSize
     // Recognize only the audited script, including its initializers. A new
     // statement outside update(), or a dynamic slider, must not be trusted.
     const auto source=origin.value("script").toString().replace("\r\n","\n").toUtf8();
-    if (QCryptographicHash::hash(source,QCryptographicHash::Sha256).toHex()!=
-        "151da98895ccdaed35fc14326b216b91b87afa7cd94c8a8dbfe12dec297667fd") return false;
+    // S12/S13 also store this exact function without its final newline.
+    const auto digest=QCryptographicHash::hash(source,QCryptographicHash::Sha256).toHex();
+    if (digest!="151da98895ccdaed35fc14326b216b91b87afa7cd94c8a8dbfe12dec297667fd" &&
+        digest!="22236ae7135a5a70d84c1a60e703e71bb1d2a27983b02f21c714c95b5de9efd3") return false;
     auto vector=plain(origin).toString().simplified().split(' ');
     if (vector.size()!=3) return false;
     const auto sliders=origin.value("scriptproperties").toObject();

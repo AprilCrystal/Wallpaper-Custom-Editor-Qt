@@ -107,6 +107,8 @@ def offline(args,work,stack):
             totals.update({"camera."+camera["pathState"]:1})
         result=api("scene_preview",root=root,projectDefaults=True,metadataOnly=True,maxEdge=640)
         require(result["projection"]==view and result["failed"]==0,"projection mismatch")
+        if i in (12,13):
+            require({315,248}<=set(view["resolvedOrigins"]),"no-final-newline variant missed")
         if i==19:
             require({v.get("user") for v in view["unresolvedBindings"] if v["id"]==5236}>={"x9","y9"},
                     "missing controls must not become default positions")
@@ -115,6 +117,10 @@ def offline(args,work,stack):
             require("off-canvas" not in result["issueSummary"]["info"],"unexpected off-canvas")
             require(result["fontSources"]==dict(package=5,engine=3),"font resolution")
             cam=view["activeCamera"]
+            info=next(c for c in view["cameras"] if c["id"]==cam)
+            require(cam==1297271 and info["x"]==0 and info["y"]==0 and info["zoom"]==1 and
+                    info["originControlled"] and info["zoomControlled"] and info["pathState"]=="empty",
+                    "S24 camera bindings")
             api("camera_edit",id=cam,zoom=2,fail=True)
             api("camera_edit",id=cam,x=50,y=25,fail=True)
             require(api("scene_status")==before,"binding protection")
@@ -137,8 +143,55 @@ def offline(args,work,stack):
     api("project_export",output="camera",preview=False)
     api("scene_open",input="camera",discard=True)
     require(api("scene_projection")==changed,"camera round trip")
-    require(totals["scenes"]==31 and totals["camera.empty"]==11 and totals["resolved"]==246, "sample drift")
+    require(totals["scenes"]==31 and totals["camera.empty"]==11 and totals["resolved"]==250, "sample drift")
     return dict(totals)
+
+
+def driven_camera(api,source,script):
+    # Re-use only the digest-checked script, known numeric inputs and three
+    # property identifiers. Do not start the workshop or execute other code.
+    sample=sorted(source.glob("*/scene.pkg"))[23]
+    camera=next(o for o in read_scene(sample)[0]["objects"] if o["id"]==1297271)
+    props=json.loads((sample.parent/"project.json").read_text(encoding="utf-8-sig"))["general"]["properties"]
+    require(camera["camera"]=="default" and camera["origin"]["script"]==script and
+            camera["origin"]["scriptproperties"]==dict(x=dict(user="x3",value=.5),y=dict(user="y1",value=.5))
+            and camera["zoom"]==dict(user="newproperty30",value=1),"unexpected S24 camera controls")
+    inputs={k:props[k]["value"] for k in ("x3","y1","newproperty30")}
+    require(inputs==dict(x3=0,y1=0,newproperty30=1),"S24 camera defaults changed")
+    api("scene_new",title="Script camera",width=640,height=360,background="#000000",discard=True)
+    for x,color in ((240,"#ff0000"),(400,"#00ff00")):
+        ident=api("solid_create",width=24,height=24,color=color)["id"]
+        api("canvas_transform",id=ident,x=x,y=180)
+    api("camera_edit",x=0,y=0,zoom=1)
+    api("project_export",output="driven",format="loose",preview=False)
+    base=api.root/"driven"
+    doc=json.loads((base/"scene.json").read_bytes())
+    project=json.loads((base/"project.json").read_bytes())
+    for i,(key,val) in enumerate(inputs.items()):
+        project["general"]["properties"][key]=dict(type="slider",value=val,min=-1,max=2,text=key,
+                                                     order=i,fraction=True,precision=4,step=.001)
+    layer=doc["objects"][2]
+    layer.update(origin=dict(value="70 40 500",script=script,
+                             scriptproperties=camera["origin"]["scriptproperties"]),zoom=camera["zoom"])
+    for name,item in (("scene",doc),("project",project)):
+        (base/(name+".json")).write_text(json.dumps(item),encoding="utf-8")
+    api("scene_open",input="driven",discard=True)
+    view=api("scene_projection")
+    require(view["resolvedOrigins"]==[3] and view["appliedCamera"],"unresolved script camera")
+    basePose=play(api)
+    require(basePose==[[240,180,24,24],[400,180,24,24]],"unexpected script camera projection")
+    steps=[dict(op="create",name="Locked view",length=60)]+[
+        dict(op="key",index=0,frame=f,x=32,y=16,zoom=1.5) for f in (0,60)]
+    api("camera_path_edit",id=3,steps=steps)
+    api("project_export",output="driven-packed",format="packed",preview=False)
+    api("scene_open",input="driven-packed",discard=True)
+    now=api("scene_get",id=3)["value"]
+    require(now["origin"]==layer["origin"] and now["zoom"]==layer["zoom"],"controls overwritten")
+    pathPose=play(api)
+    reference=[[152,204,36,36],[392,204,36,36]]
+    require(len(pathPose)==2,"missing script camera markers")
+    return dict(case="S24-controlled-path",defaultMarkers=basePose,pathMarkers=pathPose,
+                unboundPathMarkers=reference,agreesWithUnbound=pathPose==reference)
 
 
 def main():
@@ -182,6 +235,9 @@ def main():
             require(error<=1.0,f"marker mismatch {row}")
             print(row,flush=True)
             results.append(row)
+        controlled=driven_camera(api,source,script)
+        print(controlled,flush=True)
+        results.append(controlled)
     report.write_text(json.dumps(results,indent=2)+"\n",encoding="utf-8")
 
 
