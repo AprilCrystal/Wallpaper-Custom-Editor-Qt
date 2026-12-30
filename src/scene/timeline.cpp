@@ -261,6 +261,16 @@ Slot related(const Slot &s,const QJsonValue &ref)
 }
 } // namespace
 
+QJsonObject upsertKey(const QJsonObject &old,const QJsonObject &changes,int frame)
+{
+    return makeKey(old,changes,frame);
+}
+
+void validateCurve(const QJsonObject &animation,int count)
+{
+    validate(animation,count);
+}
+
 Draft::Draft(const Object &scene)
 {
     for (const auto &raw : scene.value("objects").toArray()) {

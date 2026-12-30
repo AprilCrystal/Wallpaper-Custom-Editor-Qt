@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "scene/document.h"
+#include "scene/camerapath.h"
 #include "scene/timeline.h"
 #include <QtTest>
 #include "scene_sample.h"
@@ -45,6 +46,142 @@ double x(const Draft &d,double f) { return sample(d.describe(origin),f).value("v
 class TimelineTest final : public QObject {
     Q_OBJECT
 private slots:
+    void cameraPathTransactions()
+    {
+        namespace cam=scene::camera;
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        scene::Document doc("Paths",640,360,"#000000");
+        const auto before=doc.get({},"");
+        const Array add{Object{{"op","create"},{"name","Dolly"},{"length",120}},
+                        Object{{"op","key"},{"index",0},{"frame",0},{"x",-24},{"y",-16},{"zoom",1.}},
+                        Object{{"op","key"},{"index",0},{"frame",120},{"x",24},{"y",16},{"zoom",1.5}},
+                        Object{{"op","queue"},{"queue","sequential"}}};
+        const auto plan=cam::edit(doc,{},{},add,{},true);
+        QVERIFY(plan["validateOnly"].toBool());
+        QCOMPARE(before,doc.get({},""));
+        QVERIFY(!doc.dirty());
+        QCOMPARE(cam::sample(plan,0,60)["zoom"].toDouble(),1.25);
+        QCOMPARE(cam::sample(plan,0,30)["x"].toDouble(),-12.);
+        QCOMPARE(cam::sample(plan,0,90)["y"].toDouble(),8.);
+        QVERIFY_EXCEPTION_THROWN(cam::sample(plan,0,121),pkg::Error);
+        const auto added=cam::edit(doc,{},{},add,plan["expected"].toString());
+        QCOMPARE(added["queue"].toString(),"sequential");
+        QCOMPARE(doc.status()["undoCount"].toInt(),1);
+        const auto id=added["id"].toInteger();
+        const auto path=added["path"].toString();
+        const auto bytes=doc.assets().readEntry(path,cam::MaxBytes);
+        const auto saved=doc.get({},"");
+        const auto asset=doc.assetVersion();
+        doc.undo();
+        QCOMPARE(before,doc.get({},""));
+        QVERIFY(!doc.dirty());
+        QVERIFY_EXCEPTION_THROWN(doc.assets().readEntry(path,cam::MaxBytes),pkg::Error);
+        doc.redo();
+        QCOMPARE(doc.get({},""),saved);
+        QCOMPARE(doc.assetVersion(),asset);
+        QCOMPARE(doc.assets().readEntry(path,cam::MaxBytes),bytes);
+        const Array insert{Object{{"op","key"},{"index",0},{"frame",60},{"x",10},{"interpolation","smooth"}}};
+        const auto mid=cam::edit(doc,id,{},insert,added["expected"].toString());
+        QVERIFY(mid["path"].toString()!=path);
+        QCOMPARE(doc.assets().readEntry(path,cam::MaxBytes),bytes);
+        QCOMPARE(cam::sample(mid,0,60)["x"].toDouble(),10.);
+        QCOMPARE(cam::sample(mid,0,60)["y"].toDouble(),0.);
+        const auto version=doc.assetVersion();
+        QVERIFY(!cam::edit(doc,id,{},insert)["changed"].toBool());
+        QCOMPARE(doc.assetVersion(),version);
+        QVERIFY_EXCEPTION_THROWN(cam::edit(doc,id,{},insert,added["expected"].toString()),pkg::Error);
+        const Array bad{Object{{"op","queue"},{"queue","random"}},
+                        Object{{"op","moveKey"},{"index",0},{"frame",60},{"to",120}}};
+        const auto stamp=doc.editStamp();
+        QVERIFY_EXCEPTION_THROWN(cam::edit(doc,id,{},bad),pkg::Error);
+        QCOMPARE(doc.editStamp(),stamp);
+        QCOMPARE(doc.get(id,"/queuemode").toString(),"sequential");
+        const auto removed=cam::edit(doc,id,{},Array{Object{{"op","removeKey"},{"index",0},{"frame",60}}});
+        QCOMPARE(removed["path"].toString(),path);
+        QCOMPARE(doc.assetVersion(),version);
+        doc.exportProject(temp.filePath("packed"),"packed","Probe");
+        doc.exportProject(temp.filePath("loose"),"loose","Probe");
+        for (const auto folder : {"packed","loose"}) {
+            scene::Document reload(temp.filePath(folder));
+            QCOMPARE(reload.get({},""),saved);
+            QCOMPARE(cam::open(reload,id)["document"],added["document"]);
+            QCOMPARE(reload.assets().readEntry(path,cam::MaxBytes),bytes);
+            reload.arrange({id},"lock");
+            QVERIFY(!cam::open(reload,id)["editable"].toBool());
+            QVERIFY_EXCEPTION_THROWN(cam::edit(reload,id,{},insert),pkg::Error);
+        }
+    }
+
+    void cameraPathSafety()
+    {
+        namespace cam=scene::camera;
+        scene::Document doc("Camera",640,360,"#223344");
+        const Object create{{"op","create"},{"name","A"},{"length",90}};
+        const auto setup=cam::apply(cam::open(doc,{}),{create});
+        auto clip=setup["document"].toObject().value("paths").toArray().first().toObject();
+        clip["future"]=Array{1,2,"preserve"};
+        auto zoom=clip["zoom"].toArray();
+        auto key=zoom.first().toObject();
+        key["future"]=77;
+        zoom.replace(0,key);
+        clip["zoom"]=zoom;
+        const Object file{{"paths",Array{clip}},{"version","future"}};
+        const QString path="scripts/camera_paths_12.json";
+        const auto original=QJsonDocument(file).toJson();
+        const Object scripted{{"value","0 0 500"},{"script","return v;"},{"user","keep"}};
+        Object layer{{"camera","default"},{"origin",scripted},{"path",path},{"id",12}};
+        doc.appendLayer(layer,{{path,original}});
+        layer["id"]=13;
+        doc.appendLayer(layer,{});
+        const Array changes{Object{{"op","duplicate"},{"index",0},{"name","B"}},
+                            Object{{"op","move"},{"index",1},{"to",0}},
+                            Object{{"op","options"},{"index",0},{"length",45},{"fps",15},{"visible",false}},
+                            Object{{"op","key"},{"index",0},{"frame",0},{"zoom",1.25}},
+                            Object{{"op","key"},{"index",0},{"frame",22},{"x",9}},
+                            Object{{"op","moveKey"},{"index",0},{"frame",22},{"to",23}}};
+        const auto out=cam::edit(doc,12,{},changes);
+        const auto edited=out["document"].toObject();
+        QCOMPARE(edited.value("version").toString(),"future");
+        const auto paths=edited.value("paths").toArray();
+        QCOMPARE(paths.at(1).toObject(),clip);
+        const auto a=paths.first().toObject();
+        QCOMPARE(a.value("future"),clip.value("future"));
+        QCOMPARE(a.value("zoom").toArray().first().toObject().value("future").toInt(),77);
+        QCOMPARE(cam::sample(out,0,23).value("x").toDouble(),9.);
+        QCOMPARE(cam::sample(out,0,45).value("seconds").toDouble(),3.);
+        QCOMPARE(doc.get(12,"/origin").toObject(),scripted);
+        QCOMPARE(doc.get(13,"/path").toString(),path);
+        QCOMPARE(doc.assets().readEntry(path,cam::MaxBytes),original);
+        const auto version=doc.assetVersion();
+        for (auto step : Array{Object{{"op","remove"},{"index",-1}},
+                               Object{{"op","options"},{"index",0},{"length",1}},
+                               Object{{"op","key"},{"index",1},{"frame",2},{"zoom",0}},
+                               Object{{"op","key"},{"index",1},{"frame",2},{"bad",1}},
+                               Object{{"op","unknown"}}}) {
+            QVERIFY_EXCEPTION_THROWN(cam::edit(doc,12,{},Array{step}),pkg::Error);
+            QCOMPARE(doc.assetVersion(),version);
+        }
+        doc.undo();
+        QCOMPARE(doc.get(12,"/path").toString(),path);
+        layer["id"]=14;
+        layer["path"]="scripts/legacy.json";
+        doc.appendLayer(layer,{{"scripts/legacy.json",R"({"paths":[{"transforms":[]}]})"}});
+        QVERIFY(!cam::open(doc,14)["editable"].toBool());
+        QVERIFY_EXCEPTION_THROWN(cam::edit(doc,14,{},changes),pkg::Error);
+        Array repeated;
+        for (int i=0;i<cam::MaxPaths;++i) repeated.append(Object{{"op","duplicate"},{"index",0}});
+        QVERIFY_EXCEPTION_THROWN(cam::apply(setup,repeated),pkg::Error);
+        auto large=setup;
+        clip["opaque"]=QString(256*1024,'a');
+        large["document"]=Object{{"paths",Array{clip}}};
+        QVERIFY_EXCEPTION_THROWN(cam::apply(large,repeated),pkg::Error);
+        QVERIFY_EXCEPTION_THROWN(cam::apply(large,{Object{{"op","create"},{"length",0}}}),pkg::Error);
+        const auto empty=cam::edit(doc,12,{},Array{Object{{"op","remove"},{"index",0}}});
+        QCOMPARE(empty["count"].toInt(),0);
+        QCOMPARE(doc.assets().readEntry(path,cam::MaxBytes),original);
+    }
+
     void interpolationAndPlayback()
     {
         Draft d(sampleData());

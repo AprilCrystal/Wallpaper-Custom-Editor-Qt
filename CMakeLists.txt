@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.20.2 LANGUAGES CXX C)
+project(WallpaperCustomEditor VERSION 0.20.3 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -105,7 +105,7 @@ target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
 include(cmake/SceneSyntax.cmake)
 add_library(wpe_scene STATIC src/scene/document.cpp src/scene/journal.cpp src/scene/recovery.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp
-    src/scene/curves.cpp src/scene/timeline.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp src/scene/audiosource.cpp
+    src/scene/curves.cpp src/scene/timeline.cpp src/scene/camerapath.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp src/scene/audiosource.cpp
     src/scene/rigformat.cpp src/scene/rig.cpp src/scene/rigedit.cpp src/scene/rigbuild.cpp
     src/scene/syntax.cpp src/scene/scripts.cpp src/scene/scriptsymbols.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
     src/scene/authoring.cpp src/scene/typography.cpp src/scene/design.cpp src/scene/effects.cpp src/scene/effectroutes.cpp src/scene/effectlibrary.cpp src/scene/effectprogram.cpp src/scene/components.cpp src/scene/stack.cpp)
@@ -142,7 +142,7 @@ add_dependencies(WPE wpe_media)
 wpe_deploy_runtime(WPE)
 install(TARGETS WPE wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.md docs/export.md docs/native-preview.md
-    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/blending.md docs/fonts.md docs/effects.md docs/puppet.md docs/recovery.md docs/standalone.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
+    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/blending.md docs/fonts.md docs/camera-paths.md docs/effects.md docs/puppet.md docs/recovery.md docs/standalone.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
     docs/asset-validation.json DESTINATION .)
 if(WIN32)
     install(FILES tools/verify_portable.ps1 DESTINATION .)

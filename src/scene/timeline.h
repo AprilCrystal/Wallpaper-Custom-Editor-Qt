@@ -18,6 +18,9 @@ QJsonArray components(const QJsonValue &base);
 QJsonObject option(const QJsonObject &animation);
 QJsonArray effectiveKeys(const QJsonObject &animation,int axis);
 double evaluate(const QJsonArray &keys,double frame);
+// Shared by property animations and external camera-path channels.
+QJsonObject upsertKey(const QJsonObject &old,const QJsonObject &changes,int frame);
+void validateCurve(const QJsonObject &animation,int count);
 QJsonObject sample(const QJsonObject &description,double frame);
 
 class Draft {

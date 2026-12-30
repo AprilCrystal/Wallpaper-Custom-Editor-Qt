@@ -5,6 +5,7 @@
 #include "scene/blend.h"
 #include "scene/scripts.h"
 #include "scene/timeline.h"
+#include "scene/camerapath.h"
 #include "scene/watchpoints.h"
 #include "preview/projection.h"
 #include "preview/media.h"
@@ -447,6 +448,28 @@ QJsonArray definitions(bool mcp)
     view.insert("root",file);
     add("scene_projection","Inspect a read-only projected layout, resolved user defaults, camera path status and unresolved position scripts.",
         {{"root",file}});
+    const QJsonObject pathAction{{"type","object"},{"properties",QJsonObject{
+        {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"create","options","duplicate","remove",
+                    "move","queue","key","moveKey","removeKey"}}}},
+        {"index",index},{"to",index},{"name",file},{"visible",boolean},{"length",index},{"fps",index},
+        {"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"single","loop"}}}},
+        {"queue",QJsonObject{{"type","string"},{"enum",QJsonArray{"random","sequential"}}}},
+        {"frame",index},{"x",between(-1.e7,1.e7)},{"y",between(-1.e7,1.e7)},{"zoom",between(.01,100)},
+        {"interpolation",QJsonObject{{"type","string"},{"enum",QJsonArray{"linear","smooth","step"}}}}
+    }},{"required",QJsonArray{"op"}},{"additionalProperties",false}};
+    const QJsonObject pathSteps{{"type","array"},{"items",pathAction},{"minItems",1},{"maxItems",scene::camera::MaxEdits}};
+    add("camera_path_get","Inspect a camera's external path document, queue, editability and stamp. "
+        "Omit id to plan a new camera. Optional steps preview an atomic edit.",
+        {{"id",id},{"root",file},{"steps",pathSteps}});
+    add("camera_path_sample","Read one path's XY offsets and zoom at a frame, without executing scripts. "
+        "Clip index starts at zero. May sample a draft before applying it.",
+        {{"id",id},{"root",file},{"index",index},{"frame",between(0,scene::timeline::MaxLength)},{"steps",pathSteps}},
+        {"index","frame"});
+    add("camera_path_edit","Apply a batch as one undoable change. Omit id to create a camera. "
+        "Clip index starts at zero. Use create/options for name, length in frames, fps, mode and visibility. "
+        "Set key values x, y or zoom at a frame, moveKey to a new frame or removeKey. "
+        "Use queue for random or sequential playback. Earlier resource bytes are retained.",
+        {{"id",id},{"root",file},{"steps",pathSteps},{"expected",file},{"validateOnly",boolean}},{"steps"});
     add("camera_edit","Create a 2D camera, or edit an existing default camera by id. Set both x and y for translation. Bound fields are protected.",
         {{"id",id},{"x",real},{"y",real},{"visible",boolean},
          {"zoom",QJsonObject{{"type","number"},{"minimum",0.01},{"maximum",100}}},
@@ -1181,6 +1204,17 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name=="camera_path_get" || name=="camera_path_sample" ||
+        (name=="camera_path_edit" && args.value("validateOnly").toBool())) {
+        const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
+        const auto steps=args.value("steps").toArray();
+        if (name=="camera_path_edit")
+            return scene::camera::edit(*m_doc,id,root,steps,args.value("expected").toString(),true);
+        auto draft=scene::camera::open(*m_doc,id,root);
+        if (!steps.isEmpty()) draft=scene::camera::apply(draft,steps);
+        if (name=="camera_path_get") return draft;
+        return scene::camera::sample(draft,args.value("index").toInt(-1),args.value("frame").toDouble());
+    }
     if (name=="rig_source") return scene::rig::Source::open(*m_doc,*id).info();
     if (name=="rig_create" && args.value("validateOnly").toBool())
         return scene::rig::create(*m_doc,*id,args.value("recipe").toObject(),args.value("steps").toArray(),
@@ -1269,7 +1303,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const bool design=name=="text_create" || name=="text_style" || name=="solid_create" ||
                       name=="compose_create" || name=="surface_style";
     const bool component=design || name=="asset_restore" || name=="media_replace" ||
-                         name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" ||
+                         name=="video_import" || name=="camera_path_edit" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" ||
                          name=="particle_edit" || name=="rig_edit" || name=="rig_create" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
@@ -1325,6 +1359,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         } else if (name=="video_import") {
             if (m_mask) throw Error("Finish the mask draft first");
             result=VideoInput::read(path(args.value("path").toString())).insert(*m_doc,args.value("name").toString());
+            select(result.value("id").toInteger());
+        } else if (name=="camera_path_edit") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
+            result=scene::camera::edit(*m_doc,id,root,args.value("steps").toArray(),args.value("expected").toString());
             select(result.value("id").toInteger());
         } else if (name=="camera_edit") {
             if (m_mask) throw Error("Finish the mask draft first");

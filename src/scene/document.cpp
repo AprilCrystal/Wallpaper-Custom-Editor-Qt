@@ -578,6 +578,14 @@ void Document::applyFields(const QMap<qint64,QJsonObject> &changes,bool designEd
                 if (!blend::supported(value.toInt(-1))) throw Error("Unknown layer blend mode");
                 if (!blend::supported(blend::mode(expected))) throw Error("Cannot rewrite an unknown layer blend mode");
                 if (property.isUndefined() && value.toInt()==0) continue;
+            } else if (designEdit && expected.value("camera")=="default" && (key=="path" || key=="queuemode")) {
+                if (property.isObject() || !value.isString()) throw Error("Bound camera resource");
+                if (key=="path") {
+                    const auto file=value.toString();
+                    pkg::checkRelativePaths({file});
+                    if (!file.startsWith("scripts/") || !file.endsWith(".json"))
+                        throw Error("Expected an indexed script resource");
+                } else if (value!="random" && value!="sequential") throw Error("Unknown path queue");
             } else if ((key=="zoom" || key=="fov") && expected.value("camera")=="default") {
                 if (!value.isDouble() || (key=="zoom" ? value.toDouble()<0.01 || value.toDouble()>100 :
                                           value.toDouble()<1 || value.toDouble()>179))

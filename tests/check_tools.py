@@ -465,6 +465,19 @@ def authoring_requests(work):
         "camera": request("camera_edit",zoom=1.5,x=20,y=0),
         "projection": request("scene_projection"),
         "projected_preview": request("scene_preview",projectDefaults=True,metadataOnly=True),
+        "empty_paths": request("camera_path_get",id=1),
+        "path_draft": request("camera_path_edit",id=1,validateOnly=True,steps=[dict(op="create",length=30)]),
+        "path_preview": request("camera_path_sample",id=1,index=0,frame=15,steps=[
+            dict(op="create",length=30),dict(op="key",index=0,frame=30,x=40,y=16,zoom=2)]),
+        "path_apply": request("camera_path_edit",id=1,steps=[
+            dict(op="create",length=30),dict(op="key",index=0,frame=30,x=40,y=16,zoom=2)]),
+        "reject_path_bounds": request("camera_path_sample",id=1,index=0,frame=31),
+        "reject_path_stale": request("camera_path_edit",id=1,steps=[dict(op="remove",index=0)],expected="stale"),
+        "reject_path_bad": request("camera_path_edit",id=1,steps=[
+            dict(op="moveKey",index=0,frame=30,to=14),dict(op="key",index=0,frame=30,zoom=0)]),
+        "path_sample": request("camera_path_sample",id=1,index=0,frame=15),
+        "path_undo": request("scene_undo"),
+        "paths_after": request("camera_path_get",id=1),
         "camera_undo": request("scene_undo"),
         "font_options": request("font_list",root="authoring/assets"),
         "fonts_empty": request("font_check"),
@@ -690,6 +703,10 @@ def check_authoring(results, png_hash):
     assert not results["undo_control"]["dirty"] and results["redo_control"]["dirty"]
     assert results["same_defaults"]==results["edited_defaults"] and not results["control_saved"]["dirty"]
     assert "missingAssets" in results["asset_checked"]
+    assert results["empty_paths"]==results["paths_after"] and results["empty_paths"]["count"]==0
+    assert results["path_draft"]["validateOnly"] and results["path_apply"]["source"]=="package"
+    assert results["path_preview"]==results["path_sample"]
+    assert [results["path_sample"][k] for k in ("x","y","zoom")]==[30,8,1.75]
     assert "fonts" in results["font_options"]
     assert results["fonts_empty"]["total"] == 0
     checked = results["fonts_title"]
@@ -1015,7 +1032,7 @@ def check_wallpaper(rows, work, png_digest):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 169
+    assert len(advertised) == len(tools) == 172
     for name, tool in tools.items():
         if name.startswith(("recovery_", "recent_")):
             assert tool["inputSchema"]["properties"]["type"] == {
@@ -1150,6 +1167,7 @@ def exercise(exe, root, mcp):
                        request("effect_list", root="../命令/authoring/assets"),
                        request("effect_add", id=7, name="scroll", root="../命令/authoring/assets"),
                        request("font_check",root="../outside"),
+                       request("camera_path_get",root="../outside"),
                        request("pkg_list", input="../outside.pkg"),
                        request("scene_preview", output="../outside.png"),
                        request("native_frame", output="../outside-native.png", timeoutMs=100),
