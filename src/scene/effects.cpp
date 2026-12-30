@@ -214,9 +214,11 @@ QJsonObject addEffect(Document &doc, qint64 id, const QString &root, const QStri
     const auto layer = doc.get(id, "").toObject();
     auto image = layer.value("image");
     if (image.isObject()) image = image.toObject().value("value");
-    if (image.toString().isEmpty()) throw Error("Select an image layer for the effect");
+    auto text=layer.value("text");
+    if (text.isObject()) text=text.toObject().value("value");
+    if (image.toString().isEmpty() && !text.isString()) throw Error("Select an image or text layer for the effect");
     if (layer.contains("effects") && !layer.value("effects").isArray())
-        throw Error("Expected an effects array on the image layer");
+        throw Error("Expected an effects array on the layer");
 
     auto effect = load(effectDirectory(root), name);
     QJsonObject constants;

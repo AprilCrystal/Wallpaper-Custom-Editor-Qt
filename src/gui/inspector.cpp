@@ -151,6 +151,12 @@ Inspector::Inspector(QWidget *parent) : QWidget(parent)
     m_opacity = number(5, tr("不透明度"), "layerOpacity", "opacity", 2, 1, " %", 100.);
     m_opacity->setRange(0, 100);
 
+    m_style=new QPushButton(tr("图层样式…"));
+    m_style->setObjectName("editLayerStyle");
+    m_style->setToolTip(tr("调整图层样式    Ctrl+Alt+T"));
+    connect(m_style,&QPushButton::clicked,this,[this]{ if (openStyle) openStyle(); });
+    m_style->hide();
+    column->addWidget(m_style);
     m_caption = new QWidget;
     auto *caption = new QVBoxLayout(m_caption);
     caption->setContentsMargins(0, 0, 0, 0);
@@ -194,6 +200,11 @@ Inspector::Inspector(QWidget *parent) : QWidget(parent)
     m_binding->hide();
     column->addStretch();
     m_scroll->setWidget(body);
+}
+
+void Inspector::styleEnabled(bool enabled)
+{
+    m_style->setEnabled(enabled);
 }
 
 bool Inspector::hasDraft() const
@@ -247,6 +258,9 @@ void Inspector::display(const Layer &layer, bool live)
         bound |= obj.value(key).isObject();
     m_binding->setVisible(bound);
     const auto caption = plain(obj.value("text"));
+    const auto path=plain(obj.value("image")).toString();
+    m_style->setVisible(caption.isString() || path=="models/util/solidlayer.json" || path=="models/util/composelayer.json");
+    m_style->setText(caption.isString() ? tr("字体与排版…") : tr("尺寸与颜色…"));
     m_caption->setVisible(caption.isString());
     if (changing || m_sourceText != caption.toString()) {
         m_sourceText = caption.toString();

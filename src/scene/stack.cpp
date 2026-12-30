@@ -177,7 +177,7 @@ QJsonObject effectStack(const Document &doc, qint64 id)
     for (const auto &entry : doc.assets().entries())
         if (entry.path.startsWith("materials/masks/") && entry.path.endsWith(".tex"))
             textures.append(entry.path.mid(10,entry.path.size()-14));
-    return {{"id",id},{"image",plain(layer.value("image")).isString()},{"textures",textures},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
+    return {{"id",id},{"image",plain(layer.value("image")).isString()},{"text",plain(layer.value("text")).isString()},{"textures",textures},{"effects",result},{"particle",particleParameters(layer)},{"follow",followsCursor(layer)},
             {"canFollow",!layer.contains("parent") && (layer.value("origin").isString() || followsCursor(layer))}};
 }
 

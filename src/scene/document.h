@@ -40,6 +40,9 @@ public:
     // One canvas gesture, including any properties omitted from the original layer.
     void setLayerProperties(qint64 id, const QJsonObject &fields);
     void setLayerGroup(const QMap<qint64,QJsonObject> &changes);
+    // Validated authoring fields and any newly imported assets form one undo step.
+    void design(qint64 id, const QJsonObject &fields, const QMap<QString,QByteArray> &files = {},
+                const pkg::FilePayloads &streams = {});
     // Complete subtree operations are validated and recorded as a single edit.
     QList<qint64> arrange(const QList<qint64> &selection, const QString &operation, const QString &name = {});
     bool locked(qint64 id) const;
@@ -78,6 +81,8 @@ private:
     QModelIndex modelIndex(int i) const;
     QStringList resolve(ObjectId id, const QString &pointer, bool edit = false) const;
     void change(const QStringList &path, const QJsonValue &value, const QString &label);
+    void applyFields(const QMap<qint64,QJsonObject> &changes, bool designEdit,
+                     const QMap<QString,QByteArray> &files, const pkg::FilePayloads &streams);
     void commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
                 const QString &label, const QMap<QString, QByteArray> *files = nullptr, bool structural = false,
                 const pkg::FilePayloads &streams = {});

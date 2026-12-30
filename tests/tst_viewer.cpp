@@ -834,6 +834,111 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void layerAuthoring_data() { nativePreview_data(); }
+    void layerAuthoring()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        const auto fmt=QSettings::defaultFormat();
+        auto reset=qScopeGuard([&]{ QSettings::setDefaultFormat(fmt); });
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (!root.isEmpty()) QSettings().setValue("assetRoot",root);
+        scene::Document blank("Title",1280,720,"#182437");
+        const auto source=dir.filePath("scene.pkg");
+        blank.save(source);
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280,820);
+        w.show();
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        QVERIFY(!act("create_text")->isEnabled());
+        w.open(source);
+        QTRY_VERIFY(!w.busy());
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        QVERIFY(tree);
+        const QString suffix=layout+"-"+theme;
+        auto enter=[&](const char *key,bool apply) {
+            bool done=false;
+            QTimer check;
+            connect(&check,&QTimer::timeout,&w,[&] {
+                auto *dialog=w.findChild<QDialog *>("layerDialog");
+                if (!dialog || !dialog->isVisible()) return;
+                check.stop();
+                QTimer::singleShot(9000,dialog,&QDialog::reject);
+                auto *ok=dialog->findChild<QPushButton *>("createConfirm");
+                auto field=[&](const char *key){return dialog->findChild<QDoubleSpinBox *>(key);};
+                auto *name=dialog->findChild<QLineEdit *>("styleName");
+                QVERIFY(ok && name);
+                if (QString(key)=="create_text") {
+                    name->setText("标题");
+                    dialog->findChild<QPlainTextEdit *>("styleText")->setPlainText("Twilight Bay");
+                    field("style_pointSize")->setValue(28);
+                    auto *font=dialog->findChild<QComboBox *>("styleFont");
+                    if (!root.isEmpty()) {
+                        const int index=font->findData("fonts/RobotoMono-Regular.ttf");
+                        QVERIFY(index>=0);
+                        font->setCurrentIndex(index);
+                    }
+                    auto *color=dialog->findChild<QLineEdit *>("style_color");
+                    color->setText("bad");
+                    QVERIFY(!ok->isEnabled());
+                    color->setText("#f1dec0");
+                    QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled(),4000);
+                    capture(*dialog,"text-"+suffix);
+                } else if (QString(key)=="styleLayer") {
+                    auto *tabs=dialog->findChild<QTabBar *>("styleTabs");
+                    tabs->setCurrentIndex(1);
+                    field("style_letterSpacing")->setValue(9);
+                    field("style_lineSpacing")->setValue(3);
+                    dialog->findChild<QCheckBox *>("style_limitRows")->setChecked(true);
+                    dialog->findChild<QCheckBox *>("style_ellipsis")->setChecked(true);
+                    QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled(),4000);
+                    capture(*dialog,"layout-"+suffix);
+                } else {
+                    field("style_width")->setValue(360);
+                    field("style_height")->setValue(170);
+                    QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled(),4000);
+                    if (QString(key)=="create_solid") capture(*dialog,"solid-"+suffix);
+                }
+                done=true;
+                if (apply) ok->click(); else dialog->reject();
+            });
+            check.start(30);
+            QVERIFY(act(key)->isEnabled());
+            act(key)->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(done && !w.busy(),12000);
+        };
+        enter("create_text",false);
+        QVERIFY(!act("undo")->isEnabled());
+        enter("create_text",true);
+        QCOMPARE(tree->topLevelItemCount(),1);
+        QVERIFY(act("styleLayer")->isEnabled() && act("addEffect")->isEnabled());
+        const auto title=w.image();
+        enter("styleLayer",true);
+        QVERIFY(title!=w.image());
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QCOMPARE(title,w.image());
+        act("redo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        capture(w,"type-canvas-"+suffix);
+        enter("create_solid",true);
+        QCOMPARE(tree->topLevelItemCount(),2);
+        QCOMPARE(w.image().pixelColor(640,360),QColor(Qt::white));
+        enter("create_compose",true);
+        QCOMPARE(tree->topLevelItemCount(),3);
+        const auto result=dir.filePath("saved.pkg");
+        w.savePackage(result);
+        QTRY_VERIFY(!w.busy());
+        scene::Document saved(result);
+        QCOMPARE(saved.get(1,"/spacing").toString(),QString("9 3"));
+        QCOMPARE(saved.get(2,"/size").toString(),QString("360 170"));
+        QCOMPARE(saved.get(3,"/image").toString(),QString("models/util/composelayer.json"));
+    }
+
     void videoLayer_data() { nativePreview_data(); }
     void videoLayer()
     {

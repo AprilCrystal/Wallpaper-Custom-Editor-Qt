@@ -6,6 +6,7 @@
 #include "gui/window.h"
 #include "scene/assets.h"
 #include "scene/authoring.h"
+#include "scene/typography.h"
 #include "scene/effects.h"
 #include "scene/components.h"
 
@@ -49,6 +50,37 @@ QJsonArray definitions(bool mcp)
                      "Explicit discard is required to replace an unsaved document.",
         {{"title", file}, {"width", dimension}, {"height", dimension}, {"background", color}, {"discard", boolean}},
         {"title", "width", "height", "background"});
+    add("font_list","List packaged fonts, fonts from an optional manual engine root and installed aliases.",
+        {{"root",file}});
+    const auto between=[](double low,double high) {
+        return QJsonObject{{"type","number"},{"minimum",low},{"maximum",high}};
+    };
+    const QJsonObject visual{{"name",file},{"color",color},{"opacity",between(0,1)},{"brightness",between(0,16)}};
+    auto textStyle=visual;
+    textStyle.insert("text",str);
+    textStyle.insert("root",file);
+    textStyle.insert("font",file);
+    textStyle.insert("fontPath",file);
+    textStyle.insert("pointSize",between(1,768));
+    textStyle.insert("backgroundColor",color);
+    textStyle.insert("backgroundBrightness",between(0,16));
+    textStyle.insert("horizontal",QJsonObject{{"type","string"},{"enum",QJsonArray{"left","center","right"}}});
+    textStyle.insert("vertical",QJsonObject{{"type","string"},{"enum",QJsonArray{"top","center","bottom"}}});
+    for (const auto key : {"opaqueBackground","limitWidth","limitRows","ellipsis"}) textStyle.insert(key,boolean);
+    for (const auto key : {"letterSpacing","lineSpacing"}) textStyle.insert(key,between(-1024,1024));
+    for (const auto key : {"paddingX","paddingY"}) textStyle.insert(key,between(0,2048));
+    textStyle.insert("maxRows",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",2048}});
+    textStyle.insert("maxWidth",between(1,32768));
+    add("text_create","Add a native text layer. Choose font from font_list or embed a local fontPath.",textStyle,{"text"});
+    textStyle.insert("id",id);
+    add("text_style","Change only supplied text and typography defaults. Preserve scripts and bindings.",textStyle,{"id"});
+    auto surface=visual;
+    for (const auto key : {"width","height"}) surface.insert(key,QJsonObject{{"type","integer"},{"minimum",1},{"maximum",8192}});
+    surface.insert("copyBackground",boolean);
+    add("solid_create","Add a native solid color layer with editable resolution.",surface);
+    add("compose_create","Add a native composition layer for effects on the background.",surface);
+    surface.insert("id",id);
+    add("surface_style","Edit the size and style of an existing solid or composition layer.",surface,{"id"});
     add("video_import","Import a local MP4 or Video project as a new editable image layer, preserving the original MP4 stream.",
         {{"path",file},{"name",str}},{"path"});
     add("image_import", "Import a local PNG, JPEG or BMP as a new selected layer. Omit name for the file stem.",
@@ -549,14 +581,29 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name=="scene_projection")
         return projectDefaults(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString()).report;
     if (name=="effect_stack") return m_renderer->effectStack(*id);
-    const bool component=name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+    if (name=="font_list") return scene::fontList(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString());
+    const bool design=name=="text_create" || name=="text_style" || name=="solid_create" ||
+                      name=="compose_create" || name=="surface_style";
+    const bool component=design || name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
         const auto revision = m_doc->revision();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
-        if (name=="mask_apply") {
+        if (design) {
+            if (m_mask) throw Error("Finish the mask draft first");
+            auto options=args;
+            if (options.contains("font") && options.contains("fontPath"))
+                throw Error("Choose a font or import a file, not both");
+            for (const auto key : {"root","fontPath"})
+                if (options.contains(key)) options.insert(key,path(options.value(key).toString()));
+            auto kind=name.section('_',0,0);
+            if (name=="surface_style")
+                kind=plain(m_doc->get(id,"/image"))=="models/util/solidlayer.json" ? "solid" : "compose";
+            result=scene::designLayer(*m_doc,kind,id,options);
+            select(result.value("id").toInteger());
+        } else if (name=="mask_apply") {
             result=m_mask->status();
             result.insert("changed",m_mask->apply(*m_doc));
             m_mask.reset();

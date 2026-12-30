@@ -1,6 +1,6 @@
-# WPE Tools 0.11.2 · CLI 和 MCP
+# WPE Tools 0.12.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **82 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **88 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -177,9 +177,17 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
 | `scene_new` | title, width, height, background, discard? | 创建空场景并返回文档状态。标题去除首尾空白后须非空，宽高分别为 16 至 8192 的整数，背景用 `#RRGGBB`。清空选择和历史，初始 `dirty` 为假 |
+| `font_list` | root? | 列出工程、指定引擎目录和已安装的受支持系统别名。相同路径优先使用工程 |
+| `text_create` | text, name?, root?, font?, fontPath?, 样式字段 | 添加并选中文本。返回布局、字体来源、缺失字形编码示例、截断和行数 |
+| `text_style` | id, text?, name?, root?, font?, fontPath?, 样式字段 | 仅变更传入的值，保留脚本、绑定和未知字段。没有变更时不增加历史 |
+| `solid_create` | name?, width?, height?, color?, opacity?, brightness?, copyBackground? | 创建原生纯色层 |
+| `compose_create` | 同上 | 创建原生合成层，默认复制背景 |
+| `surface_style` | id 及上述可选设置 | 修改已有纯色或合成层 |
 | `image_import` | path, name? | 添加并选中图片层。返回 `id`、`name`、包内的 `texture`、`material`、`model` 路径，以及图片 `width`、`height`、初始倍率 `scale` |
 | `effect_list` | root | 无需打开场景。返回可用模板数组 `effects`。每项含模板名 `name`、显示标题 `title` 和参数列表 `parameters` |
-| `effect_add` | id, root, name, parameters? | 为指定图片层追加效果并选中该层，返回图层 `id`、从零起算的效果 `index`、模板 `name`、`effectId`、`passId`、`addedFiles` 和 `parameters` |
+| `effect_add` | id, root, name, parameters? | 为指定图片或文本层追加效果并选中该层，返回图层 `id`、从零起算的效果 `index`、模板 `name`、`effectId`、`passId`、`addedFiles` 和 `parameters` |
+
+文本的 `font` 使用 `font_list` 返回的值。读取引擎字体要同时传 `root`。也可以用 `fontPath` 导入获准嵌入的 TTF 或 OTF，最大 32 MiB。两者互斥。默认系统别名为 `systemfont_arial`。通用颜色 `color` 和 `backgroundColor` 使用 `#RRGGBB`。不透明度 `opacity` 为 0–1，`brightness` 和 `backgroundBrightness` 为 0–16。其他可选字段有 `opaqueBackground`、`pointSize`、`horizontal`（left / center / right）、`vertical`（top / center / bottom）、`letterSpacing`、`lineSpacing`、`paddingX`、`paddingY`、`limitWidth`、`maxWidth`、`limitRows`、`maxRows`、`ellipsis`。旧版单值边距要同时修改 X 和 Y 到相同值。
 
 `image_import.path` 是磁盘文件路径。支持 PNG、JPEG、BMP，按图片内容识别格式。单个输入文件上限 256 MiB，图片宽高各不超过 8192 像素，像素总数不超过 32 × 1024 × 1024。省略图层名时采用去掉最后一个扩展名的文件名。导入后图片居中，较大的图片按比例缩小以适应画布，较小的图片保留原尺寸。模型、材质和 RGBA 贴图会写入场景包，导出后无需原始图片。
 
@@ -293,7 +301,7 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `tex_list` | 无 | 返回 `entries`，每项含包内路径 `entry` 和字节数 `bytes`，不解码 |
 | `tex_info` | entry | 只查头部、实际尺寸、存储尺寸、格式、标记、页面和图集帧数 |
 | `tex_preview` | entry, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 解码单张 TEX，返回图像和帧信息 |
-| `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 返回变换前的基础图像、纯色填充或系统字体渲染的文本，附资源信息和诊断 |
+| `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly?, root? | 返回变换前的基础图像、纯色填充或按可用字体排版的文本，附资源信息和诊断 |
 | `video_import` | path, name? | 将独立 MP4、Video 工程目录或其 project.json 作为可撤销视频层添加，居中并按需缩小，保留源文件所有字节 |
 | `scene_projection` | root? | 对照保存坐标与投影坐标，列出应用的相机、路径条数、已识别和未执行的脚本定位。缺失的用户引用单独列出 |
 | `camera_edit` | id?, x?, y?, zoom?, fov?, visible? | 省略 id 新建二维相机，指定 id 编辑。偏移 X、Y 同时设置，缩放 0.01–100，视场角 1–179 度，保护脚本、绑定和锁定字段 |

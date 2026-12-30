@@ -58,6 +58,7 @@ private:
     void createScene();
     void chooseEffect();
     void addComponent();
+    void designLayer(const QString &kind,scene::ObjectId id={});
     void showEffects();
     void openMask(const QJsonObject &request);
     void refreshEffects();
@@ -125,7 +126,9 @@ private:
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;
     QWidget *propertyPage;
-    QAction *componentAction, *stackAction;
+    QAction *componentAction, *stackAction, *styleAction;
+    QList<QAction *> createLayerActions;
+    QPushButton *createLayerButton;
     scene::ObjectId requestedStack;
     quint64 stackTicket=0;
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;

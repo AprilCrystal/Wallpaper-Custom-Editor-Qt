@@ -415,11 +415,38 @@ def authoring_requests(work):
         "projection": request("scene_projection"),
         "projected_preview": request("scene_preview",projectDefaults=True,metadataOnly=True),
         "camera_undo": request("scene_undo"),
-        "back_to_fixture": request("scene_open", input="edited.pkg"),
+        "font_options": request("font_list",root="authoring/assets"),
+        "new_title": request("text_create",text="WPE",pointSize=6,backgroundColor="#010203",opaqueBackground=True),
+        "title_style": request("text_style",id=1,text="Line One\nLine Two",horizontal="left",vertical="top",
+                               letterSpacing=2,lineSpacing=4,limitRows=True,maxRows=1,ellipsis=True),
+        "title_view": request("layer_preview",id=1,metadataOnly=True),
+        "title_undo": request("scene_undo"),
+        "title_initial": request("scene_get",id=1),
+        "title_redo": request("scene_redo"),
+        "title_saved": request("scene_get",id=1),
+        "reject_unknown_font": request("text_style",id=1,font="fonts/missing.ttf"),
+        "reject_font_image": request("text_style",id=1,fontPath="scene.png"),
+        "reject_short_color": request("text_style",id=1,color="#fff"),
+        "new_fill": request("solid_create",width=11,height=9,color="#ff8000"),
+        "fill_style": request("surface_style",id=2,height=19,opacity=.75),
+        "reject_text_on_solid": request("text_style",id=2,text="Wrong"),
+        "reject_bad_surface": request("surface_style",id=2,width=8192,height=8192),
+        "new_pass": request("compose_create",width=64,height=48),
+        "pass_saved": request("scene_get",id=3),
+        "back_to_fixture": request("scene_open", input="edited.pkg",discard=True),
     }
 
 
 def check_authoring(results, png_hash):
+    assert "fonts" in results["font_options"]
+    assert results["new_title"]["id"] == 1 and results["new_title"]["created"]
+    assert results["title_style"]["changed"] and results["title_view"]["truncated"]
+    assert results["title_view"]["rows"] == 1 and results["title_view"]["left"] == -8
+    assert results["title_initial"]["value"]["text"] == "WPE"
+    title = results["title_saved"]["value"]
+    assert title["text"] == "Line One\nLine Two" and title["spacing"] == "2 4" and title["opaquebackground"]
+    assert results["new_fill"]["id"] == 2 and results["fill_style"]["size"] == "11 19"
+    assert results["new_pass"]["id"] == 3 and results["pass_saved"]["value"]["copybackground"]
     assert results["camera"]["created"] and results["projection"]["appliedCamera"]
     assert results["projection"]["activeCamera"]==results["camera"]["id"]
     assert results["projection"]==results["projected_preview"]["projection"]
@@ -522,7 +549,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 82
+    assert len(advertised) == len(tools) == 88
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -539,7 +566,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 82
+        assert len(server) == len(remote) == 88
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

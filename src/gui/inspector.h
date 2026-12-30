@@ -27,7 +27,8 @@ public:
     void reset();
     std::function<void()> draftChanged;
     std::function<void(qint64, const QJsonObject &)> edited;
-    std::function<void()> assets;
+    std::function<void()> assets,openStyle;
+    void styleEnabled(bool enabled);
 
 private:
     void submit(const QString &key, const QJsonValue &value);
@@ -39,7 +40,7 @@ private:
     PropertyBox *m_x, *m_y, *m_scaleX, *m_scaleY, *m_rotation, *m_opacity;
     QWidget *m_caption;
     QPlainTextEdit *m_text;
-    QPushButton *m_apply, *m_assets;
+    QPushButton *m_apply, *m_assets, *m_style;
     QString m_sourceText, m_cleanText;
 };
 } // namespace wpe::gui

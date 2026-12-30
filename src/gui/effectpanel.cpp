@@ -213,7 +213,7 @@ void EffectPanel::selectEffect()
     up->setEnabled(effects->currentRow()>0);
     down->setEnabled(!e.isEmpty() && effects->currentRow()+1<effects->count());
     remove->setEnabled(!e.isEmpty());
-    insert->setEnabled(data.value("image").toBool());
+    insert->setEnabled(data.value("image").toBool() || data.value("text").toBool());
     visible->setVisible(!e.isEmpty());
     visible->setChecked(e.value("visible").toBool());
     passes->clear();

@@ -463,6 +463,18 @@ void Document::setLayerProperties(qint64 id, const QJsonObject &fields)
 
 void Document::setLayerGroup(const QMap<qint64,QJsonObject> &changes)
 {
+    applyFields(changes,false,{},{});
+}
+
+void Document::design(qint64 id,const QJsonObject &fields,const QMap<QString,QByteArray> &files,
+                      const pkg::FilePayloads &streams)
+{
+    applyFields({{id,fields}},true,files,streams);
+}
+
+void Document::applyFields(const QMap<qint64,QJsonObject> &changes,bool designEdit,
+                           const QMap<QString,QByteArray> &files,const pkg::FilePayloads &streams)
+{
     if (changes.isEmpty()) throw Error("Select a layer first");
     auto objects = m_scene.value("objects").toArray();
     QList<json::Patch> patches;
@@ -497,6 +509,16 @@ void Document::setLayerGroup(const QMap<qint64,QJsonObject> &changes)
                     throw Error("Invalid camera setting");
             } else if (key == "text") {
                 if (!old.isString() || !value.isString()) throw Error("Expected an existing text layer");
+            } else if (designEdit) {
+                static const QSet<QString> keys{
+                    "name","image","size","color","brightness","copybackground","font","pointsize",
+                    "spacing","padding","verticalalign","horizontalalign","limitrows","maxrows",
+                    "limitwidth","maxwidth","limituseellipsis","opaquebackground","backgroundcolor",
+                    "backgroundbrightness"};
+                if (!keys.contains(key)) throw Error("Unsupported style property: "+key);
+                if (key=="size" || key=="spacing" || (key=="padding" && !value.isDouble()))
+                    checkVector("size","0 0",value);
+                if (key=="color" || key=="backgroundcolor") checkVector("color","0 0 0",value);
             } else {
                 throw Error("Unsupported layer property: " + key);
             }
@@ -524,7 +546,8 @@ void Document::setLayerGroup(const QMap<qint64,QJsonObject> &changes)
     if (changes.size()==1) {
         const auto id = changes.firstKey();
         const int i = order(id);
-        commit({"objects",QString::number(i)},objects.at(i),std::move(patches),"Edit layer " + QString::number(id));
+        commit({"objects",QString::number(i)},objects.at(i),std::move(patches),"Edit layer " + QString::number(id),
+               files.isEmpty() && streams.isEmpty() ? nullptr : &files,designEdit,streams);
     } else {
         // Validate every member against the same original bytes before
         // pushing a single undo command. No partial edits on failure.

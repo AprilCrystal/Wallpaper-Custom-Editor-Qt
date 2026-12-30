@@ -3,9 +3,7 @@
 #include "projection.h"
 #include "scene/components.h"
 #include "scene/assets.h"
-#include <QFontDatabase>
-#include <QRawFont>
-#include <QScopeGuard>
+#include "scene/typography.h"
 #include <QJsonDocument>
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -70,7 +68,7 @@ void issue(QJsonArray &issues, qint64 id, const QString &code, const QString &de
     static const QSet<QString> approximate{"blend-fallback","3d-rotation","instanced","puppet",
                                             "default-projection","extra-passes","model","text"};
     const auto category=code=="resource-error" ? QString("resource")
-        : code=="system-font" || code=="off-canvas" ? code
+        : code=="system-font" || code=="glyph-fallback" || code=="off-canvas" ? code
         : approximate.contains(code) ? QString("static-limit") : QString("native");
     item.insert("category",category);
     if (!detail.isEmpty()) item.insert("detail", detail);
@@ -110,55 +108,6 @@ void tint(QImage &pixels, QColor c)
     }
 }
 
-Preview textLayer(const QJsonObject &object, const QString &text, const QByteArray &bytes, const QString &origin)
-{
-    const auto pointSize = qBound(1., plain(object.value("pointsize")).toDouble(32), 768.);
-    int handle=-1;
-    const auto cleanup=qScopeGuard([&] { if (handle>=0) QFontDatabase::removeApplicationFont(handle); });
-    QFont font;
-    QString source="system";
-    const auto key=plain(object.value("font")).toString().toLower();
-    if (key.startsWith("systemfont_")) {
-        auto family=key.mid(11).remove(' ');
-        if (family=="comicsans") family="comicsansms";
-        const auto families=QFontDatabase::families();
-        for (const auto &installed : families) {
-            if (installed.toLower().remove(' ')==family) {
-                font.setFamily(installed);
-                source="installed";
-                break;
-            }
-        }
-    } else if (!bytes.isEmpty()) {
-        handle=QFontDatabase::addApplicationFontFromData(bytes);
-        const auto names=handle<0 ? QStringList{} : QFontDatabase::applicationFontFamilies(handle);
-        if (!names.isEmpty()) {
-            font.setFamilies(names);
-            const QRawFont face(bytes,16);
-            if (face.isValid()) font.setStyleName(face.styleName());
-            source=origin;
-        }
-    }
-    font.setPixelSize(qRound(pointSize * 96. / 72.));
-    const QFontMetrics metrics(font);
-    auto size = layerBounds(object, metrics.size(Qt::TextExpandTabs, text)).size().toSize();
-    size = outputSize(size.expandedTo({1, 1}), 0);
-    QImage image(size, QImage::Format_RGBA8888);
-    if (image.isNull()) throw pkg::Error("Cannot allocate text layer");
-    image.fill(plain(object.value("opaquebackground")).toBool()
-                 ? color(object.value("backgroundcolor"), {}) : QColor(Qt::transparent));
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::TextAntialiasing);
-    painter.setFont(font);
-    painter.setPen(color(object.value("color")));
-    const auto h = plain(object.value("horizontalalign")).toString();
-    const auto v = plain(object.value("verticalalign")).toString();
-    const auto align = (h == "left" ? Qt::AlignLeft : h == "right" ? Qt::AlignRight : Qt::AlignHCenter)
-                     | (v == "top" ? Qt::AlignTop : v == "bottom" ? Qt::AlignBottom : Qt::AlignVCenter);
-    painter.drawText(image.rect(), int(align) | Qt::TextExpandTabs, text);
-    painter.end();
-    return {image, {{"codec","text"},{"fontSource",source},{"fontFamily",font.family()},{"width",size.width()},{"height",size.height()}}};
-}
 } // namespace
 
 QByteArray Preview::png() const
@@ -275,19 +224,15 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
         const auto fontPath=plain(obj.value("font")).toString();
         QString origin;
         QByteArray bytes;
-        if (fontPath.startsWith("fonts/")) {
-            try {
-                // Do not let an unavailable external library prevent use of a local font.
-                bytes=scene::AssetCatalog(doc).fontData(fontPath,origin);
-                if (origin.isEmpty() && !assetRoot.isEmpty())
-                    bytes=scene::AssetCatalog(doc,assetRoot).fontData(fontPath,origin);
-            } catch (const pkg::Error &) {}
-        }
+        try { bytes=scene::resolveFont(doc,assetRoot,fontPath,origin); }
+        catch (const pkg::Error &) {}
         // Cache raster pixels only. No installed font or registration survives
         // the operation. Changing a loose file or style invalidates the key.
         QJsonObject style;
         for (const auto key : {"text","font","pointsize","size","alignment","color","backgroundcolor",
-                               "opaquebackground","horizontalalign","verticalalign"})
+                               "opaquebackground","horizontalalign","verticalalign","spacing","padding",
+                               "limitrows","limituseellipsis","maxrows","limitwidth","maxwidth",
+                               "brightness","backgroundbrightness"})
             style.insert(key,plain(obj.value(key)));
         style.insert("_origin",origin);
         QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -297,10 +242,16 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
         Preview result;
         if (const auto *cached=textImages.object(key)) result=*cached;
         else {
-            result=textLayer(obj,plain(obj.value("text")).toString(),bytes,origin);
+            auto sample=scene::typeset(obj,bytes,origin,true);
+            result={std::move(sample.image),std::move(sample.meta)};
             textImages.insert(key,new Preview(result),result.pixels.sizeInBytes()+1024);
         }
         if (!fontPath.isEmpty() && result.meta.value("fontSource")=="system") issue(issues,id,"system-font",fontPath);
+        else if (result.meta.value("missingGlyphCount").toInteger()>0) {
+            QStringList examples;
+            for (const auto &v : result.meta.value("missingGlyphs").toArray()) examples.append(v.toString());
+            issue(issues,id,"glyph-fallback",examples.join(", "));
+        }
         if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
         return result;
     }
@@ -406,8 +357,12 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                 fonts.insert(source,fonts.value(source).toInt()+1);
             }
             if (!solid && !isText) tint(p.pixels, color(obj.value("color")));
-            const auto target = layerBounds(obj, p.pixels.size());
-            if (interactive) layout.cacheImage(id, p.pixels);
+            const auto target = isText ? QRectF(QPointF(p.meta.value("left").toDouble(),p.meta.value("top").toDouble()),
+                                                p.pixels.size()) : layerBounds(obj, p.pixels.size());
+            if (interactive) {
+                layout.cacheImage(id, p.pixels);
+                if (isText) layout.layers[layout.index.value(id)].rect=target;
+            }
             painter.setWorldTransform(state.imageMatrix() * scaling);
             if (!state.imageMatrix().mapRect(target).intersects(QRectF(QPointF(),canvas)))
                 issue(issues,id,"off-canvas");

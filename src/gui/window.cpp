@@ -4,6 +4,7 @@
 #include "inspector.h"
 #include "assetdialog.h"
 #include "projectiondialog.h"
+#include "layerdialog.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include "exportdialog.h"
@@ -146,6 +147,7 @@ QString diagnostic(const QJsonObject &v)
 {
     static const QHash<QString, QString> words{
         {"effects", "静态画布仅显示底图，按 F5 查看原生效果"}, {"effect-carrier", "跳过承载特效的纯色层"},
+        {"glyph-fallback", "所选字体缺少部分字形，静态预览尝试使用系统后备字体"},
         {"system-font", "以系统字体近似绘制文本"}, {"puppet", "未模拟骨骼变形"}, {"text", "文本尚未绘制"}, {"particle", "静态画布不播放粒子，按 F5 查看"},
         {"engine-layer", "引擎合成层没有独立底图，按 F5 查看"}, {"instanced", "仅预览单个实例"},
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
@@ -351,6 +353,7 @@ Window::Window(QString style, QString mode)
     tools->addAction(undoAction);
     tools->addAction(redoAction);
     canvas->picked = [this](scene::ObjectId id,bool toggle) { pickLayers(id,toggle); };
+    editor->openStyle = [this] { styleAction->trigger(); };
     editor->assets = [this] { assetReport(selected); };
     editor->draftChanged = [this] { updateActions(); };
     canvas->finishedPicking = [this] { inspectorAction->setChecked(true); };
@@ -505,12 +508,35 @@ void Window::menus()
     componentAction->setIconText("组件…");
     componentAction->setObjectName("addComponent");
     componentAction->setToolTip("添加原生粒子、音频条或鼠标跟随组件");
+    auto *createMenu=new QMenu(createLayerButton);
+    createLayerButton->setMenu(createMenu);
+    auto addDesign=[&](const QString &key,const QString &title,const QKeySequence &shortcut) {
+        auto *action=layerMenu->addAction(title,shortcut,this,[this,key]{ designLayer(key); });
+        action->setObjectName("create_"+key);
+        createMenu->addAction(action);
+        createLayerActions.append(action);
+    };
+    addDesign("text",tr("新建文本图层…"),QKeySequence("Ctrl+T"));
+    addDesign("solid",tr("新建纯色图层…"),{});
+    addDesign("compose",tr("新建合成图层…"),{});
+    styleAction=layerMenu->addAction(tr("编辑图层样式…"),QKeySequence("Ctrl+Alt+T"),this,[this] {
+        const auto *layer=canvas->selection();
+        if (!layer || !selected) return;
+        const auto path=plain(layer->object.value("image")).toString();
+        designLayer(plain(layer->object.value("text")).isString() ? "text" :
+                    path=="models/util/solidlayer.json" ? "solid" : "compose",selected);
+    });
+    styleAction->setObjectName("styleLayer");
+    layers->addAction(styleAction);
+    createMenu->addSeparator();
+    for (auto *action : {importAction,videoAction,componentAction}) createMenu->addAction(action);
+    layerMenu->addSeparator();
     stackAction=layerMenu->addAction(tr("编辑效果与遮罩"),QKeySequence("F7"),this,&Window::showEffects);
     stackAction->setObjectName("editEffects");
     layers->addAction(stackAction);
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
-    effectAction->setToolTip(tr("选中图片图层后添加 Wallpaper Engine 效果"));
+    effectAction->setToolTip(tr("选中图片或文本图层后添加 Wallpaper Engine 效果"));
     layers->setContextMenuPolicy(Qt::ActionsContextMenu);
     auto operation=[&](QString key,QString text,QString shortcut) {
         auto *action=layerMenu->addAction(text,QKeySequence(shortcut),this,[this,key]{ arrangeLayers(key); });
@@ -1266,7 +1292,12 @@ QWidget *Window::sidebar()
     search->setPlaceholderText("搜索图层   Ctrl+F");
     search->addAction(theme.icon(Symbol::Search), QLineEdit::LeadingPosition);
     auto *searchRow = new QWidget;
-    row(searchRow, 6, 5)->addWidget(search);
+    auto *searchLayout=row(searchRow,6,5);
+    searchLayout->addWidget(search,1);
+    createLayerButton=button("＋","createLayer","添加图层");
+    createLayerButton->setAccessibleName("添加图层");
+    createLayerButton->setFixedWidth(46);
+    searchLayout->addWidget(createLayerButton);
     layout->addWidget(searchRow);
     layout->addWidget(all);
     layers = new QTreeWidget;
@@ -1311,6 +1342,7 @@ QWidget *Window::sidebar()
     }
     entries->hide();
     connect(tabs, &QTabBar::currentChanged, this, [this](int index) {
+        createLayerButton->setVisible(!index);
         layers->setVisible(!index);
         entries->setVisible(index);
         search->setPlaceholderText(index ? "搜索 TEX   Ctrl+F" : "搜索图层   Ctrl+F");
@@ -1643,7 +1675,15 @@ void Window::updateActions()
     }
     const bool allowHistory = ready || (liveReady && liveSurface->editing());
     const bool editable=allowHistory && layer && selected && !editor->hasDraft() && !m_id && m_entry.isEmpty();
-    effectAction->setEnabled(editable && !layer->locked && layer->id==*selected && plain(layer->object.value("image")).isString());
+    const auto image=layer ? plain(layer->object.value("image")).toString() : QString();
+    const bool text=layer && plain(layer->object.value("text")).isString();
+    const bool writable=editable && !layer->locked && layer->id==*selected;
+    const bool canAdd=allowHistory && !m_busy && !editor->hasDraft() && !m_id && m_entry.isEmpty();
+    for (auto *action : createLayerActions) action->setEnabled(canAdd);
+    createLayerButton->setEnabled(canAdd);
+    styleAction->setEnabled(writable && (text || image=="models/util/solidlayer.json" || image=="models/util/composelayer.json"));
+    editor->styleEnabled(styleAction->isEnabled());
+    effectAction->setEnabled(writable && (text || !image.isEmpty()));
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     inspectorTabs->setTabEnabled(1,!editor->hasDraft());
@@ -1859,6 +1899,41 @@ void Window::openMask(const QJsonObject &request)
             if (paintMask(this,*draft,theme,heading) && ticket==stackTicket)
                 change([draft](scene::Document &doc){draft->apply(doc);});
             else status->setText(tr("已取消遮罩绘制"));
+        });
+    });
+}
+
+void Window::designLayer(const QString &kind,scene::ObjectId id)
+{
+    if (m_busy || m_path.isEmpty() || editor->hasDraft() || (nativeMode && !liveSurface->editing())) return;
+    const auto root=assetRoot;
+    runJob([=](scene::Document &doc) {
+        QJsonObject info;
+        if (id) info.insert("layer",doc.get(id,""));
+        if (kind=="text") {
+            try { info.insert("fonts",scene::fontList(doc,root).value("fonts")); }
+            catch (const pkg::Error &) { info.insert("fonts",scene::fontList(doc,{}).value("fonts")); }
+        }
+        return info;
+    },[this,kind,id,root](const QJsonObject &info){
+        if (nativeMode && (!liveSurface->editing() || stopping)) return;
+        auto sample=[this,kind,id,root](QJsonObject args,SampleReady finished) {
+            if (kind=="text" && !root.isEmpty()) args.insert("root",root);
+            QMetaObject::invokeMethod(worker,[this,kind,id,args,finished] {
+                scene::TextSample result;
+                QString error;
+                try { scene::designLayer(*worker->doc,kind,id,args,&result); }
+                catch (const pkg::Error &e) { error=QString::fromUtf8(e.what()); }
+                QMetaObject::invokeMethod(this,[result,error,finished] { finished(result,error); });
+            });
+        };
+        auto chosen=layerDialog(this,kind,info.value("layer").toObject(),info.value("fonts").toArray(),sceneExtent,sample);
+        if (!chosen || chosen->isEmpty()) return;
+        if (kind=="text" && !root.isEmpty()) chosen->insert("root",root);
+        inspectorTabs->setCurrentIndex(0);
+        change([owner=worker,kind,id,args=*chosen](scene::Document &doc) {
+            const auto result=scene::designLayer(doc,kind,id,args);
+            owner->newSelection=QList<qint64>{result.value("id").toInteger()};
         });
     });
 }
@@ -2096,6 +2171,7 @@ void Window::apply(Reply reply)
     group("native",tr("原生预览    静态画布未运行 %1 个对象的引擎功能，按 F5 查看"));
     group("static-limit",tr("静态近似    %1 个对象未完整呈现，悬停查看详情"));
     group("system-font",tr("字体替代    %1 个文本层暂用系统字体，请检查资产目录"));
+    group("glyph-fallback",tr("字形替代    %1 个文本层的字体不含部分字符，悬停查看编码"));
     group("off-canvas",tr("画布之外    %1 个图层超出画布，可在「视图」中查看工程投影"));
     QString explanation = reply.error;
     if (!ok) {
