@@ -33,13 +33,13 @@ bool Tools::stale() const
 // responsive while a CLI session or an MCP client is waiting for a human.
 bool Tools::readLine(std::string &line)
 {
-    if (!m_surface && !m_recovery.polling()) return bool(std::getline(std::cin,line));
-    m_recovery.poll();
+    if (!m_surface && !recoveryPolling()) return bool(std::getline(std::cin,line));
+    pollRecovery();
     auto input = std::async(std::launch::async, [&line] { return bool(std::getline(std::cin,line)); });
     while (input.wait_for(std::chrono::milliseconds(m_surface ? 12 : 150)) != std::future_status::ready) {
-        if (m_recovery.polling()) m_recovery.poll();
+        if (recoveryPolling()) pollRecovery();
         if (!m_surface) {
-            if (!m_recovery.polling()) break;
+            if (!recoveryPolling()) break;
             continue;
         }
         try { pump(); }

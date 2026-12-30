@@ -37,6 +37,18 @@ private:
     std::unique_ptr<Renderer> m_renderer;
     std::unique_ptr<MaskDraft> m_mask;
     std::unique_ptr<project::Wallpaper> m_wallpaper;
+    scene::Recovery m_videoRecovery{[this](const QString &name){return path(name);},scene::Recovery::Kind::Video};
+    scene::Recovery m_webRecovery{[this](const QString &name){return path(name);},scene::Recovery::Kind::Web};
+    scene::Recovery &directRecovery(const project::Wallpaper &w) {
+        return w.isWeb() ? m_webRecovery : m_videoRecovery;
+    }
+    bool recoveryPolling() const {
+        return m_recovery.polling() || m_videoRecovery.polling() || m_webRecovery.polling();
+    }
+    void pollRecovery() {
+        for (auto *s : {&m_recovery,&m_videoRecovery,&m_webRecovery})
+            if (s->configured()) s->poll();
+    }
     bool m_wallpaperPlaying=false;
     QString m_player;
     NativePreview m_native;

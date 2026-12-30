@@ -829,6 +829,9 @@ def recovery_requests(exe, work):
         "reject_unconfigured": request("recovery_list"),
         "reject_recovery_interval": request("recovery_configure", directory=".", intervalSeconds=3),
         "configure": request("recovery_configure", directory=".", intervalSeconds=0),
+        "video_store": request("recovery_status", type="video"),
+        "web_store": request("recovery_status", type="web"),
+        "reject_unknown_type": request("recovery_status", type="raw"),
         "points": request("recovery_list"),
         "recovery_check": request("recovery_check", key=key),
         "reject_recovery_traversal": request("recovery_check", key="../"+key),
@@ -859,6 +862,7 @@ def recovery_requests(exe, work):
 
 def check_recovery(rows, work):
     assert rows["configure"]["configured"] and not rows["configure"]["error"]
+    assert not rows["video_store"]["configured"] and rows["web_store"] == rows["video_store"]
     point, = rows["points"]["checkpoints"]
     assert point["title"] == "Draft" and not point["automatic"] and not point["active"]
     assert len(point.pop("key")) == 65 and point.pop("utcMs") > 0
@@ -990,6 +994,10 @@ def check_wallpaper(rows, work, png_digest):
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
     assert len(advertised) == len(tools) == 165
+    for name, tool in tools.items():
+        if name.startswith(("recovery_", "recent_")):
+            assert tool["inputSchema"]["properties"]["type"] == {
+                "type": "string", "enum": ["scene", "video", "web"], "default": "scene"}
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     play = tools.pop("wallpaper_play")["inputSchema"]

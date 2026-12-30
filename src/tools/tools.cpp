@@ -56,23 +56,29 @@ QJsonArray definitions(bool mcp)
     add("pkg_pack", "Pack a workspace into a new PKG.", {{"input", file}, {"output", file}}, {"input", "output"});
     const QJsonObject dimension{{"type", "integer"}, {"minimum", 16}, {"maximum", 8192}};
     const QJsonObject color{{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}};
-    add("recovery_configure","Use a private subfolder inside an existing writable local directory for this session. "
+    auto record=[&](const QString &name,QString desc,QJsonObject fields={},QJsonArray required={}) {
+        fields.insert("type",QJsonObject{{"type","string"},{"enum",QJsonArray{"scene","video","web"}},
+                                       {"default","scene"}});
+        desc+=" Choose type=scene (default), video or web. Each kind has its own directory and settings.";
+        add(name,desc,fields,required);
+    };
+    record("recovery_configure","Use a private subfolder inside an existing writable local directory for this session. "
         "Autosave every 5 to 3600 seconds while dirty. Use 0 for manual checkpoints only.",
         {{"directory",file},{"intervalSeconds",QJsonObject{{"type","integer"},{"minimum",0},{"maximum",3600}}}},
         {"directory","intervalSeconds"});
-    add("recovery_status","Read the autosave setting, pending edits, background progress, last key and errors.");
-    add("recovery_save","Commit a durable manual checkpoint. Preserves unsaved assets and the current undo position.");
-    add("recovery_list","List this directory's recovery points. Other active sessions cannot be restored or removed.");
-    add("recovery_check","Verify document and asset checksums and inspect resource dependencies without changing the open document.",
+    record("recovery_status","Read the autosave setting, pending edits, background progress, last key and errors.");
+    record("recovery_save","Commit a durable manual checkpoint. Preserves unsaved assets and the current undo position.");
+    record("recovery_list","List this directory's recovery points. Other active sessions cannot be restored or removed.");
+    record("recovery_check","Verify document and asset checksums and inspect resource dependencies without changing the open document. Use root only for scenes.",
         {{"key",file},{"root",file}},{"key"});
-    add("recovery_restore","Open a verified independent dirty copy, without overwriting the source or starting a player.",
+    record("recovery_restore","Open a verified independent dirty copy, without overwriting the source or starting a player.",
         {{"key",file},{"discard",boolean}},{"key"});
-    add("recovery_remove","Remove the selected recovery point and any unshared assets. Requires confirm=true.",
+    record("recovery_remove","Remove the selected recovery point and any unshared assets. Requires confirm=true.",
         {{"key",file},{"confirm",boolean}},{"key","confirm"});
-    add("recent_list","List recent projects in the configured local store, subject to current input permissions.");
-    add("recent_open","Open one project by recent key. Rechecks current access and preserves unsaved changes unless discarded.",
+    record("recent_list","List recent projects in the configured local store, subject to current input permissions.");
+    record("recent_open","Open one project by recent key. Rechecks current access and preserves unsaved changes unless discarded.",
         {{"key",file},{"discard",boolean}},{"key"});
-    add("recent_forget","Forget the selected recent entry. Never deletes the project.",{{"key",file}},{"key"});
+    record("recent_forget","Forget the selected recent entry. Never deletes the project.",{{"key",file}},{"key"});
     add("scene_new", "Create a blank scene with a title, pixel dimensions and #RRGGBB background. "
                      "Explicit discard is required to replace an unsaved document.",
         {{"title", file}, {"width", dimension}, {"height", dimension}, {"background", color}, {"discard", boolean}},
@@ -722,36 +728,42 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         throw Error("Unknown tool: " + name);
     validate(schema, args);
     if (m_surface && name != "native_stop") pump();
-    if (m_recovery.configured()) m_recovery.poll();
+    pollRecovery();
 
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
     const bool discard = args.value("discard").toBool();
     const auto key=args.value("key").toString();
+    const auto recType=args.value("type").toString("scene");
+    auto &store=recType=="video" ? m_videoRecovery : recType=="web" ? m_webRecovery : m_recovery;
     if (name=="recovery_configure") {
         // Validate the output parent, even when a read-only source root
         // happens to contain a state directory created by a different tool.
         const auto local=args.value("directory").toString();
-        const auto state=path(QDir(local).filePath(".wpe-local-v1"),true);
-        m_recovery.configure(QFileInfo(state).absolutePath(),args.value("intervalSeconds").toInt());
-        return m_recovery.status();
+        const auto state=path(QDir(local).filePath(scene::Recovery::folder(store.kind())),true);
+        store.configure(QFileInfo(state).absolutePath(),args.value("intervalSeconds").toInt());
+        return store.status();
     }
-    if (name=="recovery_status") return m_recovery.status();
-    if (name=="recovery_list") return {{"checkpoints",m_recovery.list()}};
+    if (name=="recovery_status") return store.status();
+    if (name=="recovery_list") return {{"checkpoints",store.list()}};
     if (name=="recovery_save") {
-        if (m_mask) throw Error("Apply or cancel the mask draft first");
-        return m_recovery.save();
+        if (m_mask && store.kind()==scene::Recovery::Kind::Scene) throw Error("Apply or cancel the mask draft first");
+        return store.save();
+    }
+    if (name=="recovery_check" && store.kind()!=scene::Recovery::Kind::Scene) {
+        if (args.contains("root")) throw Error("Only scene recovery accepts an engine asset root");
+        return project::Wallpaper::verify(store,key);
     }
     if (name=="recovery_check")
-        return m_recovery.verify(key,args.contains("root") ? path(args.value("root").toString()) : QString());
+        return store.verify(key,args.contains("root") ? path(args.value("root").toString()) : QString());
     if (name=="recovery_remove") {
         if (!args.value("confirm").toBool()) throw Error("Confirm removal of this checkpoint");
-        m_recovery.remove(key);
+        store.remove(key);
         return {{"removed",true}};
     }
-    if (name=="recent_list") return {{"projects",m_recovery.recent()}};
+    if (name=="recent_list") return {{"projects",store.recent()}};
     if (name=="recent_forget") {
-        m_recovery.forget(key);
+        store.forget(key);
         return {{"forgotten",true}};
     }
     if (name=="script_watchpoints") return scene::script::watchpoints(args.value("source").toString());
@@ -837,16 +849,30 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                                      args.value("tokens").toBool());
     if (m_wallpaperPlaying && name.startsWith("web_") && name!="web_files" && name!="web_source" && name!="web_check")
         throw Error("Use native_stop before changing a playing Web wallpaper");
-    if (name=="wallpaper_open" || name=="wallpaper_close" || name=="web_new") {
+    const bool independentOpen=store.kind()!=scene::Recovery::Kind::Scene &&
+            (name=="recent_open" || name=="recovery_restore");
+    if (name=="wallpaper_open" || name=="wallpaper_close" || name=="web_new" || independentOpen) {
         if (m_wallpaper && m_wallpaper->dirty() && !discard)
             throw Error("Unsaved wallpaper changes. Save first or explicitly discard.");
         if (name=="wallpaper_close") {
+            if (m_wallpaper) directRecovery(*m_wallpaper).finish(true);
             m_wallpaper.reset();
             return {{"closed",true}};
         }
+        QString source;
+        std::unique_ptr<project::Wallpaper> next;
         if (name=="web_new")
-            m_wallpaper=std::make_unique<project::Wallpaper>(project::Wallpaper::NewWeb{args.value("title").toString()});
-        else m_wallpaper=std::make_unique<project::Wallpaper>(input(),args.value("type").toString("video"));
+            next=std::make_unique<project::Wallpaper>(project::Wallpaper::NewWeb{args.value("title").toString()});
+        else if (name=="recovery_restore") next=project::Wallpaper::restore(store,key);
+        else {
+            source=name=="recent_open" ? store.recentPath(key) : input();
+            next=std::make_unique<project::Wallpaper>(source,args.value("type").toString("video"));
+        }
+        // Do not detach the current session until the new document has
+        // passed all of its checks. Preserve a selected automatic checkpoint.
+        if (m_wallpaper) directRecovery(*m_wallpaper).finish(name!="recovery_restore");
+        next->attach(directRecovery(*next),source);
+        m_wallpaper=std::move(next);
         return m_wallpaper->status();
     }
     if (name.startsWith("web_")) {
@@ -885,6 +911,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         else if (name=="wallpaper_redo") doc.redo();
         else if (name=="wallpaper_save") {
             auto result=doc.saveAs(output());
+            directRecovery(doc).noteSaved(QDir(output()).filePath("project.json"));
             result.insert("output",args.value("output"));
             return result;
         } else if (name=="wallpaper_play") {
