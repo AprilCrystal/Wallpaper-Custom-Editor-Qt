@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
-#include "watch.h"
+#include "seek.h"
 #include "scene/properties.h"
 #include <QJsonDocument>
 #include <QCoreApplication>
@@ -13,6 +13,7 @@
 #include <utility>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <dwmapi.h>
 #include <tlhelp32.h>
 #endif
 
@@ -172,6 +173,7 @@ struct NativePreview::Session {
 #ifdef Q_OS_WIN
     QString exe, token;
     QJsonObject controls;
+    std::unique_ptr<TimelineSeek> timeline;
     QJsonValue scene;
     quint64 assets=0;
     int updates=0;
@@ -281,7 +283,7 @@ QJsonObject NativePreview::status() const
 #ifdef Q_OS_WIN
     if (session) return {{"active", session->active()}, {"frame", session->serial},
                          {"windowName", session->token}, {"source", "Wallpaper Engine"},
-                         {"propertyUpdates",session->updates}};
+                         {"propertyUpdates",session->updates},{"timelineSeek",bool(session->timeline)}};
 #endif
     return {{"active", false}};
 }
@@ -289,7 +291,7 @@ QJsonObject NativePreview::status() const
 bool NativePreview::current(const scene::Document &doc) const
 {
 #ifdef Q_OS_WIN
-    return session && session->active() && session->assets==doc.assetVersion() &&
+    return session && !session->timeline && session->active() && session->assets==doc.assetVersion() &&
            session->scene==doc.get({},"") && session->controls==doc.controls();
 #else
     Q_UNUSED(doc);
@@ -300,7 +302,7 @@ bool NativePreview::current(const scene::Document &doc) const
 bool NativePreview::syncValues(const scene::Document &doc)
 {
 #ifdef Q_OS_WIN
-    if (!session || !session->active() || cancelled) return false;
+    if (!session || session->timeline || !session->active() || cancelled) return false;
     auto &s=*session;
     if (s.assets!=doc.assetVersion() || s.scene!=doc.get({},"")) return false;
     const auto next=doc.controls();
@@ -353,7 +355,8 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
 }
 
 QJsonObject NativePreview::startSession(scene::Document &doc,const QString &player,QSize size,
-                                        const QString &scratchRoot,bool borderless,const ScriptProbe *probe)
+                                        const QString &scratchRoot,bool borderless,
+                                        const std::function<void(const QTemporaryDir &)> &prepare)
 {
 #ifdef Q_OS_WIN
     const QFileInfo input(player);
@@ -386,7 +389,7 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
         s.scratch = std::make_unique<QTemporaryDir>(QDir(parent).filePath("wpe-native-XXXXXX"));
         if (!s.scratch->isValid()) throw Error(s.scratch->errorString());
         const auto project = s.scratch->filePath("project");
-        if (probe) probe->publish(doc,*s.scratch);
+        if (prepare) prepare(*s.scratch);
         else doc.exportProject(project, "packed", "WPE Preview");
         s.scene=doc.get({},"");
         s.controls=doc.controls();
@@ -396,7 +399,7 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
         s.requested = true;
         // Isolated regression probes request a background window, without touching
         // the user's editor, wallpaper settings, pointer or desktop geometry.
-        const bool unattended=probe || qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
+        const bool unattended=prepare || qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
         const int x=unattended ? GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+32 : 60;
         QStringList args{"openWallpaper", "-file", QDir::toNativeSeparators(project + "/project.json"),
                        "-playInWindow", s.token, "-width", QString::number(size.width()),
@@ -413,8 +416,15 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
         }
         if (cancelled || !s.owned() || !IsWindowVisible(s.window))
             throw Error("Wallpaper Engine preview window unavailable or cancelled");
-        if (unattended && s.owned())
+        if (unattended && s.owned()) {
             SetWindowPos(s.window,HWND_BOTTOM,x,60,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+            if (prepare && s.owned()) {
+                // Keep the requested client size. Only opt this temporary window
+                // out of Windows 11's rounded corners. Older compositors ignore it.
+                const DWORD corners=DWMWCP_DONOTROUND;
+                DwmSetWindowAttribute(s.window,DWMWA_WINDOW_CORNER_PREFERENCE,&corners,sizeof(corners));
+            }
+        }
         QObject::connect(&s.stream, &QProcess::readyReadStandardOutput, &s.stream, [&s] { s.drain(); });
         s.stream.start(helper, {QDir::toNativeSeparators(path), s.token, QString::number(pid),
                                QString::number(quintptr(s.window))}, QIODevice::ReadOnly);
@@ -425,8 +435,81 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
         throw;
     }
 #else
-    Q_UNUSED(doc) Q_UNUSED(player) Q_UNUSED(size) Q_UNUSED(scratchRoot) Q_UNUSED(borderless) Q_UNUSED(probe)
+    Q_UNUSED(doc) Q_UNUSED(player) Q_UNUSED(size) Q_UNUSED(scratchRoot) Q_UNUSED(borderless) Q_UNUSED(prepare)
     throw Error("Native Wallpaper Engine preview requires Windows");
+#endif
+}
+
+Preview NativePreview::seek(scene::Document &doc,const QString &player,const QJsonObject &request,
+                            const QString &scratchRoot)
+{
+#ifdef Q_OS_WIN
+    if (!request.value("trusted").toBool()) throw Error("Only seek explicitly trusted scenes with trusted=true");
+    if (session && !session->timeline && session->active())
+        throw Error("Stop normal playback before seeking an animation");
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const bool reuse=session && session->timeline && session->active() && !cancelled &&
+        session->exe==QFileInfo(player).canonicalFilePath() && session->assets==doc.assetVersion() &&
+        session->scene==doc.get({},"") && session->controls==doc.controls() && session->timeline->matches(request);
+    try {
+        if (!reuse) {
+            auto seek=std::make_unique<TimelineSeek>(doc,request);
+            startSession(doc,player,seek->size(),scratchRoot,false,[&](const QTemporaryDir &dir){
+                seek->publish(doc,dir);
+            });
+            session->timeline=std::move(seek);
+        }
+        auto &s=*session;
+        auto &track=*s.timeline;
+        auto send=[&](const QJsonObject &values) {
+            PlayerCommand guard(s.pid);
+            if (cancelled || !s.active() || !matches(s.pid,s.exe)) throw Error("Seek cancelled or player unavailable");
+            control(s.exe,{"applyProperties","-location",s.token},values);
+            ++s.updates;
+        };
+        if (reuse) send(track.requestFrame(request));
+        QElapsedTimer wait;
+        wait.start();
+        bool received=false,matchedSize=false;
+        int clean=0,markers=0;
+        QSize actual;
+        while (!cancelled && wait.elapsed()<9000) {
+            auto captured=frame(received ? 2400 : 6000);
+            actual=captured.pixels.size();
+            if (actual!=track.size()) continue;
+            matchedSize=true;
+            const auto mask=track.receiptMask(captured.pixels);
+            markers|=mask;
+            if (!received && mask==7) {
+                received=true;
+                send(track.hideReceipt());
+                continue;
+            }
+            if (!received) continue;
+            clean=mask==0 ? clean+1 : 0;
+            if (clean<2) continue;
+            auto &data=captured.meta;
+            data.insert("timeline",track.description());
+            data.insert("reusedWindow",reuse);
+            data.insert("windowName",s.token);
+            data.insert("elapsedMs",elapsed.elapsed());
+            if (!request.value("keepOpen").toBool()) stop();
+            return captured;
+        }
+        if (!matchedSize && !cancelled)
+            throw Error(QString("Timeline client was %1x%2, expected %3x%4").arg(actual.width()).arg(actual.height())
+                        .arg(track.size().width()).arg(track.size().height()));
+        throw Error(cancelled ? "Seek cancelled" : received ? "Could not clear the native frame markers"
+               : markers ? "Partial timeline receipt. Check camera, postprocessing and occlusion"
+               : "The player did not confirm this animation frame. Check animation, camera, scripts and postprocessing");
+    } catch (...) {
+        if (session && session->timeline) stop();
+        throw;
+    }
+#else
+    Q_UNUSED(doc) Q_UNUSED(player) Q_UNUSED(request) Q_UNUSED(scratchRoot)
+    throw Error("Native timeline preview requires Windows");
 #endif
 }
 

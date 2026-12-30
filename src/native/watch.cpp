@@ -372,7 +372,9 @@ QJsonObject NativePreview::watch(scene::Document &doc,const QString &player,cons
     QJsonArray samples;
     int frames=0,discarded=0,ready=0;
     qint64 last=-1,sequence=0;
-    startSession(doc,player,probe.size(),scratchRoot,false,&probe);
+    startSession(doc,player,probe.size(),scratchRoot,false,[&](const QTemporaryDir &dir){
+        probe.publish(doc,dir);
+    });
     try {
         QElapsedTimer timer;
         timer.start();

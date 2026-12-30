@@ -514,6 +514,7 @@ def authoring_requests(work):
             dict(op="move",id=1,path="/origin",keys=[dict(channel=0,frame=60)],offset=-60)]),
         "reject_target": request("timeline_edit",steps=[dict(op="create",id=1,path="/id")]),
         "reject_bad_curve": request("timeline_edit",steps=[dict(op="key",id=1,path="/origin",channel=0,frame=0,back=dict(x=1,y=0))]),
+        "reject_untrusted_frame": request("timeline_seek",id=1,path="/origin",frame=1,trusted=False),
         "reject_float_time": request("timeline_edit",steps=[dict(op="key",id=1,path="/origin",channel=0,frame=0.1,value=4)]),
         "at_frame_after": request("timeline_sample",id=1,path="/origin",frame=90),
         "undo_tracks": request("scene_undo"),
@@ -665,9 +666,11 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 115
+    assert len(advertised) == len(tools) == 116
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
+    seek = tools.pop("timeline_seek")["inputSchema"]
+    assert seek["required"]==["id", "path", "frame", "trusted", "player"]
     watch = tools.pop("script_watch")["inputSchema"]
     assert watch["required"]==["id", "path", "expressions", "trusted", "player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -686,6 +689,9 @@ def check_catalog(advertised, calls, server=None):
         remote = {t["name"]: t for t in server}
         assert len(server) == len(remote) == len(advertised)
         assert not remote.pop("native_check")["inputSchema"]["properties"]
+        seek_api = remote.pop("timeline_seek")["inputSchema"]
+        assert seek_api["required"]==seek["required"][:-1]
+        assert seek_api["properties"]=={k:v for k,v in seek["properties"].items() if k!="player"}
         watch_api = remote.pop("script_watch")["inputSchema"]
         assert watch_api["required"]==watch["required"][:-1]
         assert watch_api["properties"]=={k:v for k,v in watch["properties"].items() if k!="player"}

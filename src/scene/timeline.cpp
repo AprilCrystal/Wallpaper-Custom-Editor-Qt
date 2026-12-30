@@ -3,6 +3,7 @@
 #include "document.h"
 #include "scripts.h"
 #include <QSet>
+#include <algorithm>
 #include <cmath>
 
 namespace wpe::scene::timeline {
@@ -533,14 +534,15 @@ QJsonValue withProperty(QJsonValue root,const QStringList &tokens,int index,cons
 }
 } // namespace
 
-bool Document::editTimeline(const QJsonArray &steps)
+QList<json::Patch> Document::timelinePatches(const QJsonArray &steps,QJsonArray &objects) const
 {
+    objects=m_scene.value("objects").toArray();
+    if (steps.isEmpty()) return {};
     timeline::Draft draft(m_scene);
     for (const auto &s : steps)
         if (locked(s.toObject().value("id").toInteger(-1))) throw pkg::Error("Layer is locked");
     draft.apply(steps);
-    if (draft.changes().isEmpty()) return false;
-    auto objects=m_scene.value("objects").toArray();
+    if (draft.changes().isEmpty()) return {};
     QList<json::Patch> patches;
     QMap<int,QJsonObject> additions;
     for (auto i=draft.changes().constBegin();i!=draft.changes().constEnd();++i) {
@@ -577,6 +579,15 @@ bool Document::editTimeline(const QJsonArray &steps)
     }
     for (auto i=additions.constBegin();i!=additions.constEnd();++i)
         patches.append(json::insertMembers(m_raw,{"objects",QString::number(i.key())},i.value()));
+    return patches;
+}
+
+bool Document::editTimeline(const QJsonArray &steps)
+{
+    if (steps.isEmpty()) throw pkg::Error("Expected timeline commands");
+    QJsonArray objects;
+    auto patches=timelinePatches(steps,objects);
+    if (patches.isEmpty()) return false;
     commit({"objects"},objects,patches,"Edit animation tracks");
     return true;
 }

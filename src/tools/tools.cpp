@@ -338,6 +338,13 @@ QJsonArray definitions(bool mcp)
     add("script_watch","Observe one to four dotted names or $return in a temporary instrumented native scene. "
         "Choose event (default update) and mode (default return). before requires a line from script_watchpoints. "
         "Stop active previews first. trusted=true executes scene scripts and may play audio. "+player,watch,watchRequired);
+    QJsonObject seek{{"id",id},{"path",pointer},{"frame",between(0,scene::timeline::MaxLength)},
+        {"steps",commands},{"stabilize",boolean},{"keepOpen",boolean},{"trusted",boolean},{"output",file},{"metadataOnly",boolean}};
+    QJsonArray seekRequired{"id","path","frame","trusted"};
+    if (!mcp) {seek.insert("player",file); seekRequired.append("player");}
+    add("timeline_seek","Pause a selected property animation in a temporary native copy. Return the actual frame after confirmation. "
+        "Optional draft steps never change the project. keepOpen allows repeated jumps in the same named window until native_stop. "
+        "stabilize=true adds 0.0001 to interior integer positions. Other animations continue. Requires trusted=true. Scripts may execute and audio may play. "+player,seek,seekRequired);
     add("native_check","Check selected player and report a running sibling by name only. Never launches or changes players.",
         mcp ? QJsonObject{} : QJsonObject{{"player",file}},required);
     add("native_status", "Check if this session's native preview is active and if its scene or assets changed.");
@@ -551,7 +558,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return result;
     }
     if (name == "native_stop") return stopNative();
-    if ((name == "native_start" || name=="native_check" || name=="script_watch") && !m_root.isEmpty() && m_player.isEmpty())
+    if ((name == "native_start" || name=="native_check" || name=="script_watch" || name=="timeline_seek") && !m_root.isEmpty() && m_player.isEmpty())
         throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
     if (name=="native_check")
         return NativePreview::checkPlayer(playerFile(m_root.isEmpty()?args.value("player").toString():m_player));
@@ -981,7 +988,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto entry = args.value("entry").toString();
     if (name == "tex_list") return {{"entries", textures.list()}};
     if (name == "tex_info") return textures.info(entry).json();
-    if (name.endsWith("_preview") || name == "native_frame") {
+    if (name.endsWith("_preview") || name == "native_frame" || name=="timeline_seek") {
         const int edge = args.value("maxEdge").toInt(1600);
         const int frame = args.value("frame").toInt(), time = args.value("timeMs").toInt();
         const bool metadata = args.value("metadataOnly").toBool();
@@ -1002,6 +1009,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                 painter.end();
                 preview.pixels=overlay;
             }
+        } else if (name=="timeline_seek") {
+            if (m_surface || m_mask) throw Error("Finish interactive playback or masking before seeking a track");
+            const auto player=playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
+            preview=m_native.seek(*m_doc,player,args,m_root);
         } else if (name == "native_frame") {
             preview = m_native.frame(args.value("timeoutMs").toInt(10000));
             if (preview.pixels.isNull()) throw Error("No frame from native preview");

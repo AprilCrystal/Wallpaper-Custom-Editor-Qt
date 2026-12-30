@@ -75,6 +75,9 @@ public:
     // scratch directory. Normal export never receives temporary layer data.
     void exportObservation(const QTemporaryDir &scratch,qint64 id,const QString &pointer,
                            const QString &source,const QJsonArray &extra);
+    void exportTimeline(const QTemporaryDir &scratch,const QJsonArray &steps,qint64 id,
+                        const QString &pointer,const QString &label,const QJsonObject &controls,
+                        const QJsonArray &markers);
     // Conversions create a fresh scene but must not publish inside the source.
     void protectSource(const QString &inputDirectory);
     bool dirty() const { return !m_history.isClean(); }
@@ -82,7 +85,9 @@ public:
 
 private:
     QJsonObject publish(const QString &newDirectory,const QString &format,const QString &title,
-                        const QByteArray &previewPng,const QByteArray &sceneBytes);
+                        const QByteArray &previewPng,const QByteArray &sceneBytes,
+                        const QJsonObject &temporaryControls={});
+    QList<json::Patch> timelinePatches(const QJsonArray &steps,QJsonArray &objects) const;
     struct Node {
         qint64 id;
         int parent = -1;

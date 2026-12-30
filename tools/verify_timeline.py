@@ -13,7 +13,7 @@ import time
 from probe_structure import SCENE, index, member_span, require, same_bytes, take
 from verify_canvas import Pair, read_scene, identical
 from verify_component_pixels import capture
-from verify_live import Session
+from verify_live import Session, verify_png
 from verify_scripts import pointer
 
 
@@ -165,6 +165,147 @@ def offline(args):
             "unexpected sample set")
     return dict(totals)
 
+
+def author(api, mode, name=""):
+    api("scene_new", title="WPE native timeline", width=640, height=360, background="#000000", discard=True)
+    marker = api("solid_create", width=24, height=24, color="#ff0000")["id"]
+    api("canvas_transform", id=marker, x=80, y=180)
+    ref = dict(id=marker, path="/origin")
+    api("timeline_edit", steps=[dict(**ref, op="create", name=name, mode=mode, length=60, fps=40),
+                                dict(**ref, op="key", channel=0, frame=60, value=560)])
+    return ref
+
+
+def red_marker(im):
+    r, g, b = im.split()
+    box = r.point(lambda value: 255 if value > 127 else 0).getbbox()
+    if box is None:
+        return None
+    # Some Windows builds composite the two rounded client corners in grey.
+    # No other pixel may contain blue or green, including the receipt area.
+    from PIL import ImageChops
+    if max(g.getextrema()[1], b.getextrema()[1]) > 2:
+        diff = ImageChops.lighter(g, b)
+        w, h = im.size
+        require(not diff.crop((12, 0, w-12, h)).getbbox() and not diff.crop((0, 0, w, h-12)).getbbox(),
+                "unexpected marker pixels")
+        for x in (*range(12), *range(w-12,w)):
+            for y in range(h-12,h):
+                rgb = im.getpixel((x,y))
+                require(rgb[0] == rgb[1] == rgb[2] <= 64, "unexpected color in client corner")
+    x1, y1, x2, y2 = box
+    require(abs((y1+y2)*180/im.height-180) < 1 and abs((x2-x1)*640/im.width-24) < 2, "square geometry")
+    return (x1+x2)*320/im.width
+
+
+def seek_frames(api):
+    from PIL import Image
+    ref = author(api, "single")
+    api("scene_save", output="before.pkg")
+    before = api("scene_status")
+    stats = []
+    cases = [
+        ([], [0, 15.5, 30, 35.75, 60, 10]),
+        ([dict(**ref, op="key", channel=0, frame=0, interpolation="smooth"),
+          dict(**ref, op="key", channel=0, frame=60, interpolation="smooth")], [15, 52.5]),
+        ([dict(**ref, op="key", channel=0, frame=60, interpolation="step")], [59, 59.5, 60]),
+        ([dict(**ref, op="options", relative=True, name='Track "ユ"'),
+          dict(**ref, op="key", channel=0, frame=0, front=dict(x=.5, y=40)),
+          dict(**ref, op="key", channel=0, frame=60, back=dict(x=-.5, y=-40))], [15, 45])
+    ]
+    try:
+        previous = ""
+        for kind, (steps, positions) in enumerate(cases):
+            options = dict(steps=steps) if steps else {}
+            window = None
+            for i, f in enumerate(positions):
+                requested = dict(**ref, **options, frame=f)
+                expected = api("timeline_sample", **requested)["values"][0]
+                print("seek", kind, f, flush=True)
+                result = api("timeline_seek", **requested, stabilize=True, keepOpen=True, trusted=True, output="shot.png")
+                clock = result["timeline"]
+                sent = f+.0001 if 0 < f < 60 and f == int(f) else f
+                require(clock["commandFrame"] == sent and clock["requestedFrame"] == f, "wrong seek adjustment")
+                require(result["sourceMatch"] and clock["frameConfirmed"] and clock["receipt"] == i+1 and
+                        result["reusedWindow"] == (i != 0) and clock["draft"] == bool(steps), "frame acknowledgement")
+                if i == 0:
+                    window = result["windowName"]
+                    require(window != previous, "changed draft requires a fresh player snapshot")
+                require(window == result["windowName"], "lost preview while seeking")
+                path = api.root/"shot.png"
+                verify_png(path, result)
+                with Image.open(path) as image:
+                    actual = red_marker(image.convert("RGB"))
+                path.unlink()
+                require(actual is not None and abs(actual-expected) <= 1, f"marker mismatch at {f}: {actual} vs {expected}")
+                stats.append(dict(case=kind, frame=f, actual=round(actual, 4), expected=round(expected, 4),
+                                  reused=bool(i), ms=result["elapsedMs"]))
+                previous = window
+    finally:
+        api("native_stop")
+    require(api("scene_status") == before, "seek changed undo state")
+    api("scene_save", output="after.pkg")
+    identical(api.root/"before.pkg", api.root/"after.pkg")
+    return stats
+
+
+def play_export(api, mode):
+    author(api, mode, "Travel")
+    api("project_export", output=mode, preview=False)
+    api("scene_open", input=mode+"/project.json", discard=True)
+    track = api("timeline_list")["tracks"]
+    require(len(track) == 1 and track[0]["options"]["mode"] == mode, "export track options")
+    require(not api("scene_controls")["controls"], "temporary controls leaked to export")
+    series = []
+    try:
+        api("native_start", width=640, height=360)
+        start = time.monotonic()
+        while time.monotonic()-start < 8:
+            x = red_marker(capture(api))
+            if x is None:
+                continue
+            require(79 <= x <= 561, "native position outside animation")
+            series.append(x)
+            delta = [b-a for a, b in zip(series, series[1:])]
+            if mode == "single" and len(series) > 10 and all(t >= 559 for t in series[-6:]):
+                break
+            if mode == "loop" and sum(d < -240 for d in delta) >= 2:
+                break
+            if mode == "mirror" and max(series) > 538 and min(series[series.index(max(series)):]) < 102 and x > 190:
+                break
+    finally:
+        api("native_stop")
+    require(len(series) > 10 and max(series)-min(series) > 340, "insufficient motion: "+str(series[:12]))
+    changes = [b-a for a,b in zip(series,series[1:])]
+    pos = sum(2 < d < 160 for d in changes)
+    neg = sum(-160 < d < -2 for d in changes)
+    wraps = sum(d < -240 for d in changes)
+    require(pos >= 3, "missing forward motion")
+    if mode == "single":
+        require(neg == 0 and wraps == 0 and min(series[-6:]) >= 559, "single did not stop at end")
+    if mode == "mirror":
+        require(neg >= 4 and wraps == 0 and max(series) > 538 and
+                min(series[series.index(max(series)):]) < 102 and series[-1] > 190, "mirror reversal")
+    if mode == "loop":
+        require(wraps >= 2 and neg == 0, "loop did not restart")
+    return dict(frames=len(series), forward=pos, reverse=neg, wraps=wraps, minimum=min(series), maximum=max(series))
+
+
+def live(args):
+    os.environ["WPE_TEST_UNATTENDED"] = "1"
+    report = {}
+    for mcp in (False, True):
+        with ExitStack() as stack:
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory()))/"timeline"
+            api = Session(stack, args.exe, args.player, args.assets, root, mcp)
+            stats = dict(seek=seek_frames(api))
+            for mode in ("single", "loop", "mirror"):
+                stats[mode] = play_export(api, mode)
+                print("MCP" if mcp else "CLI", mode, stats[mode], flush=True)
+            report["mcp" if mcp else "cli"] = stats
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("exe", "assets", "report", "source", "player"):
@@ -179,7 +320,6 @@ if __name__ == "__main__":
     require(report.suffix == ".json" and not args.report.is_symlink() and
             not report.is_relative_to(args.assets.parent) and
             (not args.source or not report.is_relative_to(args.source.resolve())), "choose a separate report")
-    require(args.source and not args.player, "choose sample directory")
-    result = offline(args)
+    result = live(args) if args.player else offline(args)
     report.write_text(json.dumps(result, indent=2)+"\n", encoding="utf8")
     print(result)

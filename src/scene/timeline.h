@@ -28,6 +28,7 @@ public:
     QJsonObject list(std::optional<qint64> id={}) const;
     QJsonObject describe(const Slot &slot) const;
     QJsonObject animation(const Slot &slot) const;
+    Slot root(const Slot &slot) const { return group(slot).first(); }
     const QMap<Slot,QJsonObject> &changes() const { return m_edits; }
     // Applies the complete batch to a cheap copy. No observable changes on error.
     void apply(const QJsonArray &steps);

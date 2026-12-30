@@ -674,8 +674,49 @@ void Document::exportObservation(const QTemporaryDir &scratch,qint64 id,const QS
     publish(scratch.filePath("project"),"packed","WPE SceneScript",{},copy);
 }
 
+
+void Document::exportTimeline(const QTemporaryDir &scratch,const QJsonArray &steps,qint64 id,
+                              const QString &pointer,const QString &label,const QJsonObject &controls,
+                              const QJsonArray &markers)
+{
+    if (!scratch.isValid() || markers.isEmpty() || markers.size()>8 || label.isEmpty() || controls.size()!=2)
+        throw pkg::Error("Invalid timeline project");
+    QJsonArray objects;
+    auto edits=timelinePatches(steps,objects);
+    std::sort(edits.begin(),edits.end(),[](const auto &a,const auto &b){return a.offset>b.offset;});
+    auto copy=m_raw;
+    qint64 size=copy.size();
+    for (const auto &span : std::as_const(edits)) {
+        size+=span.after.size()-span.before.size();
+        if (size>MaxDocument) throw pkg::Error("Timeline draft is too large");
+        copy.replace(span.offset,span.before.size(),span.after);
+    }
+    const auto scene=json::object(copy,SceneFile);
+    if (scene.value("objects")!=objects) throw pkg::Error("Ambiguous or unsafe animation property");
+    auto path=resolve(id,pointer)+QStringList{"animation","options"};
+    auto options=json::at(scene,path).toObject();
+    if (options.isEmpty()) throw pkg::Error("Missing native animation options");
+    // Leave existing labels in place for scripts. Give an unnamed track a
+    // private label in this temporary snapshot only.
+    if (options.value("name").toString().isEmpty()) options.insert("name",label);
+    else if (options.value("name")!=label) throw pkg::Error("Animation changed before preview");
+    // Bind the preview cursor from frame zero, before autoplay can advance
+    // the selected root. Leave the document and all other tracks untouched.
+    options.insert("startpaused",true);
+    const auto clock=json::replacement(copy,path,options);
+    copy.replace(clock.offset,clock.before.size(),clock.after);
+    const auto tail=json::appendObjects(copy,{"objects"},markers);
+    copy.insert(tail.offset,tail.after);
+    const auto verified=json::object(copy,SceneFile);
+    if (copy.size()>MaxDocument || json::at(verified,path)!=options ||
+        verified.value("objects").toArray().size()!=objects.size()+markers.size())
+        throw pkg::Error("Timeline project validation failed");
+    publish(scratch.filePath("project"),"packed","WPE Timeline",{},copy,controls);
+}
+
 QJsonObject Document::publish(const QString &newDirectory,const QString &format,const QString &title,
-                              const QByteArray &previewPng,const QByteArray &sceneBytes)
+                              const QByteArray &previewPng,const QByteArray &sceneBytes,
+                              const QJsonObject &temporaryControls)
 {
     if (format != "packed" && format != "loose") throw Error("Expected packed or loose project");
     const auto fallback = m_newTitle.isEmpty() ? QFileInfo(newDirectory).fileName() : m_newTitle;
@@ -692,6 +733,14 @@ QJsonObject Document::publish(const QString &newDirectory,const QString &format,
     auto general = metadata.value("general").toObject();
     if (!general.contains("properties")) general.insert("properties", QJsonObject{});
     if (!general.value("properties").isObject()) throw Error("Expected a project properties object");
+    if (!temporaryControls.isEmpty()) {
+        auto properties=general.value("properties").toObject();
+        for (auto i=temporaryControls.constBegin();i!=temporaryControls.constEnd();++i) {
+            if (properties.contains(i.key())) throw Error("Preview control name collision");
+            properties.insert(i.key(),i.value());
+        }
+        general.insert("properties",properties);
+    }
     for (const auto &layer : m_scene.value("objects").toArray()) {
         for (const auto &effect : layer.toObject().value("effects").toArray()) {
             if (effect.toObject().value("file")=="effects/wpe/Simple_Audio_Bars/effect.json")
