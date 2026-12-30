@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "native/watch.h"
 #include "native/spectrum.h"
+#include "native/shaderdiagnostics.h"
 #include "scene/audio.h"
 #include <QtEndian>
 #include "scene/scripts.h"
@@ -36,6 +37,47 @@ export function init(value) {
     }
 
 private slots:
+    void shaderErrors()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile log(dir.filePath("log.txt"));
+        auto append=[&](const QByteArray &s) {
+            QVERIFY(log.open(QIODevice::Append));
+            QCOMPARE(log.write(s),s.size());
+            log.close();
+        };
+        const QByteArray family="wpe_0123456789abcdef01234567";
+        const auto message="Private\\shaders\\effects\\"+family+
+                           "_test.frag(51,29-37): error X3014: do not forward source or log text";
+        append(message+"\r\n");
+        using Obj=QJsonObject;
+        using Arr=QJsonArray;
+        const Obj fx{{"file","effects/"+QString::fromLatin1(family)+"/effect.json"}};
+        const Obj scene{{"objects",Arr{Obj{{"effects",Arr{fx}}}}}};
+        ShaderDiagnostics diagnostics;
+        diagnostics.arm(scene,log.fileName());
+        append(QByteArray(message).replace(family,QByteArray("wpe_0123456789abcdef01234568"))+"\n");
+        QVERIFY(diagnostics.error().isEmpty());
+        append(message);
+        QTest::qWait(180);
+        QVERIFY(diagnostics.error().isEmpty());
+        append("\n");
+        QTest::qWait(180);
+        const auto issue=diagnostics.error();
+        QCOMPARE(issue,"Wallpaper Engine shader error X3014, pass test.frag, generated line 51");
+        QCOMPARE(diagnostics.error(),issue);
+        diagnostics.arm(Obj{},log.fileName());
+        append(message+"\n");
+        QVERIFY(diagnostics.error().isEmpty());
+        diagnostics.arm(scene,log.fileName());
+        QVERIFY(log.resize(0));
+        QVERIFY(diagnostics.error().isEmpty());
+        append(message+"\n");
+        QTest::qWait(180);
+        QVERIFY(diagnostics.error().isEmpty());
+    }
+
     void audioBinding()
     {
         scene::Document doc("Binding",640,360,"#000000");

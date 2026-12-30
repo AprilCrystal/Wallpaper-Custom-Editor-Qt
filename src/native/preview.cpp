@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
 #include "seek.h"
+#include "shaderdiagnostics.h"
 #include "scene/properties.h"
 #include "scene/assets.h"
 #include <QJsonDocument>
@@ -185,6 +186,7 @@ struct NativePreview::Session {
     QByteArray buffer, latest;
     qint64 serial = 0, lastTime = -1;
     QProcess stream;
+    ShaderDiagnostics shaderErrors;
     bool invalid = false;
 
     // Qt continues reading the pipe during modal GUI operations. Keep only
@@ -411,6 +413,7 @@ QJsonObject NativePreview::startSession(scene::Document &doc,const QString &play
                        "-playInWindow", s.token, "-width", QString::number(size.width()),
                        "-height", QString::number(size.height()), "-x", QString::number(x), "-y", "60"};
         if (borderless) args << "-borderless" << "true";
+        if (!prepare) s.shaderErrors.arm(s.scene,QFileInfo(path).dir().filePath("log.txt"));
         control(path, args);
         QElapsedTimer wait;
         wait.start();
@@ -534,6 +537,8 @@ Preview NativePreview::frame(int timeoutMs)
         s.drain();
         if (s.invalid) throw Error("Invalid client frame dimensions");
         if (!s.latest.isEmpty()) {
+            const auto failure=s.shaderErrors.error();
+            if (!failure.isEmpty()) throw Error(failure);
             auto packet = std::exchange(s.latest, {});
             const auto *header = packet.constData();
             s.lastTime = qFromLittleEndian<qint64>(header + 16);
