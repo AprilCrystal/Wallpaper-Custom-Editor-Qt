@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
+#include "preview/projection.h"
 #include <QScopedValueRollback>
 #include "gui/window.h"
 #include "scene/assets.h"
@@ -159,7 +160,15 @@ QJsonArray definitions(bool mcp)
     const QString options = " maxEdge defaults to 1600 (0 = native). Return PNG inline, write a new output file,"
                             " or use metadataOnly for dimensions, RGBA SHA-256 and diagnostics.";
     view.insert("root",file);
+    add("scene_projection","Inspect a read-only projected layout, resolved user defaults, camera path status and unresolved position scripts.",
+        {{"root",file}});
+    add("camera_edit","Create a 2D camera, or edit an existing default camera by id. Set both x and y for translation. Bound fields are protected.",
+        {{"id",id},{"x",real},{"y",real},{"visible",boolean},
+         {"zoom",QJsonObject{{"type","number"},{"minimum",0.01},{"maximum",100}}},
+         {"fov",QJsonObject{{"type","number"},{"minimum",1},{"maximum",179}}}});
+    view.insert("projectDefaults",boolean);
     add("scene_preview", "Composite visible layers with static defaults. Optional root supplements missing models, materials, textures and fonts." + options, view);
+    view.remove("projectDefaults");
     auto ui = view;
     ui.remove("maxEdge");
     ui.insert("layout", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"studio", "classic"}}});
@@ -528,8 +537,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         m_mask->stroke(brush,points);
         return m_mask->status();
     }
+    if (name=="scene_projection")
+        return projectDefaults(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString()).report;
     if (name=="effect_stack") return m_renderer->effectStack(*id);
-    const bool component=name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+    const bool component=name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
@@ -540,6 +551,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             result=m_mask->status();
             result.insert("changed",m_mask->apply(*m_doc));
             m_mask.reset();
+        } else if (name=="camera_edit") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            result=editCamera(*m_doc,args);
+            select(result.value("id").toInteger());
         } else if (name == "image_import") {
             result = scene::importImage(*m_doc, path(args.value("path").toString()), args.value("name").toString());
             select(result.value("id").toInteger());
@@ -688,7 +703,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                 args.value("layout").toString("studio"), args.value("theme").toString("dark"),
                 QSize(args.value("width").toInt(1280), args.value("height").toInt(820)), m_selected, m_guides, selection(), m_pan, m_zoom);
         } else if (name == "scene_preview") {
-            preview = m_renderer->scene(edge);
+            preview = m_renderer->scene(edge,{},{},nullptr,args.value("projectDefaults").toBool());
         } else if (id) {
             preview = m_renderer->layer(*id, edge, frame, time);
         } else {

@@ -127,7 +127,7 @@ private:
     QAction *componentAction, *stackAction;
     scene::ObjectId requestedStack;
     quint64 stackTicket=0;
-    QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot;
+    QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;
     QAction *newAction, *importAction, *effectAction;
     QString assetRoot;
     bool exclusive = false;

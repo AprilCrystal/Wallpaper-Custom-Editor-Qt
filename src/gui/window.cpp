@@ -3,6 +3,8 @@
 #include "canvas.h"
 #include "inspector.h"
 #include "assetdialog.h"
+#include "projectiondialog.h"
+#include "preview/projection.h"
 #include "exportdialog.h"
 #include "createdialog.h"
 #include "effectpanel.h"
@@ -655,6 +657,21 @@ void Window::menus()
         updateActions();
     });
     clearRoot->setObjectName("clearAssetRoot");
+    projectionAction=view->addAction(tr("工程投影与相机…"),this,[this] {
+        auto shot=std::make_shared<Preview>();
+        const auto root=assetRoot;
+        status->setText(tr("正在读取工程默认值…"));
+        runJob([shot,root,owner=worker](scene::Document &) {
+            owner->renderer->assetRoot=root;
+            *shot=owner->renderer->scene(1440,{},{},nullptr,true);
+            return QJsonObject{};
+        },[this,shot](const QJsonObject &) {
+            status->setText(tr("工程投影仅供对照，主画布使用保存坐标"));
+            const auto args=showProjection(this,*shot);
+            if (args) change([request=*args](scene::Document &doc){ editCamera(doc,request); });
+        });
+    });
+    projectionAction->setObjectName("sceneProjection");
     assetAction = assets->addAction(tr("查看场景资产…"), this, [this] { assetReport({}); });
     assetAction->setObjectName("sceneAssets");
     assets->addSeparator();
@@ -1621,6 +1638,7 @@ void Window::updateActions()
     undoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canUndo").toBool());
     redoAction->setEnabled(allowHistory && !editor->hasDraft() && history.value("canRedo").toBool());
     assetAction->setEnabled(ready);
+    projectionAction->setEnabled(ready && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     clearRoot->setEnabled(!assetRoot.isEmpty());
     clearRoot->setToolTip(assetRoot.toHtmlEscaped());
     soloAction->setEnabled(ready && selected.has_value() && !editor->hasDraft());
@@ -2038,7 +2056,7 @@ void Window::apply(Reply reply)
     group("native",tr("原生预览    静态画布未运行 %1 个对象的引擎功能，按 F5 查看"));
     group("static-limit",tr("静态近似    %1 个对象未完整呈现，悬停查看详情"));
     group("system-font",tr("字体替代    %1 个文本层暂用系统字体，请检查资产目录"));
-    group("off-canvas",tr("画布之外    %1 个图层的静态位置超出画布，检查父组和脚本"));
+    group("off-canvas",tr("画布之外    %1 个图层超出画布，可在「视图」中查看工程投影"));
     QString explanation = reply.error;
     if (!ok) {
         if (reply.error == "Layer has no base image") explanation = tr("此图层没有基础贴图。请选择图片图层或返回整张场景。");

@@ -334,9 +334,13 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         PlayerCommand guard(pid);
         if (cancelled || !matches(pid, path)) throw Error("Native preview cancelled or player exited");
         s.requested = true;
+        // Isolated regression probes request a background window, without touching
+        // the user's editor, wallpaper settings, pointer or desktop geometry.
+        const bool unattended=!borderless && qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
+        const int x=unattended ? GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+32 : 60;
         QStringList args{"openWallpaper", "-file", QDir::toNativeSeparators(project + "/project.json"),
                        "-playInWindow", s.token, "-width", QString::number(size.width()),
-                       "-height", QString::number(size.height()), "-x", "60", "-y", "60"};
+                       "-height", QString::number(size.height()), "-x", QString::number(x), "-y", "60"};
         if (borderless) args << "-borderless" << "true";
         control(path, args);
         QElapsedTimer wait;
@@ -349,6 +353,8 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         }
         if (cancelled || !s.owned() || !IsWindowVisible(s.window))
             throw Error("Wallpaper Engine preview window unavailable or cancelled");
+        if (unattended && s.owned())
+            SetWindowPos(s.window,HWND_BOTTOM,x,60,0,0,SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
         QObject::connect(&s.stream, &QProcess::readyReadStandardOutput, &s.stream, [&s] { s.drain(); });
         s.stream.start(helper, {QDir::toNativeSeparators(path), s.token, QString::number(pid),
                                QString::number(quintptr(s.window))}, QIODevice::ReadOnly);

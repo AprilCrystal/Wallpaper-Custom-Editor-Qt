@@ -407,11 +407,21 @@ def authoring_requests(work):
         "nudge_back": request("canvas_state"),
         "replace": request("scene_new", discard=True, **fresh),
         "reset_new": request("canvas_state"),
+        "reject_camera_zoom": request("camera_edit",zoom=0),
+        "reject_camera_axis": request("camera_edit",x=1),
+        "camera": request("camera_edit",zoom=1.5,x=20,y=0),
+        "projection": request("scene_projection"),
+        "projected_preview": request("scene_preview",projectDefaults=True,metadataOnly=True),
+        "camera_undo": request("scene_undo"),
         "back_to_fixture": request("scene_open", input="edited.pkg"),
     }
 
 
 def check_authoring(results, png_hash):
+    assert results["camera"]["created"] and results["projection"]["appliedCamera"]
+    assert results["projection"]["activeCamera"]==results["camera"]["id"]
+    assert results["projection"]==results["projected_preview"]["projection"]
+    assert results["camera_undo"]["objects"]==0 and not results["camera_undo"]["dirty"]
     rgba=bytes.fromhex("000000ff")*4 + bytes.fromhex("800000ff")*4 + bytes.fromhex("000000ff")*8
     mask=hashlib.sha256(rgba).hexdigest()
     assert results["draft_preview"]["rgbaSha256"]==results["draft_reopened"]["rgbaSha256"]==mask
@@ -510,7 +520,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 79
+    assert len(advertised) == len(tools) == 81
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -527,7 +537,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 79
+        assert len(server) == len(remote) == 81
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools

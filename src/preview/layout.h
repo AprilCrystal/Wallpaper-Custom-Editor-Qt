@@ -50,6 +50,7 @@ struct Layout {
     QList<Layer> layers;
     QHash<qint64, int> index;
     QList<int> hierarchy;
+    QTransform view; // Read-only projected view. Identity for ordinary editing.
     QRgb background = 0;
     qsizetype maskBytes = 0;
     const Layer &at(qint64 id) const;

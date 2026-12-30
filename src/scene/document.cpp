@@ -489,6 +489,10 @@ void Document::setLayerGroup(const QMap<qint64,QJsonObject> &changes)
             } else if (key == "alpha") {
                 if (!value.isDouble() || value.toDouble() < 0 || value.toDouble() > 1)
                     throw Error("Expected opacity in [0, 1]");
+            } else if ((key=="zoom" || key=="fov") && expected.value("camera")=="default") {
+                if (!value.isDouble() || (key=="zoom" ? value.toDouble()<0.01 || value.toDouble()>100 :
+                                          value.toDouble()<1 || value.toDouble()>179))
+                    throw Error("Invalid camera setting");
             } else if (key == "text") {
                 if (!old.isString() || !value.isString()) throw Error("Expected an existing text layer");
             } else {

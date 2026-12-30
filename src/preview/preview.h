@@ -23,7 +23,8 @@ public:
                               const QString &title, bool preview = true);
     using LayerObserver = std::function<void(qint64, const Preview &)>;
     Preview scene(int edge, const std::function<void(int)> &progress = {},
-                  const LayerObserver &onLayer = {}, Layout *interactive = nullptr);
+                  const LayerObserver &onLayer = {}, Layout *interactive = nullptr,
+                  bool useProjectDefaults = false);
     texture::Store textures;
     QString assetRoot; // Only a user-selected library may supplement package resources.
 

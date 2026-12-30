@@ -1,6 +1,6 @@
-# WPE Tools 0.11 · CLI 和 MCP
+# WPE Tools 0.11.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **79 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **81 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -57,7 +57,7 @@ CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` �
 | `mask_apply` / `mask_cancel` | 无 | 一次写入或丢弃整份草稿 |
 | `native_check` | CLI 传 player，MCP 使用启动授权 | 只读检查播放器是否运行，报告同目录可用的另一版本，不启动进程 |
 
-`scene_preview`、`ui_preview` 和 `layer_preview` 可传 `root` 指定本次读取字体的本机资产目录。包内字体优先。场景返回 `fontSources`，单层文本返回 `fontSource` 和 `fontFamily`。静态场景和单层预览的 `issueSummary.errors` 单独计数，`info` 按主题汇总对象编号。逐项记录保留在 `issues` 中，`severity` 区分 error 和 info。
+`scene_preview`、`ui_preview` 和 `layer_preview` 可传 `root` 指定本次读取模型、材质、贴图与字体的本机资产目录。先查工程，同名包内资源损坏时保留错误。设置 `scene_preview` 的 `projectDefaults=true` 可对照工程默认属性投影，返回 `projection`，普通预览和编辑保持保存坐标。场景返回 `fontSources`，单层文本返回 `fontSource` 和 `fontFamily`。静态场景和单层预览的 `issueSummary.errors` 单独计数，`info` 按主题汇总对象编号。逐项记录保留在 `issues` 中，`severity` 区分 error 和 info。
 
 ## 添加音频条和遮罩
 
@@ -292,7 +292,9 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `tex_info` | entry | 只查头部、实际尺寸、存储尺寸、格式、标记、页面和图集帧数 |
 | `tex_preview` | entry, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 解码单张 TEX，返回图像和帧信息 |
 | `layer_preview` | id, frame?, timeMs?, maxEdge?, output?, metadataOnly? | 返回变换前的基础图像、纯色填充或系统字体渲染的文本，附资源信息和诊断 |
-| `scene_preview` | maxEdge?, output?, metadataOnly? | 按当前文档默认值静态合成，返回 `drawn`、`textures`、`texts`、`hidden`、`failed` 等计数和诊断 `issues` |
+| `scene_projection` | root? | 对照保存坐标与投影坐标，列出应用的相机、路径条数、已识别和未执行的脚本定位。缺失的用户引用单独列出 |
+| `camera_edit` | id?, x?, y?, zoom?, fov?, visible? | 省略 id 新建二维相机，指定 id 编辑。偏移 X、Y 同时设置，缩放 0.01–100，视场角 1–179 度，保护脚本、绑定和锁定字段 |
+| `scene_preview` | maxEdge?, output?, metadataOnly?, root?, projectDefaults? | 按当前文档默认值静态合成，返回 `drawn`、`textures`、`texts`、`hidden`、`failed` 等计数和诊断 `issues` |
 | `ui_preview` | layout?, theme?, width?, height?, output?, metadataOnly? | 在隐藏的 Qt 窗口绘制当前场景、选择和完整界面，返回界面 PNG、布局、主题和像素比 |
 | `cache_status` | 无 | 按字节返回预算 `limitBytes` 和用量 `usedBytes`，另含 `images`、`headers`、`hits`、`misses`、`evictions`、`bypassed` 计数 |
 | `cache_set` | limitMiB | 设定 0 至 2048 MiB 的预算，立即淘汰超额图片，返回新状态 |

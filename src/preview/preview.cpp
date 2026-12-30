@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
+#include "projection.h"
 #include "scene/components.h"
 #include "scene/assets.h"
 #include <QFontDatabase>
@@ -346,12 +347,15 @@ Preview Renderer::layer(qint64 id, int edge, int frame, int timeMs)
     return fit(std::move(p), edge);
 }
 
-Preview Renderer::scene(int edge, const std::function<void(int)> &progress, const LayerObserver &onLayer, Layout *interactive)
+Preview Renderer::scene(int edge, const std::function<void(int)> &progress, const LayerObserver &onLayer, Layout *interactive,
+                        bool useProjectDefaults)
 {
     const auto root = doc.get({}, "").toObject();
     const auto general = root.value("general").toObject();
     const auto projection = general.value("orthogonalprojection").toObject();
-    auto layout = Layout::from(root);
+    if (interactive && useProjectDefaults) throw pkg::Error("Projected coordinates are read-only");
+    auto evaluated=useProjectDefaults ? projectDefaults(doc,assetRoot) : Projection{Layout::from(root),{}};
+    auto &layout=evaluated.layout;
     const auto canvas = layout.size;
     const auto size = outputSize(canvas, edge);
     QImage output(size, QImage::Format_ARGB32_Premultiplied);
@@ -379,7 +383,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                 ++hidden;
                 continue;
             }
-            if (obj.value("origin").toObject().contains("script"))
+            if (obj.value("origin").toObject().contains("script") && !evaluated.report.value("resolvedOrigins").toArray().contains(id))
                 issue(issues,id,"script-position");
             if (!value(obj.value("image")).isString() && !plain(obj.value("text")).isString()) {
                 for (const auto &key : {"text", "particle", "model", "sound", "camera", "path"})
@@ -425,6 +429,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
     return {std::move(output).convertToFormat(QImage::Format_RGBA8888),
             {{"width", canvas.width()}, {"height", canvas.height()}, {"drawn", drawn},
              {"textures", drawn - solids - texts}, {"texts", texts}, {"fontSources",fonts}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},
-             {"issueSummary",summary(issues)},{"mode", "static-defaults"}}};
+             {"issueSummary",summary(issues)},{"mode", useProjectDefaults ? "project-defaults" : "static-defaults"},
+             {"projection",evaluated.report}}};
 }
 } // namespace wpe

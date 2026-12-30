@@ -832,6 +832,46 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void projectedCamera_data() { nativePreview_data(); }
+    void projectedCamera()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto path=qEnvironmentVariable("WPE_TEST_SCREEN");
+        if (path.isEmpty()) QSKIP("Set WPE_TEST_SCREEN to the local S24 package");
+        gui::Window w(layout,theme);
+        w.resize(1260,800);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
+        auto *action=w.findChild<QAction *>("sceneProjection");
+        QVERIFY(action && action->isEnabled());
+        bool complete=false;
+        QTimer watch;
+        connect(&watch,&QTimer::timeout,&w,[&] {
+            auto *dlg=w.findChild<QDialog *>("projectionDialog");
+            if (!dlg || !dlg->isVisible()) return;
+            watch.stop();
+            auto *table=dlg->findChild<QTreeWidget *>("projectionLayers");
+            auto *zoom=dlg->findChild<QDoubleSpinBox *>("cameraZoom");
+            auto *cameras=dlg->findChild<QComboBox *>("cameraList");
+            complete=table && table->topLevelItemCount()==54 && zoom && !zoom->isEnabled() &&
+                     cameras && cameras->count()==2;
+            capture(*dlg,"projection-"+layout+"-"+theme);
+            if (complete) {
+                cameras->setCurrentIndex(1);
+                complete=zoom->isEnabled();
+                zoom->setValue(1.2);
+                dlg->findChild<QPushButton *>("applyCamera")->click();
+            } else dlg->reject();
+        });
+        watch.start(100);
+        action->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(complete,30000);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
+        QVERIFY(w.windowTitle().contains("*"));
+    }
+
     void staticBlendAndLibrary()
     {
         const QMap<int,QPainter::CompositionMode> modes {

@@ -158,7 +158,7 @@ Layout Layout::from(const QJsonObject &root)
 
 void Layout::update()
 {
-    const QTransform root(1, 0, 0, -1, 0, size.height());
+    const auto root=QTransform(1, 0, 0, -1, 0, size.height()) * view;
     for (int i : std::as_const(hierarchy)) {
         auto &l = layers[i];
         const int p = index.value(l.object.value("parent").toInteger(-1), -1);
