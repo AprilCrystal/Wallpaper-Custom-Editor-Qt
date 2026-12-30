@@ -40,8 +40,9 @@ class Session:
         self.root, self.mcp = root, None
         self.player = player
         root.mkdir()
-        args = (["mcp", "--player", player, "--root", root, "--read-root", samples]
-                if mcp else ["session"])
+        args = ["mcp", "--root", root, "--read-root", samples] if mcp else ["session"]
+        if mcp and player:
+            args.extend(["--player", player])
         if mcp and assets:
             args.extend(["--read-root",assets])
         env = os.environ.copy()
@@ -62,8 +63,10 @@ class Session:
                     "missing native MCP tools")
 
     def __call__(self, name, /, **args):
-        if name in ("native_start", "script_watch", "timeline_seek") and not self.mcp:
-            args["player"] = str(self.player)
+        if name in ("native_start", "script_watch", "timeline_seek"):
+            require(self.player is not None, "Do not launch a native window during offline checks")
+            if not self.mcp:
+                args["player"] = str(self.player)
         request = dict(name=name, arguments=args)
         if self.mcp:
             result = self.rpc("tools/call", **request)
