@@ -1,6 +1,6 @@
 # WPE Tools 0.20.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **168 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **169 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -483,6 +483,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
 | `scene_new` | title, width, height, background, discard? | 创建空场景并返回文档状态。标题去除首尾空白后须非空，宽高分别为 16 至 8192 的整数，背景用 `#RRGGBB`。清空选择和历史，初始 `dirty` 为假 |
+| `font_check` | root?, id? | 按原顺序检查所有存档文本层或单层，包含隐藏层。返回来源、字形覆盖、后备字体、绑定和排版尺寸 |
 | `font_list` | root? | 列出工程、指定引擎目录和已安装的受支持系统别名。相同路径优先使用工程 |
 | `text_create` | text, name?, root?, font?, fontPath?, 样式字段 | 添加并选中文本。返回布局、字体来源、缺失字形编码示例、截断和行数 |
 | `text_style` | id, text?, name?, root?, font?, fontPath?, 样式字段 | 仅变更传入的值，保留脚本、绑定和未知字段。没有变更时不增加历史 |
@@ -494,6 +495,8 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `effect_program` | id, index? | 查询自定义效果源码、预设及工程 TEX。指定现有自定义效果的索引时返回当前版本 `expected` |
 | `effect_build` | id, program, index?, expected?, validateOnly?, trusted? | 检查、新建或修改多通道效果。只检查时不改变文档。动态交互中提交修改必须明确指定 `trusted:true` |
 | `effect_add` | id, root, name, parameters? | 为指定图片或文本层追加效果并选中该层，返回图层 `id`、从零起算的效果 `index`、模板 `name`、`effectId`、`passId`、`addedFiles` 和 `parameters` |
+
+例如 `font_check {"id":1293,"root":"D:/.../assets"}`。MCP 的目录必须位于获准的读取范围内。`counts` 按状态统计，`sources` 统计工程、引擎及本机来源，`layers` 给出每层的 `details` 和 `bindings`。未指定资产目录时，找不到的外部字体记为 `library-unset`，指定后仍缺失或不可读的记为 `resource-error`，详见 `fontStatus`。主字体缺字、Qt 实际替代及排版后仍缺字分别见 `missingGlyphs`、`fallbackFamilies` 和 `unresolvedGlyphs`。码点示例每项最多 12 个。脚本生成的未来文字要用原生播放器查看。
 
 文本的 `font` 使用 `font_list` 返回的值。读取引擎字体要同时传 `root`。也可以用 `fontPath` 导入获准嵌入的 TTF 或 OTF，最大 32 MiB。两者互斥。默认系统别名为 `systemfont_arial`。通用颜色 `color` 和 `backgroundColor` 使用 `#RRGGBB`。不透明度 `opacity` 为 0–1，`brightness` 和 `backgroundBrightness` 为 0–16。其他可选字段有 `opaqueBackground`、`pointSize`、`horizontal`（left / center / right）、`vertical`（top / center / bottom）、`letterSpacing`、`lineSpacing`、`paddingX`、`paddingY`、`limitWidth`、`maxWidth`、`limitRows`、`maxRows`、`ellipsis`。旧版单值边距要同时修改 X 和 Y 到相同值。
 
