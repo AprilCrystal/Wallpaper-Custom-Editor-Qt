@@ -2237,7 +2237,9 @@ void Window::manageRecovery()
     RecoveryHost host;
     host.canSave=!m_path.isEmpty() && !editor->hasDraft() && !pendingEdit;
     host.interval=checkpointSeconds;
-    host.open=[this](const QString &path){open(path);};
+    host.open=[this](const QString &path,const QString &project) {
+        if (!path.isEmpty() && openButton->isEnabled() && discardChanges()) load(path,{},{},false,project);
+    };
     host.restore=[this](const QString &key,QString name) {
         if (!discardChanges()) return;
         // A record label is never an input filename.
@@ -2252,7 +2254,7 @@ void Window::manageRecovery()
             auto &service=worker->recovery;
             try {
                 if (op=="check") result=service.verify(key,library);
-                else if (op=="resolve") result.insert("path",service.recentPath(key));
+                else if (op=="resolve") result=service.recentProject(key);
                 else {
                     if (op=="save") result.insert("selected",service.save().value("key"));
                     else if (op=="remove") service.remove(key);
@@ -2634,7 +2636,7 @@ void Window::chooseEffect()
     } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
 }
 
-void Window::load(const QString &path, Command command, Factory create,bool restored)
+void Window::load(const QString &path, Command command, Factory create,bool restored,const QString &project)
 {
     if (nativeMode) return;
     const quint64 ticket = ++serial;
@@ -2657,7 +2659,7 @@ void Window::load(const QString &path, Command command, Factory create,bool rest
         m_preview.meta.value("mode")=="static-defaults" && !m_preview.pixels.isNull() &&
         !m_preview.meta.value("failed").toInt();
     // Qt shares both objects until a write. Never use a scaled thumbnail here.
-    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, restored, fonts=assetRoot,
+    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, restored, project, fonts=assetRoot,
                                       oldLayout=mayReuse ? canvas->sceneLayout() : Layout{},
                                       oldImage=mayReuse ? m_preview : Preview{}] {
         const auto report = [this, ticket](int percent) { if (ticket == serial) completed = percent; };
@@ -2665,7 +2667,7 @@ void Window::load(const QString &path, Command command, Factory create,bool rest
         Reply reply;
         try {
             if (!path.isEmpty()) {
-                auto opened=create ? OpenedDocument{create(),{}} : openEditable(path);
+                auto opened=create ? OpenedDocument{create(),{}} : openEditable(path,project);
                 auto doc=std::move(opened.document);
                 if (!opened.conversion.isEmpty()) {
                     reply.newTitle=opened.conversion.value("name").toString();
@@ -2683,7 +2685,7 @@ void Window::load(const QString &path, Command command, Factory create,bool rest
                 const QFileInfo info(path);
                 const auto label=info.fileName()=="scene.pkg" || info.fileName()=="project.json"
                     ? info.dir().dirName() : info.fileName();
-                worker->recovery.attach(*doc,reply.newTitle.isEmpty() ? label : reply.newTitle,create ? QString() : path);
+                worker->recovery.attach(*doc,reply.newTitle.isEmpty() ? label : reply.newTitle,create ? QString() : path,project);
                 worker->renderer = std::move(renderer);
                 worker->doc = std::move(doc);
             } else {

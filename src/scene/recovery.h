@@ -20,7 +20,7 @@ public:
     void configure(const QString &directory,int intervalSeconds);
     bool configured() const;
     bool polling() const;
-    void attach(Document &document,const QString &title,const QString &source={});
+    void attach(Document &document,const QString &title,const QString &source={},const QString &project={});
     void finish(bool discardAutomatic=false);
     void poll();
     QJsonObject status() const;
@@ -32,8 +32,9 @@ public:
     void remove(const QString &key);
 
     QJsonArray recent() const;
+    QJsonObject recentProject(const QString &key) const;
     QString recentPath(const QString &key) const;
-    void remember(const QString &path);
+    void remember(const QString &path,const QString &project={});
     void noteSaved(const QString &path);
     void forget(const QString &key);
 private:

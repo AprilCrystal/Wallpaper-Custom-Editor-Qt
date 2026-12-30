@@ -24,7 +24,7 @@ QByteArray jsonBytes(const QJsonObject &obj)
 struct Recovery::Impl {
     explicit Impl(Resolve resolver) : resolve(resolver ? std::move(resolver) : local) {}
     Resolve resolve;
-    QString root,session,title,source,origin;
+    QString root,session,title,source,origin,metadata;
     QString failure,historyError,latest;
     int interval=0;
     QPointer<Document> doc;
@@ -103,6 +103,7 @@ struct Recovery::Impl {
                       {"stamp",qint64(doc->editStamp())},{"objects",doc->m_nodes.size()},
                       {"title",title},{"source",source},{"sourceStamp",origin},
                       {"automatic",automaticSave},{"reused",reused}};
+        if (!metadata.isEmpty()) entry.header.insert("metadata",metadata);
         entry.image={doc->m_raw,doc->m_project ? jsonBytes(*doc->m_project) : QByteArray{},
                      jsonBytes(doc->m_originalControls),doc->m_inputDirectory,doc->m_newTitle};
         pkg::Archive::Snapshot data;
@@ -134,17 +135,17 @@ void Recovery::configure(const QString &directory,int seconds)
     const auto root=journal::makeRoot(local(directory));
     if (configured() && d->root!=root) {
         auto doc=d->doc;
-        const auto title=d->title,source=d->source;
+        const auto title=d->title,source=d->source,project=d->metadata;
         finish();
         d->root=root;
-        if (doc) attach(*doc,title,source);
+        if (doc) attach(*doc,title,source,project);
     }
     d->root=root;
     d->interval=seconds;
     d->timer.invalidate();
 }
 
-void Recovery::attach(Document &document,const QString &title,const QString &source)
+void Recovery::attach(Document &document,const QString &title,const QString &source,const QString &project)
 {
     finish(true);
     d->doc=&document;
@@ -153,8 +154,9 @@ void Recovery::attach(Document &document,const QString &title,const QString &sou
     if (!source.isEmpty()) {
         try {
             d->source=local(source);
-            d->origin=journal::sourceStamp(d->source);
-            if (configured()) remember(d->source);
+            if (!project.isEmpty()) d->metadata=local(project);
+            d->origin=journal::sourceStamp(d->source,d->metadata);
+            if (configured()) remember(d->source,d->metadata);
         } catch (const Error &e) { d->historyError=QString::fromUtf8(e.what()); }
     }
 }
@@ -175,6 +177,7 @@ void Recovery::finish(bool discardAutomatic)
     d->timer.invalidate();
     d->doc.clear();
     d->source.clear();
+    d->metadata.clear();
     d->origin.clear();
     d->title.clear();
     d->historyError.clear();
@@ -242,7 +245,7 @@ std::unique_ptr<Document> Recovery::restore(const QString &key,QString *label)
     auto doc=std::make_unique<Document>(package);
     doc->m_workspace=std::move(workspace);
     doc->m_originalControls=json::object(e.image.controls,"original controls");
-    if (!e.image.inputDirectory.isEmpty()) doc->m_inputDirectory=journal::localPath(e.image.inputDirectory);
+    if (!e.image.inputDirectory.isEmpty()) doc->m_inputDirectory=journal::protectedPath(e.image.inputDirectory);
     doc->m_newTitle=e.image.newTitle;
     doc->m_history.resetClean();
     if (label) *label=e.header.value("title").toString();
@@ -275,12 +278,13 @@ void Recovery::remove(const QString &key)
     }
 }
 
-void Recovery::remember(const QString &path)
+void Recovery::remember(const QString &path,const QString &project)
 {
     d->check();
     const auto name=local(d->resolve(local(path)));
-    if (journal::sourceStamp(name).isEmpty()) throw Error("Recent project unavailable");
-    journal::changeRecent(d->root,name,{});
+    const auto metadata=project.isEmpty() ? QString() : local(d->resolve(local(project)));
+    if (journal::sourceStamp(name,metadata).isEmpty()) throw Error("Recent project unavailable");
+    journal::changeRecent(d->root,name,{},metadata);
     d->historyError.clear();
 }
 
@@ -292,10 +296,15 @@ QJsonArray Recovery::recent() const
 
 QString Recovery::recentPath(const QString &key) const
 {
+    return recentProject(key).value("path").toString();
+}
+
+QJsonObject Recovery::recentProject(const QString &key) const
+{
     for (const auto &v : recent()) {
         const auto item=v.toObject();
         if (item.value("key")==key && item.value("available").toBool())
-            return d->resolve(item.value("path").toString());
+            return item;
     }
     throw Error("Recent project unavailable or outside permitted roots");
 }

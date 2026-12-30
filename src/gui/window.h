@@ -56,7 +56,7 @@ protected:
 private:
     using Command = std::function<void(scene::Document &)>;
     using Factory = std::function<std::unique_ptr<scene::Document>()>;
-    void load(const QString &path = {}, Command command = {}, Factory create = {},bool restored=false);
+    void load(const QString &path = {}, Command command = {}, Factory create = {},bool restored=false,const QString &project={});
     void manageRecovery();
     void countRecovery(const QJsonArray &points);
     void showBackupState(const QJsonObject &state);

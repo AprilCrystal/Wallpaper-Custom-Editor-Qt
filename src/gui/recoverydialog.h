@@ -9,7 +9,7 @@ struct RecoveryHost {
     using Reply=std::function<void(const QJsonObject &,const QString &)>;
     std::function<void(QString operation,QString key,int seconds,Reply)> submit;
     std::function<void(QString key,QString title)> restore;
-    std::function<void(QString path)> open;
+    std::function<void(QString path,QString project)> open;
     bool canSave=false;
     int interval=120;
 };

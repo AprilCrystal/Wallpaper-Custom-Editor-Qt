@@ -41,9 +41,10 @@ void erase(const QString &root,const QString &key);
 void tidy(const QString &root,const QString &session,Lock &lock);
 void checkCapacity(bool readOnly,qint64 available,qint64 required);
 
+QString protectedPath(const QString &file);
 QString localPath(const QString &file);
-QString sourceStamp(const QString &file);
+QString sourceStamp(const QString &file,const QString &metadata={});
 QJsonArray recent(const QString &root,const Recovery::Resolve &resolve);
-void changeRecent(const QString &root,const QString &add,const QString &remove);
+void changeRecent(const QString &root,const QString &add,const QString &remove,const QString &metadata={});
 
 } // namespace wpe::scene::journal

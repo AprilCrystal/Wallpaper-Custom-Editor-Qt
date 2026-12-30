@@ -815,6 +815,16 @@ def recovery_requests(exe, work):
     ])
     key = fixture[-2]["result"]["key"]
     source = fixture[-1]["result"]["projects"][0]["key"]
+    paired = work / "paired"
+    paired.mkdir()
+    sidecar = paired / "controls.json"
+    sidecar.write_text('{"general":{"properties":{"flag":{"type":"bool","value":true}}}}', encoding="utf-8")
+    saved = run(exe, "session", lines=[
+        request("recovery_configure", directory=str(paired), intervalSeconds=0),
+        request("scene_open", input=str(work/"recovery-original.pkg"), project=str(sidecar)),
+        request("recent_list"),
+    ])[-1]["result"]["projects"][0]
+    assert Path(saved["project"]) == sidecar
     return {
         "reject_unconfigured": request("recovery_list"),
         "reject_recovery_interval": request("recovery_configure", directory=".", intervalSeconds=3),
@@ -841,6 +851,9 @@ def recovery_requests(exe, work):
         "empty_recent": request("recent_list"),
         "reject_forgotten": request("recent_open", key=source, discard=True),
         "check_detached": request("scene_get", id=1, path="/text"),
+        "pair_store": request("recovery_configure", directory="paired", intervalSeconds=0),
+        "pair_open": request("recent_open", key=saved["key"], discard=True),
+        "pair_meta": request("recent_list"),
     }
 
 
@@ -862,6 +875,11 @@ def check_recovery(rows, work):
     assert not rows["checkpoint_status"]["pending"] and not rows["checkpoint_status"]["error"]
     assert rows["remove_point"]["removed"] and rows["forget"]["forgotten"]
     assert rows["empty_recent"]["projects"] == [] and (work/"recovery-original.pkg").is_file()
+    assert rows["pair_open"]["controls"] == 1
+    paired, = rows["pair_meta"]["projects"]
+    assert Path(paired.pop("path")) == work/"recovery-original.pkg"
+    assert Path(paired.pop("project")) == work/"paired/controls.json"
+    assert len(paired.pop("key")) == 32 and paired["available"]
 
 
 def check_catalog(advertised, calls, server=None):

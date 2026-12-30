@@ -790,7 +790,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             m_selected.reset();
             return {{"closed", true}};
         }
-        QString filename,source;
+        QString filename,source,project;
         QJsonObject conversion;
         std::unique_ptr<scene::Document> document;
         if (name == "scene_new") {
@@ -800,8 +800,14 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         } else if (name=="recovery_restore") {
             document=m_recovery.restore(key,&filename);
         } else {
-            const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
-            source=name=="recent_open" ? m_recovery.recentPath(key) : input();
+            if (name=="recent_open") {
+                const auto item=m_recovery.recentProject(key);
+                source=item.value("path").toString();
+                project=item.value("project").toString();
+            } else {
+                if (args.contains("project")) project=path(args.value("project").toString());
+                source=input();
+            }
             filename = QFileInfo(source).fileName();
             auto opened=openEditable(source,project);
             document=std::move(opened.document);
@@ -811,7 +817,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         auto renderer = std::make_unique<Renderer>(*document);
         stopNative();
         if (name=="recovery_restore") m_recovery.finish(); // keep the selected copy until explicitly removed
-        m_recovery.attach(*document,filename,source);
+        m_recovery.attach(*document,filename,source,project);
         m_filename = filename;
         clearPickingLayout();
         m_renderer = std::move(renderer);

@@ -184,12 +184,22 @@ QJsonObject summary(const Entry &entry,const Recovery::Resolve &resolve)
         try {
             const auto path=localPath(resolve(localPath(source)));
             row.insert("source",path);
-            const auto mark=sourceStamp(path);
+            QString metadata;
+            if (h.contains("metadata")) {
+                metadata=localPath(resolve(localPath(h.value("metadata").toString())));
+                row.insert("project",metadata);
+            }
+            const auto mark=sourceStamp(path,metadata);
             if (!mark.isEmpty()) state=mark==h.value("sourceStamp") ? "sameInfo" : "changed";
         } catch (const pkg::Error &) {} // current host may deny access to the original
         row.insert("sourceState",state);
     }
     return row;
+}
+
+QString inputOf(const QJsonValue &v)
+{
+    return v.isString() ? v.toString() : v.toObject().value("path").toString();
 }
 
 QJsonArray readRecent(const QString &root)
@@ -204,13 +214,19 @@ QJsonArray readRecent(const QString &root)
     const auto paths=obj.value("paths").toArray();
     ensure(obj.value("format")==Recent && obj.value("paths").isArray() && paths.size()<=20,
            "Invalid recent project list");
-    for (const auto &v : paths)
-        ensure(v.isString() && v.toString().size()<=8192,"Invalid recent project");
+    for (const auto &v : paths) {
+        const auto path=inputOf(v),meta=v.toObject().value("project").toString();
+        ensure(!path.isEmpty() && path.size()<=8192 && !path.contains(QChar::Null) &&
+               (v.isString() || (!meta.isEmpty() && meta.size()<=8192 && !meta.contains(QChar::Null))),
+               "Invalid recent project");
+    }
     return paths;
 }
 
-QString recentKey(QString path)
+QString recentKey(const QJsonValue &value)
 {
+    auto path=inputOf(value);
+    if (value.isObject()) path+=QChar(QChar::Null)+value.toObject().value("project").toString();
 #ifdef Q_OS_WIN
     path=path.toCaseFolded();
 #endif
@@ -235,7 +251,7 @@ QString sessionOf(const QString &key)
     return key.left(32);
 }
 
-QString localPath(const QString &file)
+QString protectedPath(const QString &file)
 {
     ensure(!file.isEmpty() && !file.contains(QChar::Null) && file.size()<=8192,"Invalid local path");
     const auto path=QDir::cleanPath(QDir::fromNativeSeparators(file));
@@ -243,6 +259,14 @@ QString localPath(const QString &file)
 #ifdef Q_OS_WIN
     ensure(path.size()>=3 && path.at(0).isLetter() && path.mid(1,2)==":/" && !path.mid(2).contains(':'),
            "Use a drive path without alternate streams");
+#endif
+    return path;
+}
+
+QString localPath(const QString &file)
+{
+    const auto path=protectedPath(file);
+#ifdef Q_OS_WIN
     const auto drive=QDir::toNativeSeparators(path.left(3));
     const auto type=GetDriveTypeW(reinterpret_cast<LPCWSTR>(drive.utf16()));
     ensure(type==DRIVE_FIXED || type==DRIVE_REMOVABLE || type==DRIVE_RAMDISK,"Use a local drive");
@@ -428,7 +452,7 @@ void tidy(const QString &root,const QString &session,Lock &lock)
     }
 }
 
-QString sourceStamp(const QString &file)
+QString sourceStamp(const QString &file,const QString &metadata)
 {
     const auto path=localPath(file);
     const QFileInfo f(path);
@@ -453,6 +477,7 @@ QString sourceStamp(const QString &file)
             }
     }
     if (files.isEmpty()) return {};
+    if (!metadata.isEmpty()) files.append(localPath(metadata));
     QByteArray marks;
     for (const auto &name : files) {
         pkg::checkInputFile(name);
@@ -467,14 +492,19 @@ QJsonArray recent(const QString &root,const Recovery::Resolve &resolve)
 {
     QJsonArray result;
     for (const auto &value : readRecent(root)) {
-        const auto path=value.toString();
-        QJsonObject item{{"key",recentKey(path)},{"available",false}};
+        const auto path=inputOf(value);
+        QJsonObject item{{"key",recentKey(value)},{"available",false}};
         try {
             const auto file=localPath(resolve(localPath(path)));
             item.insert("path",file);
             const QFileInfo info(file);
             if (info.isDir()) pkg::checkInputDirectory(file);
             else pkg::checkInputFile(file);
+            if (value.isObject()) {
+                const auto meta=localPath(resolve(localPath(value.toObject().value("project").toString())));
+                item.insert("project",meta);
+                pkg::checkInputFile(meta);
+            }
             item.insert("available",true);
         } catch (const pkg::Error &) {}
         result.append(item);
@@ -482,17 +512,20 @@ QJsonArray recent(const QString &root,const Recovery::Resolve &resolve)
     return result;
 }
 
-void changeRecent(const QString &root,const QString &add,const QString &remove)
+void changeRecent(const QString &root,const QString &add,const QString &remove,const QString &metadata)
 {
     auto lock=lockAt(root+"/recent.lock");
     ensure(bool(lock),"Recent project list is busy");
     const auto old=readRecent(root);
     QJsonArray next;
-    if (!add.isEmpty()) next.append(localPath(add));
-    const auto key=add.isEmpty() ? remove : recentKey(add);
+    if (!add.isEmpty()) {
+        if (metadata.isEmpty()) next.append(localPath(add));
+        else next.append(QJsonObject{{"path",localPath(add)},{"project",localPath(metadata)}});
+    }
+    const auto key=add.isEmpty() ? remove : recentKey(next.first());
     bool found=false;
     for (const auto &v : old) {
-        if (recentKey(v.toString())==key) { found=true; continue; }
+        if (recentKey(v)==key) { found=true; continue; }
         if (next.size()<20) next.append(v);
     }
     ensure(!add.isEmpty() || found,"Unknown recent project");

@@ -270,6 +270,7 @@ private:
         path=file.isEmpty() ? QString() : readable(file);
         if (!recent() && !item.isEmpty() && path.isEmpty() && !item.contains("error"))
             path=item.value("sourceState")=="detached" ? "独立副本" : "原路径不可访问";
+        if (item.contains("project")) path+="    工程属性    "+readable(item.value("project").toString());
         elidePath();
         if (busy) return;
         if (recent() && data.contains("recentError")) message("最近项目列表读取失败。"+data.value("recentError").toString());
@@ -320,7 +321,7 @@ private:
             if (op=="resolve") {
                 auto openFile=host.open;
                 accept();
-                openFile(result.value("path").toString());
+                openFile(result.value("path").toString(),result.value("project").toString());
                 return;
             }
             if (op=="check") {
