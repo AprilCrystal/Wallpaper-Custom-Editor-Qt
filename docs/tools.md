@@ -1,6 +1,6 @@
-# WPE Tools 0.19.2 · CLI 和 MCP
+# WPE Tools 0.20.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **166 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **168 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -119,6 +119,20 @@ CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` �
 ```
 
 使用 `asset_check` 的 `particleCheck` 查看粒子依赖。`ready=false` 时先核对返回的图层 id、path 和 reason，再修复或补齐清单。用与所选播放器相同的 assets 目录检查。参见[预览保护](native-preview.md#0151-启动前的粒子检查)。
+
+## 图层混合模式
+
+`canvas_blend_modes` 无需打开场景，按 0–32 返回编号和显示名。选择图片或文本后，`canvas_state` 返回 `blendMode`、`blendEditable`、`blendBound` 和实际图层的 `ignoresOpacity`。`canvas_blend` 可操作当前选择或显式给定的 id。以下是 CLI 会话每行输入的格式，MCP 使用相同的工具名和参数。
+
+```jsonl
+{"name":"canvas_blend_modes","arguments":{}}
+{"name":"canvas_state","arguments":{"id":16}}
+{"name":"canvas_blend","arguments":{"id":16,"mode":12}}
+{"name":"scene_undo","arguments":{}}
+{"name":"scene_redo","arguments":{}}
+```
+
+12 为柔光。编号 5 和 10 在图片和纯色图层上忽略不透明度，需用 `canvas_visible` 隐藏。文字保留字形覆盖率。目录中前者以 `ignoresOpacity` 表示，文字用 `textIgnoresOpacity`。绑定只更改默认值，未知编号保持只读。静态画布近似范围和原生测量详见[图层混合](blending.md)。
 
 ## 外部频谱纹理
 
