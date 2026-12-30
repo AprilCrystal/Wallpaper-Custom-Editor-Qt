@@ -48,6 +48,7 @@
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QtTest>
+#include <QApplication>
 #include <cmath>
 #include <cstring>
 #ifdef Q_OS_WIN
@@ -194,6 +195,17 @@ void capture(QWidget &w, const QString &name)
     QVERIFY(QDir().mkpath(folder));
     QCoreApplication::processEvents();
     QVERIFY(w.grab().save(QDir(folder).filePath(name + ".png")));
+}
+
+void extraWallpaperThemes()
+{
+    // Do not multiply native launches during the serial two-layout player run.
+    if (!qEnvironmentVariableIsSet("WPE_TEST_WALLPAPER_THEMES") ||
+        !qEnvironmentVariableIsEmpty("WPE_TEST_PLAYER")) return;
+    QTest::newRow("studio-light") << QString("studio") << QString("light");
+    QTest::newRow("classic-dark") << QString("classic") << QString("dark");
+    QTest::newRow("studio-system") << QString("studio") << QString("system");
+    QTest::newRow("classic-system") << QString("classic") << QString("system");
 }
 
 bool hasContent(const QImage &frame)
@@ -953,7 +965,7 @@ private slots:
         open(.62,false);
     }
 
-    void directWeb_data() { nativePreview_data(); }
+    void directWeb_data() { nativePreview_data(); extraWallpaperThemes(); }
     void directWeb()
     {
         QFETCH(QString,layout);
@@ -1156,7 +1168,7 @@ private slots:
         QCOMPARE(window.image(),sceneImage);
     }
 
-    void directVideo_data() { nativePreview_data(); }
+    void directVideo_data() { nativePreview_data(); extraWallpaperThemes(); }
     void directVideo()
     {
         QFETCH(QString,layout);
@@ -1308,6 +1320,150 @@ private slots:
         QVERIFY(d->status().isEmpty());
         QVERIFY(!d->findChild<QPushButton *>("wpSave")->isEnabled());
         d->close();
+    }
+
+    void wallpaperRecovery_data() { nativePreview_data(); extraWallpaperThemes(); }
+    void wallpaperRecovery()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto format=QSettings::defaultFormat();
+        const auto restore=qScopeGuard([&]{QSettings::setDefaultFormat(format);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        QSettings().setValue("web/checkpointSeconds",5);
+        const auto original=fixture(dir);
+        const auto movie=dir.filePath("海湾日落.mp4");
+        QVERIFY(moviefixture::write(movie,0));
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1172,730);
+        w.enableRecovery(dir.path(),60);
+        w.show();
+        w.open(original);
+        auto action=[&](const char *name){return w.findChild<QAction *>(name);};
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy() && action("saveCheckpoint")->isEnabled(),15000);
+        const auto image=w.image();
+        const auto caption=w.windowTitle();
+        QVERIFY(!image.isNull());
+        auto editor=[&]{return dynamic_cast<gui::WallpaperDialog *>(w.findChild<QDialog *>("wallpaperEditor"));};
+        auto manager=[&]{return w.findChild<QDialog *>("projectRecovery");};
+        for (const bool web : {false,true}) {
+            const auto type=web ? QString("web") : QString("video");
+            const auto title=web ? QString("海岸晨光 · 网页") : QString("海湾日落 · 片段");
+            if (web) w.openWallpaper({},true,"海岸晨光");
+            else w.openWallpaper(movie);
+            auto *d=editor();
+            QVERIFY(d);
+            auto button=[&](const char *name){return d->findChild<QPushButton *>(name);};
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),15000);
+            auto *backup=button("wpCheckpoint");
+            auto *label=d->findChild<QLabel *>("wallpaperMessage");
+            QVERIFY(backup && backup->isVisible() && backup->isEnabled() && label);
+            d->findChild<QLineEdit *>("wallpaperTitle")->setText(title);
+            QVERIFY(!backup->isEnabled());
+            button("wallpaperApply")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy() && backup->isEnabled(),6000);
+            const auto before=d->status();
+            QVERIFY(before["dirty"].toBool());
+            if (web) {
+                scene::Recovery readOnly({},scene::Recovery::Kind::Web);
+                readOnly.configure(dir.path(),0);
+                QTRY_VERIFY_WITH_TIMEOUT(!readOnly.list().isEmpty(),12000);
+                const auto automatic=readOnly.list().first().toObject();
+                QVERIFY(automatic["automatic"].toBool() && automatic["active"].toBool());
+            }
+            QSignalSpy clicked(backup,&QPushButton::clicked);
+            if (web) backup->click();
+            else {
+                // The Windows test never raises an HWND. Give the modal dialog
+                // Qt's internal shortcut focus without activating it on the desktop.
+                QVERIFY(d->testAttribute(Qt::WA_DontShowOnScreen));
+                QT_WARNING_PUSH
+                QT_WARNING_DISABLE_DEPRECATED
+                QApplication::setActiveWindow(d);
+                QT_WARNING_POP
+                QCOMPARE(QApplication::activeWindow(),d);
+                QTest::keyClick(d,Qt::Key_S,Qt::ControlModifier|Qt::AltModifier);
+            }
+            QCOMPARE(clicked.count(),1);
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),10000);
+            QVERIFY2(label->text().contains("恢复点已创建"),qPrintable(label->text()));
+            QCOMPARE(d->status(),before);
+            QVERIFY(!d->playing() && label->isVisible());
+            capture(*d,"backup-"+type+"-"+suffix);
+            d->saveAs(dir.filePath("saved-"+type));
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy() && !d->status()["dirty"].toBool(),10000);
+            d->reject();
+            QTRY_VERIFY(!editor());
+            if (!web) QVERIFY(QFile::rename(movie,dir.filePath("moved.mp4")));
+            action("projectHistory")->trigger();
+            QTRY_VERIFY(manager());
+            auto *m=manager();
+            auto *kinds=m->findChild<QComboBox *>("recoveryType");
+            auto *tabs=m->findChild<QTabBar *>("recoveryTabs");
+            auto *list=m->findChild<QTreeWidget *>("recoveryList");
+            auto *interval=m->findChild<QSpinBox *>("recoverySeconds");
+            auto *info=m->findChild<QLabel *>("recoveryInfo");
+            auto command=[&](const char *name){return m->findChild<QPushButton *>(name);};
+            QVERIFY(kinds && tabs && list && interval && info);
+            QTRY_VERIFY(kinds->isEnabled());
+            QCOMPARE(kinds->currentData().toString(),"scene");
+            QCOMPARE(list->topLevelItemCount(),0);
+            QCOMPARE(interval->value(),60);
+            kinds->setCurrentIndex(kinds->findData(type));
+            QTRY_VERIFY(list->isEnabled() && list->topLevelItemCount()==1);
+            QCOMPARE(list->currentItem()->text(0),title);
+            QCOMPARE(interval->value(),web ? 5 : 60);
+            QVERIFY(!command("checkpointNow")->isVisible());
+            interval->setValue(web ? 30 : 90);
+            command("applyInterval")->click();
+            QTRY_VERIFY(kinds->isEnabled() && QSettings().value(type+"/checkpointSeconds").toInt()==interval->value());
+            QVERIFY(!QSettings().contains("checkpointSeconds"));
+            tabs->setCurrentIndex(1);
+            QCOMPARE(list->topLevelItemCount(),web ? 1 : 2);
+            QVERIFY(command("restorePoint")->isEnabled());
+            tabs->setCurrentIndex(0);
+            command("verifyPoint")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(list->isEnabled() && info->text().contains("备份校验通过"),10000);
+            QVERIFY(info->text().contains(web ? "未定位" : "秒"));
+            capture(*m,"history-"+type+"-"+suffix);
+            m->resize(650,418);
+            QCoreApplication::processEvents();
+            for (auto *b : m->findChildren<QPushButton *>())
+                if (b->isVisible()) QVERIFY(m->rect().contains(QRect(b->mapTo(m,QPoint()),b->size())));
+            command("restorePoint")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!manager() && editor() && !editor()->busy(),15000);
+            d=editor();
+            QVERIFY(!d->playing() && d->status()["dirty"].toBool() && !d->status()["canUndo"].toBool());
+            QCOMPARE(d->status()["title"],title);
+            QCOMPARE(d->status()["type"],type);
+            QCOMPARE(d->status()[web ? "resources" : "video"],before[web ? "resources" : "video"]);
+            d->saveAs(dir.filePath("recovered-"+type));
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy() && !d->status()["dirty"].toBool(),10000);
+            d->reject();
+            QTRY_VERIFY(!editor());
+            action("projectHistory")->trigger();
+            QTRY_VERIFY(manager());
+            m=manager();
+            kinds=m->findChild<QComboBox *>("recoveryType");
+            QTRY_VERIFY(kinds->isEnabled());
+            kinds->setCurrentIndex(kinds->findData(type));
+            QTRY_VERIFY(kinds->isEnabled());
+            m->findChild<QTabBar *>("recoveryTabs")->setCurrentIndex(1);
+            command("restorePoint")->click();
+            QTRY_VERIFY_WITH_TIMEOUT(!manager() && editor() && !editor()->busy(),15000);
+            QCOMPARE(editor()->status()["title"],title);
+            QVERIFY(!editor()->playing() && !editor()->status()["dirty"].toBool());
+            editor()->reject();
+            QTRY_VERIFY(!editor());
+            QCOMPARE(w.image(),image);
+            QCOMPARE(w.windowTitle(),caption);
+            QVERIFY(!w.nativeActive() && !w.isWindowModified());
+        }
     }
 
     void recovery_data() { nativePreview_data(); }

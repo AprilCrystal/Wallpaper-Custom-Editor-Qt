@@ -18,6 +18,7 @@
 #include "recoverydialog.h"
 #include "wallpaperdialog.h"
 #include "scene/recovery.h"
+#include "project/wallpaper.h"
 #include <QStandardPaths>
 #include <QRegularExpression>
 #include <QMenu>
@@ -75,6 +76,11 @@ public:
     std::unique_ptr<scene::Document> doc;
     std::unique_ptr<Renderer> renderer;
     scene::Recovery recovery;
+    // Only inspect inactive standalone projects here. Their active documents
+    // and backup writers belong to the modal editor's worker thread.
+    scene::Recovery videos{{},scene::Recovery::Kind::Video},pages{{},scene::Recovery::Kind::Web};
+    scene::Recovery &history(const QString &type)
+    { return type=="web" ? pages : type=="video" ? videos : recovery; }
     QString localData;
     std::atomic_bool orderlyClose=false;
     ~Worker() override { recovery.finish(orderlyClose.load()); }
@@ -2176,12 +2182,16 @@ void Window::enableRecovery(const QString &base,int seconds)
 {
     if (localDataEnabled) return;
     localDataEnabled=true;
-    checkpointSeconds=seconds>=5 && seconds<=3600 ? seconds : seconds==0 ? 0 : 120;
-    QMetaObject::invokeMethod(worker,[this,base,seconds=checkpointSeconds] {
+    const auto bounded=[](int value) { return value>=5 && value<=3600 ? value : value==0 ? 0 : 120; };
+    checkpointSeconds=bounded(seconds);
+    const QSettings prefs;
+    for (const auto &type : {QString("video"),QString("web")})
+        standaloneSeconds[type]=bounded(prefs.value(type+"/checkpointSeconds",checkpointSeconds).toInt());
+    localRoot=base.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                            : QFileInfo(base).absoluteFilePath();
+    QMetaObject::invokeMethod(worker,[this,base,path=localRoot,seconds=checkpointSeconds,other=standaloneSeconds] {
         auto &service=worker->recovery;
         try {
-            const auto path=base.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
-                                            : QFileInfo(base).absoluteFilePath();
             if (path.isEmpty()) throw pkg::Error("未找到应用数据目录");
             if (base.isEmpty() && !QFileInfo::exists(path)) {
                 QDir parent(QFileInfo(path).absolutePath());
@@ -2194,7 +2204,25 @@ void Window::enableRecovery(const QString &base,int seconds)
                 if (!QDir().mkpath(path)) throw pkg::Error("无法创建应用数据目录");
             }
             worker->localData=path;
-            service.configure(path,seconds);
+            QMap<QString,QJsonArray> lists;
+            QMap<QString,QString> errors;
+            auto initialize=[&](const QString &type,int delay) {
+                try {
+                    auto &store=worker->history(type);
+                    store.configure(path,delay);
+                    lists.insert(type,store.list());
+                } catch (const pkg::Error &e) { errors.insert(type,QString::fromUtf8(e.what())); }
+            };
+            initialize("scene",seconds);
+            for (auto it=other.cbegin();it!=other.cend();++it) initialize(it.key(),it.value());
+            const bool ready=service.configured();
+            QMetaObject::invokeMethod(this,[this,ready,lists,errors] {
+                recoveryAvailable=ready;
+                recoveryErrors=errors;
+                updateActions();
+                for (auto it=lists.cbegin();it!=lists.cend();++it) countRecovery(it.key(),it.value());
+                showBackupState(backupStatus);
+            });
             auto *clock=new QTimer(worker);
             auto tick=[this,previous=QJsonObject{}]() mutable {
                 worker->recovery.poll();
@@ -2205,12 +2233,6 @@ void Window::enableRecovery(const QString &base,int seconds)
             };
             connect(clock,&QTimer::timeout,worker,std::move(tick));
             clock->start(1000);
-            const auto list=service.list();
-            QMetaObject::invokeMethod(this,[this,list] {
-                recoveryAvailable=true;
-                updateActions();
-                countRecovery(list);
-            });
         } catch (const pkg::Error &e) {
             QMetaObject::invokeMethod(this,[this,error=QString::fromUtf8(e.what())] {
                 showBackupState({{"error",error}});
@@ -2219,8 +2241,9 @@ void Window::enableRecovery(const QString &base,int seconds)
     });
 }
 
-void Window::countRecovery(const QJsonArray &points)
+void Window::countRecovery(const QString &type,const QJsonArray &points)
 {
+    auto &orphanCount=orphanCounts[type];
     orphanCount=0;
     for (const auto &v : points) {
         const auto item=v.toObject();
@@ -2235,6 +2258,9 @@ void Window::showBackupState(const QJsonObject &state)
     backupStatus=state;
     auto error=state.value("error").toString();
     if (error.isEmpty()) error=state.value("recentError").toString();
+    if (error.isEmpty() && !recoveryErrors.isEmpty()) error=recoveryErrors.first();
+    int orphanCount=0;
+    for (const auto count : std::as_const(orphanCounts)) orphanCount+=count;
     QString text;
     if (!error.isEmpty()) text=tr("备份与历史异常");
     else if (state.value("saving").toBool()) text=tr("正在备份…");
@@ -2247,7 +2273,7 @@ void Window::showBackupState(const QJsonObject &state)
 void Window::manageRecovery()
 {
     if (m_busy || nativeMode) return;
-    if (!recoveryAvailable) {
+    if (!recoveryAvailable && recoveryErrors.isEmpty()) {
         QMessageBox error(QMessageBox::Warning,tr("本地备份不可用"),{},QMessageBox::Ok,this);
         error.setTextFormat(Qt::PlainText);
         error.setText(backupStatus.value("error").toString(tr("正在检查恢复目录，请稍后重试。")));
@@ -2255,28 +2281,36 @@ void Window::manageRecovery()
         return;
     }
     RecoveryHost host;
-    host.canSave=!m_path.isEmpty() && !editor->hasDraft() && !pendingEdit;
+    host.canSave=recoveryAvailable && !m_path.isEmpty() && !editor->hasDraft() && !pendingEdit;
     host.interval=checkpointSeconds;
-    host.open=[this](const QString &path,const QString &project) {
+    if (!orphanCounts.value("scene")) {
+        if (orphanCounts.value("video")) host.initialType="video";
+        else if (orphanCounts.value("web")) host.initialType="web";
+    }
+    host.open=[this](const QString &type,const QString &path,const QString &project) {
+        if (type!="scene") { openWallpaper(path,type=="web"); return; }
         if (!path.isEmpty() && openButton->isEnabled() && discardChanges()) load(path,{},{},false,project);
     };
-    host.restore=[this](const QString &key,QString name) {
+    host.restore=[this](const QString &type,const QString &key,QString name) {
+        if (type!="scene") { openWallpaper({},type=="web",{},key); return; }
         if (!discardChanges()) return;
         // A record label is never an input filename.
         name.replace(QRegularExpression(R"([\\/:*?"<>|\x00-\x1F])"),"_");
         load(tr("恢复副本 · ")+name.left(120)+".pkg",{},
              [owner=worker,key]{return owner->recovery.restore(key);},true);
     };
-    host.submit=[this](QString op,QString key,int seconds,RecoveryHost::Reply done) {
-        QMetaObject::invokeMethod(worker,[this,op,key,seconds,done,library=assetRoot] {
+    host.submit=[this](QString type,QString op,QString key,int seconds,RecoveryHost::Reply done) {
+        QMetaObject::invokeMethod(worker,[this,type,op,key,seconds,done,library=assetRoot,delay=standaloneSeconds.value(type,checkpointSeconds)] {
             QJsonObject result;
             QString error;
-            auto &service=worker->recovery;
+            auto &service=worker->history(type);
             try {
-                if (op=="check") result=service.verify(key,library);
+                if (!service.configured()) service.configure(worker->localData,delay);
+                if (op=="check") result=type=="scene" ? service.verify(key,library)
+                                                       : project::Wallpaper::verify(service,key);
                 else if (op=="resolve") result=service.recentProject(key);
                 else {
-                    if (op=="save") result.insert("selected",service.save().value("key"));
+                    if (op=="save" && type=="scene") result.insert("selected",service.save().value("key"));
                     else if (op=="remove") service.remove(key);
                     else if (op=="forget") service.forget(key);
                     else if (op=="configure") service.configure(worker->localData,seconds);
@@ -2287,11 +2321,18 @@ void Window::manageRecovery()
                     catch (const pkg::Error &e) { result.insert("recentError",QString::fromUtf8(e.what())); }
                 }
             } catch (const pkg::Error &e) { error=QString::fromUtf8(e.what()); }
-            QMetaObject::invokeMethod(this,[this,op,result,error,done] {
-                if (result.contains("points")) countRecovery(result.value("points").toArray());
+            QMetaObject::invokeMethod(this,[this,type,op,result,error,done] {
+                if (result.contains("points")) {
+                    if (type=="scene") recoveryAvailable=true;
+                    recoveryErrors.remove(type);
+                    countRecovery(type,result.value("points").toArray());
+                    updateActions();
+                }
                 if (op=="configure" && result.contains("intervalSeconds")) {
-                    checkpointSeconds=result.value("intervalSeconds").toInt();
-                    QSettings().setValue("checkpointSeconds",checkpointSeconds);
+                    const int delay=result.value("intervalSeconds").toInt();
+                    if (type=="scene") checkpointSeconds=delay;
+                    else standaloneSeconds[type]=delay;
+                    QSettings().setValue(type=="scene" ? "checkpointSeconds" : type+"/checkpointSeconds",delay);
                 }
                 done(result,error);
             });
@@ -2321,13 +2362,13 @@ void Window::importPicture(const QString &path)
     status->setText(tr("正在导入图片…"));
 }
 
-void Window::openWallpaper(const QString &path,bool web,const QString &newTitle)
+void Window::openWallpaper(const QString &path,bool web,const QString &newTitle,const QString &recoveryKey)
 {
-    if ((path.isEmpty() && (!web || newTitle.isEmpty())) || !wallpaperAction->isEnabled() || findChild<QDialog *>("wallpaperEditor")) return;
+    if ((recoveryKey.isEmpty() && path.isEmpty() && (!web || newTitle.isEmpty())) || !wallpaperAction->isEnabled() || findChild<QDialog *>("wallpaperEditor")) return;
     auto *window=new WallpaperDialog(this,path,[this] {
         if (!QFileInfo::exists(playerPath) && !choosePlayer()) return QString();
         return playerPath;
-    },web,newTitle);
+    },web,newTitle,{localRoot,recoveryKey,standaloneSeconds.value(web ? "web" : "video",checkpointSeconds)});
     window->open();
 }
 

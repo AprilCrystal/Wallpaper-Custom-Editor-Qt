@@ -5,6 +5,7 @@
 #include "project/web.h"
 #include "propertydialog.h"
 #include "project/wallpaper.h"
+#include "scene/recovery.h"
 #include "native/preview.h"
 #include <QFileDialog>
 #include <QInputDialog>
@@ -206,6 +207,10 @@ private:
 
 struct WallpaperDialog::Worker final : QObject {
     std::unique_ptr<project::Wallpaper> doc;
+    std::unique_ptr<scene::Recovery> store;
+    QString storeError;
+    std::atomic_bool orderlyClose=false;
+    ~Worker() override { if (store) store->finish(orderlyClose.load()); }
     NativePreview player;
     WebPane::Index index;
     std::atomic_bool cancelled=false;
@@ -213,7 +218,7 @@ struct WallpaperDialog::Worker final : QObject {
 };
 
 struct WallpaperDialog::Result {
-    Obj state;
+    Obj state,backup;
     QImage poster;
     WebPane::Page page;
     QString error;
@@ -221,9 +226,10 @@ struct WallpaperDialog::Result {
 };
 
 WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::function<QString()> getPlayer,
-                                 bool webpage,const QString &newTitle)
+                                 bool webpage,const QString &newTitle,WallpaperRecovery local)
     : QDialog(parent),fileName(newTitle.isEmpty() ? QFileInfo(input).fileName() : newTitle),playerPath(std::move(getPlayer)),worker(new Worker)
 {
+    if (!local.key.isEmpty()) fileName="恢复副本";
     if (fileName.compare("project.json",Qt::CaseInsensitive)==0) fileName=QFileInfo(input).dir().dirName();
     setObjectName("wallpaperEditor");
     setProperty("authoring",true);
@@ -274,10 +280,13 @@ WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::funct
     progress->setMaximumWidth(148);
     progress->setAccessibleName("处理进度");
     cancel=button("wpCancel","取消剪辑");
+    checkpoint=button("wpCheckpoint","创建恢复点");
+    checkpoint->setVisible(!local.directory.isEmpty());
+    connect(checkpoint,&QPushButton::clicked,this,&WallpaperDialog::createPoint);
     save=button("wpSave","另存工程…");
     closeButton=button("wpClose","关闭");
     bottom->addWidget(notice,1);
-    for (QWidget *w : QList<QWidget *>{progress,cancel,save,closeButton}) bottom->addWidget(w);
+    for (QWidget *w : QList<QWidget *>{progress,cancel,checkpoint,save,closeButton}) bottom->addWidget(w);
     layout->addLayout(bottom);
 
     connect(undo,&QPushButton::clicked,this,[this]{ run("正在撤销…",[](Worker &w){ w.doc->undo(); }); });
@@ -333,6 +342,7 @@ WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::funct
     key(QKeySequence::Undo,undo);
     key(QKeySequence::Redo,redo);
     key(QKeySequence("Ctrl+S"),save);
+    key(QKeySequence("Ctrl+Alt+S"),checkpoint);
     key(QKeySequence(Qt::Key_F5),play);
     key(QKeySequence(Qt::Key_F8),properties);
 
@@ -343,11 +353,37 @@ WallpaperDialog::WallpaperDialog(QWidget *parent,const QString &input,std::funct
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
     thread.start();
     resize((web ? QSize(1120,600) : QSize(974,540)).boundedTo(screen()->availableGeometry().size()-QSize(24,56)));
-    if (web) run("正在读取网页工程…",[input,newTitle](Worker &w) {
-        if (newTitle.isEmpty()) w.doc=std::make_unique<project::Wallpaper>(input,"web");
-        else w.doc=std::make_unique<project::Wallpaper>(project::Wallpaper::NewWeb{newTitle});
+    const auto label=!local.key.isEmpty() ? "正在恢复独立副本…" : webpage ? "正在读取网页工程…" : "正在打开视频…";
+    run(label,[this,input,newTitle,webpage,local](Worker &w) {
+        if (!local.directory.isEmpty()) {
+            try {
+                w.store=std::make_unique<scene::Recovery>(scene::Recovery::Resolve{},
+                             webpage ? scene::Recovery::Kind::Web : scene::Recovery::Kind::Video);
+                w.store->configure(local.directory,local.seconds);
+            } catch (const pkg::Error &e) {
+                if (!local.key.isEmpty()) throw;
+                w.store.reset();
+                w.storeError=QString::fromUtf8(e.what());
+            }
+        }
+        if (!local.key.isEmpty()) {
+            if (!w.store) throw pkg::Error("本地备份不可用");
+            w.doc=project::Wallpaper::restore(*w.store,local.key);
+        } else if (!newTitle.isEmpty()) {
+            w.doc=std::make_unique<project::Wallpaper>(project::Wallpaper::NewWeb{newTitle});
+        } else w.doc=std::make_unique<project::Wallpaper>(input,webpage ? "web" : "video");
+        if (!w.store) return;
+        w.doc->attach(*w.store,input);
+        auto *clock=new QTimer(&w);
+        connect(clock,&QTimer::timeout,&w,[this,&w,last=Obj{}]() mutable {
+            w.store->poll();
+            const auto state=w.store->status();
+            if (state==last) return;
+            last=state;
+            QMetaObject::invokeMethod(this,[this,state]{ backupState(state); },Qt::QueuedConnection);
+        });
+        clock->start(1000);
     });
-    else run("正在打开视频…",[input](Worker &w){w.doc=std::make_unique<project::Wallpaper>(input);});
 }
 
 WallpaperDialog::~WallpaperDialog()
@@ -391,6 +427,7 @@ void WallpaperDialog::updateAccess()
     play->setEnabled((!working && live) || (direct && valid && !blocked));
     play->setText(live ? "停止预览" : "原生预览");
     save->setEnabled(direct && valid);
+    checkpoint->setEnabled(direct && backupReady);
     closeButton->setEnabled(!working);
     details->updateAccess(enabled && !editingClip);
     if (web) web->updateAccess(enabled && !editingInfo);
@@ -437,6 +474,8 @@ void WallpaperDialog::run(const QString &label,Job job,bool cancelable)
             if (!out.state.value("preview").toString().isEmpty() && !out.state.contains("previewError"))
                 out.poster=worker->doc->cover().scaled(thumb,Qt::KeepAspectRatio,Qt::SmoothTransformation);
         } catch (const std::exception &error) { out.error=QString::fromUtf8(error.what()); }
+        if (worker->store) out.backup=worker->store->status();
+        else if (!worker->storeError.isEmpty()) out.backup.insert("error",worker->storeError);
         out.playing=worker->playing;
         QMetaObject::invokeMethod(this,[this,out]{finish(out);},Qt::QueuedConnection);
     },Qt::QueuedConnection);
@@ -471,6 +510,7 @@ void WallpaperDialog::finish(const Result &out)
         native->showFrame({});
     }
     updateAccess();
+    if (!out.backup.isEmpty()) backupState(out.backup);
     if (!out.error.isEmpty()) {
         message(errorText(out.error));
         notice->setToolTip(out.error);
@@ -587,10 +627,47 @@ void WallpaperDialog::changeCover(const QString &path)
     });
 }
 
+void WallpaperDialog::backupState(const Obj &state)
+{
+    backupReady=state.value("configured").toBool();
+    auto error=state.value("error").toString();
+    if (error.isEmpty()) error=state.value("recentError").toString();
+    const bool active=state.value("saving").toBool();
+    checkpoint->setText(!error.isEmpty() ? "备份异常" : active ? "正在备份…" : "创建恢复点");
+    checkpoint->setToolTip(!error.isEmpty() ? error.toHtmlEscaped() :
+        "Ctrl+Alt+S    备份已应用的编辑和本地资源。恢复时不会自动播放。");
+    checkpoint->setEnabled(backupReady && mayEdit());
+    if (!error.isEmpty() && !working && !pending() && !live) message("备份与历史异常    "+error);
+}
+
+void WallpaperDialog::createPoint()
+{
+    if (!mayEdit() || !backupReady) return;
+    // No editor rebind or seek here. Keep the current source page and selection.
+    working=true;
+    updateAccess();
+    message("正在写入恢复点…");
+    QMetaObject::invokeMethod(worker,[this] {
+        QString error;
+        try { worker->store->save(); }
+        catch (const std::exception &e) { error=QString::fromUtf8(e.what()); }
+        const auto state=worker->store->status();
+        QMetaObject::invokeMethod(this,[this,state,error] {
+            working=false;
+            updateAccess();
+            backupState(state);
+            message(error.isEmpty() ? "恢复点已创建。关闭工程后，按 Ctrl+Shift+O 查看。" : "备份失败    "+error);
+        },Qt::QueuedConnection);
+    },Qt::QueuedConnection);
+}
+
 void WallpaperDialog::saveAs(const QString &path)
 {
     if (mayEdit() && !path.isEmpty())
-        run("正在写入新工程…",[path](Worker &w){w.doc->saveAs(path);});
+        run("正在写入新工程…",[path](Worker &w){
+            w.doc->saveAs(path);
+            if (w.store) w.store->noteSaved(QDir(path).filePath("project.json"));
+        });
 }
 
 void WallpaperDialog::chooseExport()
@@ -617,6 +694,7 @@ void WallpaperDialog::reject()
             QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Discard) return;
     }
     heartbeat->stop();
+    worker->orderlyClose=true;
     QDialog::reject();
 }
 } // namespace wpe::gui

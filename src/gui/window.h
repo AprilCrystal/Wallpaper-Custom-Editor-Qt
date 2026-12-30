@@ -4,6 +4,7 @@
 #include "theme.h"
 #include "livesurface.h"
 #include <QThread>
+#include <QMap>
 #include <QMainWindow>
 #include <atomic>
 
@@ -35,7 +36,7 @@ public:
     void enableRecovery(const QString &base={},int seconds=120);
     void importPicture(const QString &path);
     void importVideo(const QString &path);
-    void openWallpaper(const QString &path,bool web=false,const QString &newTitle={});
+    void openWallpaper(const QString &path,bool web=false,const QString &newTitle={},const QString &recoveryKey={});
     void replaceMediaFile(const QString &path);
     bool busy() const { return m_busy; }
     const QImage &image() const { return nativeMode ? liveFrame.pixels : m_preview.pixels; }
@@ -59,7 +60,7 @@ private:
     using Factory = std::function<std::unique_ptr<scene::Document>()>;
     void load(const QString &path = {}, Command command = {}, Factory create = {},bool restored=false,const QString &project={});
     void manageRecovery();
-    void countRecovery(const QJsonArray &points);
+    void countRecovery(const QString &type,const QJsonArray &points);
     void showBackupState(const QJsonObject &state);
     void createScene();
     void chooseEffect();
@@ -159,7 +160,10 @@ private:
     QAction *recoveryAction=nullptr,*checkpointAction=nullptr;
     QPushButton *recoveryNotice=nullptr;
     bool localDataEnabled=false,recoveryAvailable=false;
-    int checkpointSeconds=120,orphanCount=0;
+    int checkpointSeconds=120;
+    QString localRoot;
+    QMap<QString,int> standaloneSeconds,orphanCounts;
+    QMap<QString,QString> recoveryErrors;
     QJsonObject backupStatus;
     bool exclusive = false;
     Canvas *canvas;

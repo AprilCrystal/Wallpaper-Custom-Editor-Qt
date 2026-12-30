@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "recoverydialog.h"
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
 #include <QDir>
@@ -72,6 +73,14 @@ public:
         tabs->addTab("最近项目");
         top->addWidget(tabs);
         top->addStretch();
+        kinds=new QComboBox;
+        kinds->setObjectName("recoveryType");
+        kinds->setAccessibleName("工程类型");
+        kinds->addItem("场景工程","scene");
+        kinds->addItem("视频工程","video");
+        kinds->addItem("网页工程","web");
+        kinds->setCurrentIndex(qMax(0,kinds->findData(host.initialType)));
+        top->addWidget(kinds);
         reload=button("刷新","recoveryReload");
         top->addWidget(reload);
         body->addLayout(top);
@@ -135,6 +144,11 @@ public:
         connect(automatic,&QCheckBox::toggled,this,[this]{updateButtons();});
         connect(interval,&QSpinBox::valueChanged,this,[this]{updateButtons();});
         connect(cycle,&QPushButton::clicked,this,[this]{request("configure");});
+        connect(kinds,&QComboBox::currentIndexChanged,this,[this]{
+            data={};
+            populate();
+            request("list");
+        });
         connect(tabs,&QTabBar::currentChanged,this,[this]{populate();});
         connect(reload,&QPushButton::clicked,this,[this]{request("list");});
         connect(list,&QTreeWidget::currentItemChanged,this,[this]{detail();});
@@ -180,6 +194,7 @@ private:
         automatic->setChecked(host.interval>0);
         interval->setValue(host.interval>0 ? host.interval : 120);
     }
+    QString kind() const { return kinds->currentData().toString(); }
     bool recent() const { return tabs->currentIndex()==1; }
     Obj selected() const
     {
@@ -193,7 +208,9 @@ private:
         use->setEnabled(enabled && (!recent() || item.value("available").toBool()));
         check->setEnabled(!recent() && enabled);
         remove->setEnabled(enabled);
-        save->setEnabled(host.canSave && !busy);
+        save->setVisible(kind()=="scene" && !recent());
+        save->setEnabled(host.canSave && kind()=="scene" && !busy);
+        kinds->setEnabled(!busy);
         interval->setEnabled(!busy && automatic->isChecked());
         automatic->setEnabled(!busy);
         cycle->setEnabled(!busy && (automatic->isChecked() ? interval->value() : 0)!=host.interval);
@@ -247,7 +264,6 @@ private:
         list->setCurrentItem(current ? current : list->topLevelItem(0));
         list->blockSignals(false);
         check->setVisible(!files);
-        save->setVisible(!files);
         remove->setText(files ? "移出列表" : "移除…");
         use->setText(files ? "打开项目" : "恢复为副本");
         detail();
@@ -274,13 +290,16 @@ private:
         elidePath();
         if (busy) return;
         if (recent() && data.contains("recentError")) message("最近项目列表读取失败。"+data.value("recentError").toString());
-        else if (item.isEmpty()) message(recent() ? "还没有最近项目。" : "还没有恢复点。编辑场景后可在此创建一份。");
+        else if (item.isEmpty()) message(recent() ? "还没有最近项目。" : kind()=="scene" ?
+                               "还没有恢复点。编辑场景后可在此创建一份。" :
+                               "还没有恢复点。打开"+kinds->currentText()+"后，按 Ctrl+Alt+S 创建。");
         else if (item.contains("error")) message("无法读取这份恢复点。"+item.value("error").toString());
         else if (recent()) message(item.value("available").toBool() ? "移出列表会保留磁盘上的工程。" :
                                   "找不到原工程，请检查文件位置或从恢复点打开副本。");
         else if (item.value("active").toBool()) message("另一个编辑器正在使用这份记录，请先在原窗口处理。");
         else if (item.value("sourceState")=="changed") message("来源文件的大小或时间已变动。恢复会打开独立副本，保留当前磁盘文件。");
-        else message(QString("%1 个图层    恢复会打开独立副本。请另存到新位置。").arg(item.value("objects").toInteger()));
+        else message(QString("%1 个%2    恢复会打开独立副本。请另存到新位置。")
+                     .arg(item.value("objects").toInteger()).arg(kind()=="scene" ? "图层" : "资源"));
     }
     void drop()
     {
@@ -298,9 +317,10 @@ private:
         if (!use->isEnabled()) return;
         if (recent()) { request("resolve"); return; }
         const auto item=selected();
+        const auto type=kind();
         auto restore=host.restore;
         accept();
-        restore(item.value("key").toString(),item.value("title").toString());
+        restore(type,item.value("key").toString(),item.value("title").toString());
     }
     void request(const QString &op)
     {
@@ -312,16 +332,17 @@ private:
         message(op=="check" ? "正在校验恢复点和资源…" : op=="save" ? "正在写入恢复点…" : "正在读取…");
         const auto key=selected().value("key").toString();
         const int seconds=automatic->isChecked() ? interval->value() : 0;
-        host.submit(op,key,seconds,[this,guard=QPointer<Manager>(this),op,key](const Obj &result,const QString &error) {
+        host.submit(kind(),op,key,seconds,[this,guard=QPointer<Manager>(this),op,key](const Obj &result,const QString &error) {
             if (!guard) return;
             busy=writing=false;
             list->setEnabled(true);
             updateButtons();
             if (!error.isEmpty()) { message("操作失败    "+error); return; }
             if (op=="resolve") {
+                const auto type=kind();
                 auto openFile=host.open;
                 accept();
-                openFile(result.value("path").toString(),result.value("project").toString());
+                openFile(type,result.value("path").toString(),result.value("project").toString());
                 return;
             }
             if (op=="check") {
@@ -338,13 +359,23 @@ private:
                 auto summary=QString("备份校验通过    %1 个资源").arg(result.value("resources").toInt());
                 if (unchecked) summary+=QString("    %1 项待核对引擎资产库").arg(unchecked);
                 if (gaps.size()>unchecked) summary+=QString("    %1 项未定位").arg(gaps.size()-unchecked);
-                summary+=QString("    %1 项解析错误").arg(result.value("parseErrors").toInt());
+                if (kind()=="scene") summary+=QString("    %1 项解析错误").arg(result.value("parseErrors").toInt());
+                else if (kind()=="web") {
+                    auto refs=result.value("references").toObject();
+                    summary+=QString("    %1 项未定位    %2 个文件跳过语法检查")
+                             .arg(refs.value("counts").toObject().value("missing").toInt())
+                             .arg(refs.value("skipped").toInt());
+                } else {
+                    auto movie=result.value("document").toObject().value("video").toObject();
+                    summary+=QString("    %1 × %2    %3 秒").arg(movie.value("width").toInt())
+                             .arg(movie.value("height").toInt()).arg(movie.value("durationMs").toDouble()/1000,0,'f',2);
+                }
                 message(summary);
                 if (!paths.isEmpty()) note->setToolTip((summary+"\n"+paths.join('\n')).toHtmlEscaped());
                 return;
             }
             data=result;
-            if (op=="configure") {
+            if (op=="configure" || op=="list") {
                 host.interval=data.value("intervalSeconds").toInt();
                 resetInterval();
             }
@@ -360,6 +391,7 @@ private:
     QString path;
     bool busy=false,writing=false;
     QTabBar *tabs;
+    QComboBox *kinds;
     QTreeWidget *list;
     QLabel *pathLabel=nullptr,*note;
     QCheckBox *automatic;

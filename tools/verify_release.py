@@ -147,10 +147,11 @@ with os.add_dll_directory(str(root)):
         shutil.copytree(release, tools)
         for filename in ("tst_viewer.exe", "Qt6Test.dll"):
             shutil.copyfile(build / filename, tools / filename)
+        env["WPE_TEST_WALLPAPER_THEMES"] = "1"
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer", "blockBrokenParticles",
-                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "audioEditor", "programEditor", "rigEditor", "rigBuilder", "directVideo", "directWeb", "recovery", "refreshEffectProxies",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "audioEditor", "programEditor", "rigEditor", "rigBuilder", "directVideo", "directWeb", "wallpaperRecovery", "recovery", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

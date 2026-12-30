@@ -19,10 +19,15 @@ class WebPane;
 class MovieScreen;
 class WallpaperInfo;
 
+struct WallpaperRecovery {
+    QString directory,key;
+    int seconds=120;
+};
+
 class WallpaperDialog final : public QDialog {
 public:
     WallpaperDialog(QWidget *parent,const QString &input,std::function<QString()> getPlayer,
-                    bool webpage=false,const QString &newTitle={});
+                    bool webpage=false,const QString &newTitle={},WallpaperRecovery local={});
     ~WallpaperDialog() override;
     void saveAs(const QString &path);
     void replaceMovie(const QString &path);
@@ -41,6 +46,8 @@ private:
     void run(const QString &label,Job job,bool cancelable=false);
     void finish(const Result &result);
     void updateAccess();
+    void backupState(const QJsonObject &state);
+    void createPoint();
     void message(const QString &text);
     bool pending() const;
     void videoFrame(int ms,bool source);
@@ -63,6 +70,8 @@ private:
     QLabel *notice,*file;
     QProgressBar *progress;
     QPushButton *play,*undo,*redo,*replace,*properties,*save,*cancel,*closeButton;
+    QPushButton *checkpoint;
+    bool backupReady=false;
     QTimer *heartbeat;
     bool workerBlocked=false,working=false,live=false,seeking=false,repoll=false,reading=false;
     quint64 change=0;
