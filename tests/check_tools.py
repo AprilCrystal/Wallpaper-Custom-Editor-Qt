@@ -890,6 +890,9 @@ def wallpaper_requests(exe, work, mcp):
                         "-c:v", "libx264", "-threads", "1", "-c:a", "aac", work/target],
                        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15)
     player = {} if mcp else {"player": str(work / "wallpaper64.exe")}
+    (work/"web-seed.bin").write_bytes(b"replace")
+    page = '<p>月</p>'
+    digest = hashlib.sha256(page.encode()).hexdigest()
     return {
         "scene_guard": request("scene_status"),
         "reject_no_direct": request("wallpaper_status"),
@@ -921,12 +924,50 @@ def wallpaper_requests(exe, work, mcp):
         "reject_direct_overwrite": request("wallpaper_save", output="movie-folder"),
         "direct_close": request("wallpaper_close"),
         "direct_reopen": request("wallpaper_open", input="movie-folder"),
+        "reject_web_in_video": request("web_files"),
         "direct_done": request("wallpaper_close"),
+        "syntax_doc": request("web_syntax", language="html", text="<script>const z = ;</script>", tokens=True),
+        "new_web": request("web_new", title="网页"),
+        "new_files": request("web_files"),
+        "reject_new_web_dirty": request("web_new", title="丢失"),
+        "reject_web_video": request("wallpaper_trim", inMs=0, outMs=1000),
+        "reject_web_replace_video": request("wallpaper_replace", path="swap.mp4"),
+        "reject_web_traversal": request("web_add", path="../bad.js", text="x"),
+        "reject_web_ambiguous": request("web_add", path="a.html", input="scene.png", text="a"),
+        "reject_web_duplicate": request("web_add", path="index.html", text="a"),
+        "web_added": request("web_add", path="pages/a.html", text=page),
+        "web_loaded": request("web_source", path="pages/a.html", start=3, length=1),
+        "web_changed": request("web_edit", path="pages/a.html", expectedHash=digest, start=3, length=1, text="日"),
+        "reject_web_stale": request("web_edit", path="pages/a.html", expectedHash=digest, start=3, length=1, text="云"),
+        "web_current": request("web_source", path="pages/a.html"),
+        "web_revert": request("wallpaper_undo"),
+        "web_new_entry": request("web_entry", path="pages/a.html"),
+        "reject_web_remove_entry": request("web_remove", path="pages/a.html", expectedHash=digest),
+        "web_entry_restored": request("wallpaper_undo"),
+        "web_deleted": request("web_remove", path="pages/a.html", expectedHash=digest),
+        "web_image": request("web_add", path="a.png", input="web-seed.bin"),
+        "web_replaced": request("web_replace", path="a.png", input="scene.png",
+                                expectedHash=hashlib.sha256(b"replace").hexdigest()),
+        "web_links": request("web_check"),
+        "web_export": request("wallpaper_save", output="web-folder"),
+        "reject_no_web_type": request("wallpaper_open", input="web-folder"),
+        "web_again": request("wallpaper_open", input="web-folder", type="web"),
+        "web_done": request("wallpaper_close"),
         "scene_after_movie": request("scene_status"),
     }
 
 
 def check_wallpaper(rows, work, png_digest):
+    assert rows["syntax_doc"]["diagnostics"] and rows["syntax_doc"]["tokens"]
+    assert rows["new_web"]["dirty"] and len(rows["new_files"]["files"]) == 3
+    assert rows["web_loaded"]["text"] == "月"
+    assert rows["web_current"]["text"] == "<p>日</p>"
+    assert rows["web_new_entry"]["file"] == "pages/a.html"
+    assert rows["web_links"]["counts"]["local"] == 2
+    assert rows["web_links"]["notStaticallyLinked"] == ["a.png"]
+    assert rows["web_export"]["files"] == 5
+    assert rows["web_again"]["type"] == "web" and not rows["web_again"]["dirty"]
+    assert (work/"web-folder/a.png").read_bytes() == (work/"scene.png").read_bytes()
     assert rows["direct"] == rows["direct_intact"]
     assert rows["scene_guard"] == rows["scene_after_movie"]
     assert rows["direct_fields"]["undoCount"] == 1
@@ -948,7 +989,7 @@ def check_wallpaper(rows, work, png_digest):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 155
+    assert len(advertised) == len(tools) == 165
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     play = tools.pop("wallpaper_play")["inputSchema"]

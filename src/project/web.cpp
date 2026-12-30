@@ -54,7 +54,13 @@ void index(const QDir &here,const QString &prefix,Library &library,int depth,int
         checkedPath(key);
         if (info.size()>MaxBytes-bytes || library.assets.size()>=MaxFiles)
             throw Error("Web project exceeds 256 MiB or 4096 assets");
-        const auto data=importFile(info.absoluteFilePath());
+        QByteArray data;
+        try { data=importFile(info.absoluteFilePath()); }
+        catch (const Error &e) {
+            // Keep diagnostics relative to the selected project across CLI,
+            // MCP read roots and locally staged native snapshots.
+            throw Error(QString::fromUtf8(e.what()).replace(info.absoluteFilePath(),key));
+        }
         bytes+=data.size();
         if (bytes>MaxBytes) throw Error("Web project changed during read");
         library.assets.insert(key,data);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
+#include "project/web.h"
 #include "scene/properties.h"
 #include "scene/scripts.h"
 #include "scene/timeline.h"
@@ -470,9 +471,32 @@ QJsonArray definitions(bool mcp)
     const QString player = mcp
         ? "Requires an operator-authorized player at MCP startup (--player)."
         : "Supply the full local path to wallpaper64.exe or wallpaper32.exe in player.";
-    add("wallpaper_open","Open a Video project directory, project.json or MP4 for direct editing alongside the scene. "
-        "Reading never launches the player. Use scene_open instead to convert a video to a Scene layer.",
-        {{"input",file},{"discard",boolean}},{"input"});
+    const QJsonObject directType{{"type","string"},{"enum",QJsonArray{"video","web"}},{"default","video"}};
+    add("wallpaper_open","Edit Video (default, MP4 or project.json) or explicitly type=web for a dedicated Web "
+        "project folder. Web loads supported local files beside project.json. No scripts run on open. "
+        "Use scene_open instead to convert a video to a Scene layer.",
+        {{"input",file},{"type",directType},{"discard",boolean}},{"input"});
+    add("web_new","Create an unsaved Web wallpaper with HTML, CSS and a user-property listener.",
+        {{"title",file},{"discard",boolean}},{"title"});
+    add("web_files","List local files, raw byte hashes, text encodings and HTML entry. Paths are project relative.");
+    add("web_source","Read a UTF-8 text page. start and length use zero-based UTF-16 units after LF normalization. "
+        "Advance by the returned length, which respects Unicode boundaries.",
+        {{"path",file},{"start",number(project::web::MaxText)},{"length",bounded(1,project::web::MaxPage,65536)}},{"path"});
+    add("web_edit","Replace a normalized UTF-16 range at start with text. Supply the raw sha256 from web_source.",
+        {{"path",file},{"expectedHash",file},{"start",number(project::web::MaxText)},
+         {"length",number(project::web::MaxText)},{"text",str}},{"path","expectedHash","start","length","text"});
+    add("web_add","Add a new resource at project-relative path, using either text or a local file input.",
+        {{"path",file},{"text",str},{"input",file}},{"path"});
+    add("web_replace","Replace a local resource from input after matching sha256 from web_files.",
+        {{"path",file},{"input",file},{"expectedHash",file}},{"path","input","expectedHash"});
+    add("web_remove","Remove a resource matching sha256 from web_files. Check references with web_check.",
+        {{"path",file},{"expectedHash",file}},{"path","expectedHash"});
+    add("web_entry","Use an existing HTML resource as the Web wallpaper entry.",{{"path",file}},{"path"});
+    add("web_check","Trace references from the HTML entry offline. Distinguishes missing local files, external links, "
+        "runtime references, syntax issues and blocked paths. Does not execute, fetch or certify code as safe.");
+    add("web_syntax","Parse a Web source buffer offline, optionally returning highlighting tokens in UTF-16 units.",
+        {{"language",QJsonObject{{"type","string"},{"enum",QJsonArray{"html","css","javascript","json","text"}}}},
+         {"text",str},{"tokens",boolean}},{"language","text"});
     add("wallpaper_status","Inspect the independent wallpaper, revision, video tracks, trim range and user settings.");
     add("wallpaper_update","Edit title, description, tags and/or existing property values as one undo step.",
         {{"title",file},{"description",str},{"tags",QJsonObject{{"type","array"},{"items",file},{"maxItems",128}}},
@@ -498,7 +522,7 @@ QJsonArray definitions(bool mcp)
     QJsonArray playbackRequired{"trusted"};
     if (!mcp) playbackRequired.append("player");
     add("wallpaper_play","Preview a trusted independent wallpaper in an isolated native player window. "
-        "May play audio. Requires trusted=true. Read with native_frame and close with native_stop. "+player,
+        "May play audio. Web code can access the network. Requires trusted=true. Read with native_frame and close with native_stop. "+player,
         playback,playbackRequired);
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
                         "Set interactive=true for a Qt canvas. Only use trusted local projects. This executes scene scripts and may play audio. " + player,
@@ -808,15 +832,43 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         throw Error("Use native_stop before changing a playing wallpaper or switching sessions");
     if ((name=="wallpaper_play" || name == "native_start" || name=="native_check" || name=="script_watch" || name=="timeline_seek" || name=="native_spectrum") && !m_root.isEmpty() && m_player.isEmpty())
         throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
-    if (name=="wallpaper_open" || name=="wallpaper_close") {
+    if (name=="web_syntax")
+        return project::web::analyze(args.value("language").toString(),args.value("text").toString(),
+                                     args.value("tokens").toBool());
+    if (m_wallpaperPlaying && name.startsWith("web_") && name!="web_files" && name!="web_source" && name!="web_check")
+        throw Error("Use native_stop before changing a playing Web wallpaper");
+    if (name=="wallpaper_open" || name=="wallpaper_close" || name=="web_new") {
         if (m_wallpaper && m_wallpaper->dirty() && !discard)
             throw Error("Unsaved wallpaper changes. Save first or explicitly discard.");
         if (name=="wallpaper_close") {
             m_wallpaper.reset();
             return {{"closed",true}};
         }
-        m_wallpaper=std::make_unique<project::Wallpaper>(input());
+        if (name=="web_new")
+            m_wallpaper=std::make_unique<project::Wallpaper>(project::Wallpaper::NewWeb{args.value("title").toString()});
+        else m_wallpaper=std::make_unique<project::Wallpaper>(input(),args.value("type").toString("video"));
         return m_wallpaper->status();
+    }
+    if (name.startsWith("web_")) {
+        if (!m_wallpaper || !m_wallpaper->isWeb()) throw Error("Open a Web wallpaper first");
+        auto &doc=*m_wallpaper;
+        const auto asset=args.value("path").toString();
+        const auto expected=args.value("expectedHash").toString();
+        const int start=args.value("start").toInt();
+        if (name=="web_files") return doc.webFiles();
+        if (name=="web_check") return doc.webCheck();
+        if (name=="web_source") return doc.webPage(asset,start,args.value("length").toInt(65536));
+        if (name=="web_edit")
+            doc.editWeb(asset,expected,start,args.value("length").toInt(),args.value("text").toString());
+        else if (name=="web_remove") doc.removeWeb(asset,expected);
+        else if (name=="web_entry") doc.setEntry(asset);
+        else if (name=="web_add" || name=="web_replace") {
+            if (args.contains("input")==args.contains("text")) throw Error("Choose either input or text");
+            const auto data=args.contains("input") ? project::web::importFile(input()) :
+                                                    project::web::newText(asset,args.value("text").toString());
+            doc.addWeb(asset,data,expected);
+        } else throw Error("Unsupported Web command");
+        return doc.status();
     }
     if (name.startsWith("wallpaper_")) {
         if (!m_wallpaper) throw Error("Open an independent wallpaper first");
