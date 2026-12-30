@@ -55,3 +55,13 @@
 两端导出包字节一致。CLI 和 MCP 各从原生窗口采样 24 帧，绑定、旋转缩放和双实例的最小轮廓交并比分别为 0.999371、1 和 0.999371，最大质心误差为 0.0643 像素。只验证这种顺序与同一动作的平移组合。独立计算使用原始位置、关节及权重，不借用编辑器的变形结果。
 
 工作室和经典布局共用 Ctrl+F11。窗口中的顶点、关节、画笔和姿态变化可以逐次撤销。取消丢弃草稿，应用后文档中整批撤销。普通离线界面测试使用自建三角网格。原生界面测试使用经核验的独立工程，在两个布局中关闭播放实例、撤销和重做，分别测量中间图层的轮廓中心和面积。静态窗口的权重色图和单帧 UV 只辅助编辑。实际播放以原生画布为准。
+
+## 0.17.1 从一张普通图片建立骨架
+
+[Wallpaper Engine 的角色图集指南](https://docs.wallpaperengine.io/en/scene/puppet-warp/charactersheet.html) 和[扩展已有网格](https://docs.wallpaperengine.io/en/scene/puppet-warp/extending.html)区分几何、骨架、权重与参考姿态。此次优先处理连续的单张图片。分离角色部件、拼接图集和 IK 需要单独验证，不能重建或覆盖已有模型。
+
+- [OpenToonz v1.7.1 PlasticTool](https://github.com/opentoonz/opentoonz/blob/v1.7.1/toonz/sources/tnztools/plastictool.cpp#L1370-L1447)（[BSD 3-Clause](https://github.com/opentoonz/opentoonz/blob/v1.7.1/LICENSE.txt)）按网格、搭建、刚度、动画分派手势。WPE 在建模前显示细分与父子关系，在已有 Ctrl+F11 窗口处理精细权重和动作。
+- [Blender v4.3.0 的骨骼延伸操作](https://github.com/blender/blender/blob/v4.3.0/source/blender/editors/armature/armature_add.cc#L132-L218)（GPL-2.0-or-later）从所选父骨骼继续创建子骨。WPE 使用图片中心为原点的关节位置，打包时换成父骨骼局部平移。便于拖动父关节时维持其他控制点的位置。
+- 延续前述 Godot 4.4-stable 的四项权重上限。用距关节的距离分配初始权重，允许改为最近关节的刚性绑定，后续可在现有画板覆盖。项目只参考交互与数据组织，不纳入其他项目的代码或资产。
+
+本机第 19 版的 11 份模型都包含 MDLS0002 和 MDLA0005，顶点步长 80 字节，三角形叉积的 Z 分量均为正，动作采样包含最后一帧。单图层创建采用这一子集。另从 31 个包筛出 406 个带单材质、单纹理的普通图片引用，其中 28 个图集、21 个视频、291 个有存储填充的静态纹理。创建前须区分有效图像和纹理存储尺寸，不能将图集、影片或已有动画当作普通图片直接改写。
