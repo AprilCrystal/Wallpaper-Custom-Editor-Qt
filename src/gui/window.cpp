@@ -139,6 +139,9 @@ QString diagnostic(const QJsonObject &v)
         {"3d-rotation", "仅使用平面旋转"}, {"sound", "静态预览不播放声音"},
         {"extra-passes", "仅使用第一张基础贴图"}, {"camera", "未模拟相机运动"},
         {"path", "未模拟路径"}, {"model", "未模拟三维模型"}, {"default-projection", "使用默认画布尺寸"},
+        {"script-position","位置由脚本控制，静态显示基础坐标，按 F5 查看"},
+        {"off-canvas","按静态坐标位于画布外，请检查父组位置和脚本"},
+        {"blend-fallback","静态画布简化了混合模式，按 F5 查看"},
         {"resource-error", "读取资源失败"}};
     const auto code = v.value("code").toString();
     const auto id = v.value("id").toInteger();
@@ -266,6 +269,7 @@ Window::Window(QString style, QString mode)
     layout->addWidget(liveSurface, 1);
     liveSurface->hide();
     problems = new QListWidget;
+    problems->setObjectName("previewNotes");
     problems->setAccessibleName(tr("静态预览诊断"));
     problems->setFixedHeight(136);
     problems->hide();
@@ -639,12 +643,14 @@ void Window::menus()
             return;
         }
         QSettings().setValue("assetRoot", assetRoot);
+        if (!nativeMode && !m_busy && !m_path.isEmpty()) load();
         status->setText(tr("资产目录    ") + QDir::toNativeSeparators(assetRoot));
         updateActions();
     })->setObjectName("addAssetRoot");
     clearRoot = assets->addAction(tr("清除 Wallpaper 目录"), this, [this] {
         assetRoot.clear();
         QSettings().remove("assetRoot");
+        if (!nativeMode && !m_busy && !m_path.isEmpty()) load();
         status->setText(tr("已清除目录，仅使用包内资产"));
         updateActions();
     });
@@ -1190,7 +1196,8 @@ void Window::refreshInspector()
         add(tr("材质"), meta.value("material").toString());
     }
     add(tr("像素占用"), locale().formattedDataSize(pixels.sizeInBytes(), 1));
-    add(tr("诊断"), QString::number(meta.value("issues").toArray().size()));
+    const auto summary=meta.value("issueSummary").toObject();
+    if (!summary.isEmpty()) add(tr("读取失败"),QString::number(summary.value("errors").toInt()));
 }
 
 QWidget *Window::sidebar()
@@ -1865,7 +1872,7 @@ void Window::load(const QString &path, Command command, Factory create)
     }
     exportPng->setEnabled(false);
     status->setText(path.isEmpty() ? "正在解码…" : "正在打开并合成场景…");
-    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create] {
+    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, fonts=assetRoot] {
         const auto report = [this, ticket](int percent) { if (ticket == serial) completed = percent; };
         if (ticket != serial) return;
         Reply reply;
@@ -1873,6 +1880,7 @@ void Window::load(const QString &path, Command command, Factory create)
             if (!path.isEmpty()) {
                 auto doc = create ? create() : std::make_unique<scene::Document>(path);
                 auto renderer = std::make_unique<Renderer>(*doc);
+                renderer->fontRoot=fonts;
                 renderer->textures.setLimit(mib);
                 reply.render(*doc, *renderer, report);
                 worker->renderer = std::move(renderer);
@@ -1881,6 +1889,7 @@ void Window::load(const QString &path, Command command, Factory create)
                 if (create) reply.newTitle = path.chopped(4);
             } else {
                 auto &r = *worker->renderer;
+                r.fontRoot=fonts;
                 const int frame = movie ? 0 : position, time = movie ? position : 0;
                 if (id) reply.preview = r.layer(*id, 0, frame, time);
                 else if (!entry.isEmpty()) reply.preview = r.texture(entry, 0, frame, time);
@@ -2005,20 +2014,40 @@ void Window::apply(Reply reply)
     problems->clear();
     auto meta = reply.preview.meta;
     const auto notes = meta.value("issues").toArray();
+    const auto summary=meta.value("issueSummary").toObject();
+    const auto info=summary.value("info").toObject();
+    const int failures=summary.value("errors").toInt()+int(!ok);
+    QMap<QString,QStringList> details;
     for (const auto &v : notes) {
         const auto note=v.toObject();
-        auto *item=new QListWidgetItem(diagnostic(note),problems);
-        item->setToolTip(note.value("detail").toString().toHtmlEscaped());
+        const auto code=note.value("code").toString();
+        if (note.value("severity")=="error") {
+            auto *item=new QListWidgetItem(tr("错误    ")+diagnostic(note),problems);
+            item->setToolTip(item->text().toHtmlEscaped());
+        } else {
+            const auto key=info.contains(code) ? code : QString("native");
+            details[key].append(diagnostic(note));
+        }
     }
+    const auto group=[&](const QString &key,const QString &caption) {
+        const int count=info.value(key).toArray().size();
+        if (!count) return;
+        auto *item=new QListWidgetItem(caption.arg(count),problems);
+        item->setToolTip(details.value(key).join('\n').toHtmlEscaped());
+    };
+    group("native",tr("原生预览    静态画布未运行 %1 个对象的引擎功能，按 F5 查看"));
+    group("system-font",tr("字体替代    %1 个文本层暂用系统字体，请检查资产目录"));
+    group("off-canvas",tr("画布之外    %1 个图层的静态位置超出画布，检查父组和脚本"));
     QString explanation = reply.error;
     if (!ok) {
         if (reply.error == "Layer has no base image") explanation = tr("此图层没有基础贴图。请选择图片图层或返回整张场景。");
         else if (reply.error.startsWith("Engine-only")) explanation = tr("此图层需要引擎支持，暂时无法单独预览。");
         else if (reply.error.startsWith("Cannot decode video")) explanation = tr("此时间点没有可用画面。请调小毫秒值重试。");
-        problems->addItem(explanation);
+        problems->insertItem(0,tr("错误    ")+explanation);
     }
     issues->setEnabled(problems->count() != 0);
-    issues->setText(tr("  诊断  %1").arg(problems->count()));
+    issues->setText(failures ? tr("  错误  %1").arg(failures) : tr("  预览说明"));
+    issues->setToolTip(tr("错误 %1 项，静态说明 %2 类。Ctrl+D 展开，悬停查看图层明细。").arg(failures).arg(info.size()));
     issues->setAccessibleName(issues->text());
     if (ok && !composite) {
         auto *item = m_id ? layers->currentItem() : entries->currentItem();
@@ -2027,7 +2056,7 @@ void Window::apply(Reply reply)
             item->setIcon(0, thumbnail(reply.preview.pixels));
         }
     }
-    if (problems->count() == 0) issues->setChecked(false);
+    if (!reply.path.isEmpty() || !problems->count()) issues->setChecked(false);
     if (!ok) {
         dimensions->clear();
         status->setText("无法预览所选内容");
@@ -2059,7 +2088,6 @@ void Window::apply(Reply reply)
         status->setText(QString("静态默认值    ·    已绘制 %1 层    ·    隐藏 %2 层")
                             .arg(meta.value("drawn").toInt()).arg(meta.value("hidden").toInt()));
         status->setToolTip(tr("静态合成未运行脚本、粒子和特效。按 F5 用 Wallpaper Engine 预览。"));
-        issues->setToolTip(tr("静态合成诊断  Ctrl+D    用 Wallpaper Engine 预览动态效果  F5"));
     } else {
         const auto path = meta.value("entry").toString("纯色图层");
         const auto info = frames ? QString("图集共 %1 帧    ·    ").arg(frames)

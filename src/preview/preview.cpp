@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
 #include "scene/components.h"
+#include "scene/assets.h"
+#include <QFontDatabase>
+#include <QRawFont>
+#include <QScopeGuard>
 #include <QJsonDocument>
 #include <QBuffer>
 #include <QPainter>
 #include <QVector3D>
 #include <cmath>
+#include <algorithm>
 
 namespace wpe {
 namespace {
@@ -58,9 +63,32 @@ Preview fit(Preview p, int edge)
 
 void issue(QJsonArray &issues, qint64 id, const QString &code, const QString &detail = {})
 {
-    QJsonObject item{{"id", id}, {"code", code}};
+    QJsonObject item{{"id", id}, {"code", code},
+                     {"severity", code=="resource-error" ? "error" : "info"}};
     if (!detail.isEmpty()) item.insert("detail", detail);
     issues.append(item);
+}
+
+QJsonObject summary(const QJsonArray &issues)
+{
+    QMap<QString,QSet<qint64>> groups;
+    int errors=0;
+    for (const auto &v : issues) {
+        const auto entry=v.toObject();
+        if (entry.value("severity")=="error") { ++errors; continue; }
+        const auto code=entry.value("code").toString();
+        const auto key=code=="system-font" || code=="off-canvas" ? code : QString("native");
+        groups[key].insert(entry.value("id").toInteger());
+    }
+    QJsonObject info;
+    for (auto it=groups.cbegin();it!=groups.cend();++it) {
+        auto ids=it.value().values();
+        std::sort(ids.begin(),ids.end());
+        QJsonArray list;
+        for (const auto id : ids) list.append(id);
+        info.insert(it.key(),list);
+    }
+    return {{"errors",errors},{"info",info}};
 }
 
 void tint(QImage &pixels, QColor c)
@@ -75,10 +103,35 @@ void tint(QImage &pixels, QColor c)
     }
 }
 
-Preview textLayer(const QJsonObject &object, const QString &text)
+Preview textLayer(const QJsonObject &object, const QString &text, const QByteArray &bytes, const QString &origin)
 {
     const auto pointSize = qBound(1., plain(object.value("pointsize")).toDouble(32), 768.);
+    int handle=-1;
+    const auto cleanup=qScopeGuard([&] { if (handle>=0) QFontDatabase::removeApplicationFont(handle); });
     QFont font;
+    QString source="system";
+    const auto key=plain(object.value("font")).toString().toLower();
+    if (key.startsWith("systemfont_")) {
+        auto family=key.mid(11).remove(' ');
+        if (family=="comicsans") family="comicsansms";
+        const auto families=QFontDatabase::families();
+        for (const auto &installed : families) {
+            if (installed.toLower().remove(' ')==family) {
+                font.setFamily(installed);
+                source="installed";
+                break;
+            }
+        }
+    } else if (!bytes.isEmpty()) {
+        handle=QFontDatabase::addApplicationFontFromData(bytes);
+        const auto names=handle<0 ? QStringList{} : QFontDatabase::applicationFontFamilies(handle);
+        if (!names.isEmpty()) {
+            font.setFamilies(names);
+            const QRawFont face(bytes,16);
+            if (face.isValid()) font.setStyleName(face.styleName());
+            source=origin;
+        }
+    }
     font.setPixelSize(qRound(pointSize * 96. / 72.));
     const QFontMetrics metrics(font);
     auto size = layerBounds(object, metrics.size(Qt::TextExpandTabs, text)).size().toSize();
@@ -97,7 +150,7 @@ Preview textLayer(const QJsonObject &object, const QString &text)
                      | (v == "top" ? Qt::AlignTop : v == "bottom" ? Qt::AlignBottom : Qt::AlignVCenter);
     painter.drawText(image.rect(), int(align) | Qt::TextExpandTabs, text);
     painter.end();
-    return {image, {{"codec","text"},{"width",size.width()},{"height",size.height()}}};
+    return {image, {{"codec","text"},{"fontSource",source},{"fontFamily",font.family()},{"width",size.width()},{"height",size.height()}}};
 }
 } // namespace
 
@@ -184,9 +237,21 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
     const auto path = value(obj.value("image")).toString();
     if (path.isEmpty() && plain(obj.value("text")).isString()) {
         if (frame || timeMs) throw pkg::Error("Text layer has no frames");
-        issue(issues, id, "system-font");
+        const auto fontPath=plain(obj.value("font")).toString();
+        QString origin;
+        QByteArray bytes;
+        if (fontPath.startsWith("fonts/")) {
+            try {
+                // Do not let an unavailable external library prevent use of a local font.
+                bytes=scene::AssetCatalog(doc).fontData(fontPath,origin);
+                if (origin.isEmpty() && !fontRoot.isEmpty())
+                    bytes=scene::AssetCatalog(doc,fontRoot).fontData(fontPath,origin);
+            } catch (const pkg::Error &) {}
+        }
+        auto result=textLayer(obj,plain(obj.value("text")).toString(),bytes,origin);
+        if (!fontPath.isEmpty() && result.meta.value("fontSource")=="system") issue(issues,id,"system-font",fontPath);
         if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
-        return textLayer(obj, plain(obj.value("text")).toString());
+        return result;
     }
     if (path.isEmpty()) throw pkg::Error("Layer has no base image");
     if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
@@ -229,6 +294,7 @@ Preview Renderer::layer(qint64 id, int edge, int frame, int timeMs)
     }
     p.meta.insert("id", id);
     p.meta.insert("issues", issues);
+    p.meta.insert("issueSummary",summary(issues));
     return fit(std::move(p), edge);
 }
 
@@ -251,6 +317,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
     layout.background = output.pixel(0, 0);
     const auto scaling = QTransform::fromScale(double(size.width()) / canvas.width(),
                                               double(size.height()) / canvas.height());
+    QJsonObject fonts;
     int drawn = 0, hidden = 0, solids = 0, texts = 0, failed = 0;
     qsizetype done = 0;
     for (const auto &state : std::as_const(layout.layers)) {
@@ -264,6 +331,8 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                 ++hidden;
                 continue;
             }
+            if (obj.value("origin").toObject().contains("script"))
+                issue(issues,id,"script-position");
             if (!value(obj.value("image")).isString() && !plain(obj.value("text")).isString()) {
                 for (const auto &key : {"text", "particle", "model", "sound", "camera", "path"})
                     if (obj.contains(key)) issue(issues, id, key);
@@ -278,10 +347,19 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
             }
             if (onLayer) onLayer(id, p);
             const bool isText = p.meta.value("codec") == "text";
+            if (isText) {
+                const auto source=p.meta.value("fontSource").toString();
+                fonts.insert(source,fonts.value(source).toInt()+1);
+            }
             if (!solid && !isText) tint(p.pixels, color(obj.value("color")));
             const auto target = layerBounds(obj, p.pixels.size());
             if (interactive) layout.cacheImage(id, p.pixels);
             painter.setWorldTransform(state.imageMatrix() * scaling);
+            if (!state.imageMatrix().mapRect(target).intersects(QRectF(QPointF(),canvas)))
+                issue(issues,id,"off-canvas");
+            if (plain(obj.value("colorBlendMode")).toInt() && state.composition()==QPainter::CompositionMode_SourceOver)
+                issue(issues,id,"blend-fallback");
+            painter.setCompositionMode(state.composition());
             painter.setOpacity(state.opacity);
             painter.drawImage(target, p.pixels);
             ++drawn;
@@ -298,7 +376,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
     if (interactive) { layout.includeGroupBounds(); *interactive = std::move(layout); }
     return {std::move(output).convertToFormat(QImage::Format_RGBA8888),
             {{"width", canvas.width()}, {"height", canvas.height()}, {"drawn", drawn},
-             {"textures", drawn - solids - texts}, {"texts", texts}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},
-             {"mode", "static-defaults"}}};
+             {"textures", drawn - solids - texts}, {"texts", texts}, {"fontSources",fonts}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},
+             {"issueSummary",summary(issues)},{"mode", "static-defaults"}}};
 }
 } // namespace wpe

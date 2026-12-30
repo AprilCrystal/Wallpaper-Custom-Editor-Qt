@@ -832,6 +832,56 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void screenBlend()
+    {
+        const auto path=qEnvironmentVariable("WPE_TEST_SCREEN");
+        const auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (path.isEmpty() || root.isEmpty()) QSKIP("Set WPE_TEST_SCREEN to S24 and WPE_TEST_ASSETS to the engine library");
+        QTemporaryDir dir;
+        const auto oldFormat=QSettings::defaultFormat();
+        const auto restore=qScopeGuard([&]{QSettings::setDefaultFormat(oldFormat);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        QSettings().setValue("assetRoot",root);
+        scene::Document doc(path);
+        Renderer renderer(doc);
+        QCOMPARE(renderer.layer(267,120).meta.value("fontSource").toString(),QString("system"));
+        QCOMPARE(renderer.layer(2045,120).meta.value("fontSource").toString(),QString("package"));
+        renderer.fontRoot=root;
+        auto result=renderer.scene(960);
+        QCOMPARE(result.meta.value("failed").toInt(),0);
+        auto layout=Layout::from(doc);
+        QCOMPARE(layout.at(133).composition(),QPainter::CompositionMode_Screen);
+        QCOMPARE(layout.at(131).composition(),QPainter::CompositionMode_SourceOver);
+        QCOMPARE(result.meta.value("issueSummary").toObject().value("errors").toInt(),0);
+        const auto info=result.meta.value("issueSummary").toObject().value("info").toObject();
+        QVERIFY(!info.contains("system-font"));
+        QCOMPARE(result.meta.value("fontSources").toObject().value("package").toInt(),5);
+        QCOMPARE(result.meta.value("fontSources").toObject().value("engine").toInt(),3);
+        QVERIFY(info.value("off-canvas").toArray().contains(267));
+        doc.set(133,"/visible",false);
+        const auto base=renderer.scene(960).pixels;
+        int brighter=0;
+        for (int y=214;y<372;++y) for (int x=400;x<560;++x) {
+            const int diff=qGray(result.pixels.pixel(x,y))-qGray(base.pixel(x,y));
+            QVERIFY(diff>=-4);
+            brighter+=diff>12;
+        }
+        QVERIFY(brighter>60);
+        const auto folder=qEnvironmentVariable("WPE_TEST_CAPTURES");
+        if (!folder.isEmpty()) QVERIFY(result.pixels.save(QDir(folder).filePath("s24-screen.png")));
+        gui::Window w("classic","dark");
+        w.resize(1240,795);
+        w.show();
+        w.open(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        auto *button=w.findChild<QPushButton *>("issues");
+        QVERIFY(button->text().contains("预览说明") && !button->isChecked());
+        button->click();
+        QCOMPARE(w.findChild<QListWidget *>("previewNotes")->count(),2);
+        capture(w,"s24-notes");
+    }
+
     void videoSources()
     {
         const auto path=qEnvironmentVariable("WPE_TEST_COMPOSE");

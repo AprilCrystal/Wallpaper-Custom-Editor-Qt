@@ -2,6 +2,7 @@
 #pragma once
 #include "scene/document.h"
 #include <QImage>
+#include <QPainter>
 #include <QTransform>
 #include <QPolygonF>
 
@@ -27,6 +28,7 @@ struct Layer {
     QByteArray mask;
     QPointF anchor() const { return world.map(QPointF()); }
     QTransform imageMatrix() const;
+    QPainter::CompositionMode composition() const;
     QPointF localDelta(QPointF canvasDelta) const;
     QJsonObject state() const;
     bool hit(QPointF point) const;

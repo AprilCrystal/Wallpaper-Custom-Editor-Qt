@@ -680,6 +680,7 @@ def exercise(exe, root, mcp):
         assert base64.b64decode(results[33]["pngBase64"]).startswith(b"\x89PNG")
         assert (work / "scene.png").read_bytes().startswith(b"\x89PNG")
         assert results[35]["issues"][0]["code"] == "resource-error" and results[35]["failed"] == 1
+        assert results[35]["issues"][0]["severity"] == "error" and results[35]["issueSummary"]["errors"] == 1
         # Lower-left scene origin, parent translation, top-left TEX rows and transparent padding.
         canvas = bytes(4) + rgba[:8] + bytes(8) + rgba[8:12] + bytes(40)
         assert results[35]["rgbaSha256"] == results[46]["rgbaSha256"] == hashlib.sha256(canvas).hexdigest()

@@ -1,6 +1,6 @@
-# WPE Tools 0.10 · CLI 和 MCP
+# WPE Tools 0.11 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **71 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **79 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -43,6 +43,21 @@ $calls = @(
 )
 $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 ```
+
+## 在效果槽中绘制遮罩
+
+CLI 会话和 MCP 在同一文档上维护一个草稿。先用 `effect_stack` 查询效果下标、通道、槽位和采样方式。坐标是遮罩像素，原点在左上，图层变换不影响坐标。一次调用对应一笔。应用后使用文档撤销。
+
+| 工具 | 参数 | 用途 |
+| --- | --- | --- |
+| `mask_open` | id, index, pass?, slot | 加载强度或方向遮罩，返回尺寸、类型、来源和历史状态 |
+| `mask_stroke` | points, radius?, strength?, feather?, erase?, angle? | points 为 x、y 对象数组。半径 0.5 至 1024 像素，强度和羽化为 0 至 1。仅方向笔接受角度，向右为 0，顺时针为正 |
+| `mask_preview` | output?, metadataOnly?, overlay? | 读取 PNG 或像素摘要，可叠加底图 |
+| `mask_undo` / `mask_redo` | 无 | 撤销或重做一笔 |
+| `mask_apply` / `mask_cancel` | 无 | 一次写入或丢弃整份草稿 |
+| `native_check` | CLI 传 player，MCP 使用启动授权 | 只读检查播放器是否运行，报告同目录可用的另一版本，不启动进程 |
+
+`scene_preview`、`ui_preview` 和 `layer_preview` 可传 `root` 指定本次读取字体的本机资产目录。包内字体优先。场景返回 `fontSources`，单层文本返回 `fontSource` 和 `fontFamily`。静态场景和单层预览的 `issueSummary.errors` 单独计数，`info` 按主题汇总对象编号。逐项记录保留在 `issues` 中，`severity` 区分 error 和 info。
 
 ## 添加音频条和遮罩
 
@@ -145,7 +160,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `component_add` | root, name | 追加并选中组件，返回 `id`、`name`、`addedFiles`。从列表取名，例如 `snow/1`、`interactive/0`、`cursor-follow`、`audio-bars` |
 | `particle_update` | id, parameters | 设置单个粒子层的实例参数。size、speed、count、rate、lifetime 取 0–10，alpha 取 0–1，colorn 为三个 0–1 值组成的空格分隔字符串 |
 | `component_follow` | id, enabled | 在无位置绑定的根图层开启鼠标位置脚本，或关闭 WPE 创建的跟随绑定 |
-| `effect_stack` | id | 返回 effects、particle、follow、canFollow 和工程内遮罩 textures。查看 passes 下的 parameters、ranges、combos、options、masks |
+| `effect_stack` | id | 返回 effects、particle、follow、canFollow 和工程内遮罩 textures。sources 列出底图和效果输入，effect 为 -1 表示底图。查看 passes 下的 parameters、bindings、ranges、combos、options、masks |
 | `effect_update` | id, index, pass?, parameters?, combos?, visible? | 至少提供一项修改。保留原参数键的大小写和尾随空格。向量传空格分隔的字符串。着色器选项传 options 中对应的数值 |
 | `effect_move` | id, index, to | 将指定实例移动到目标序号 |
 | `effect_remove` | id, index | 移除该实例并保留共享资源 |

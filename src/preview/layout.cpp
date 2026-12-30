@@ -76,6 +76,17 @@ QJsonObject Pose::updated(const QJsonObject &obj, const QJsonObject &args) const
     return fields;
 }
 
+QPainter::CompositionMode Layer::composition() const
+{
+    // Static preview only. Wallpaper Engine's common_blending.h maps 7 to
+    // Screen and 11 to Overlay. Reset for every layer, including normal ones.
+    switch (plain(object.value("colorBlendMode")).toInt()) {
+    case 7: return QPainter::CompositionMode_Screen;
+    case 11: return QPainter::CompositionMode_Overlay;
+    default: return QPainter::CompositionMode_SourceOver;
+    }
+}
+
 QTransform Layer::imageMatrix() const
 {
     return QTransform::fromScale(1, -1) * world;

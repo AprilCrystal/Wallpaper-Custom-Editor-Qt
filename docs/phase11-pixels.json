@@ -1,0 +1,13 @@
+{
+  "cli": {
+    "outsideEdgeCenter": [
+      0,
+      128,
+      255
+    ]
+  },
+  "mcp": {
+    "horizontalSpan": 79,
+    "verticalSpan": 0
+  }
+}

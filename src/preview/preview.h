@@ -25,6 +25,7 @@ public:
     Preview scene(int edge, const std::function<void(int)> &progress = {},
                   const LayerObserver &onLayer = {}, Layout *interactive = nullptr);
     texture::Store textures;
+    QString fontRoot; // Only a user-selected library may supplement packaged fonts.
 
 private:
     Preview source(const QJsonObject &object, int frame, int timeMs, QJsonArray &issues);

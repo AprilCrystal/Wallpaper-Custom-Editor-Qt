@@ -1,0 +1,376 @@
+{
+  "packages": [
+    {
+      "sample": "S01",
+      "activeSlots": 22,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 101,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S02",
+      "activeSlots": 0,
+      "painted": 1,
+      "addedFixture": true,
+      "mode": "opacitymask",
+      "unchangedAssets": 9,
+      "fontSources": {
+        "engine": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S03",
+      "activeSlots": 31,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 151,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S04",
+      "activeSlots": 7,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 67,
+      "fontSources": {
+        "engine": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S05",
+      "activeSlots": 0,
+      "painted": 1,
+      "addedFixture": true,
+      "mode": "opacitymask",
+      "unchangedAssets": 14,
+      "fontSources": {
+        "engine": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S06",
+      "activeSlots": 0,
+      "painted": 1,
+      "addedFixture": true,
+      "mode": "opacitymask",
+      "unchangedAssets": 10,
+      "fontSources": {
+        "engine": 1,
+        "installed": 2
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S07",
+      "activeSlots": 0,
+      "painted": 1,
+      "addedFixture": true,
+      "mode": "opacitymask",
+      "unchangedAssets": 20,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S08",
+      "activeSlots": 0,
+      "painted": 1,
+      "addedFixture": true,
+      "mode": "opacitymask",
+      "unchangedAssets": 23,
+      "fontSources": {
+        "engine": 2,
+        "installed": 1,
+        "package": 2
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S09",
+      "activeSlots": 5,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 44,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S10",
+      "activeSlots": 12,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "flowmask",
+      "unchangedAssets": 64,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S11",
+      "activeSlots": 54,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "flowmask",
+      "unchangedAssets": 191,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S12",
+      "activeSlots": 1,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 29,
+      "fontSources": {
+        "engine": 2,
+        "package": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S13",
+      "activeSlots": 32,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 154,
+      "fontSources": {
+        "engine": 2,
+        "package": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S14",
+      "activeSlots": 22,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 150,
+      "fontSources": {
+        "engine": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S15",
+      "activeSlots": 7,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 130,
+      "fontSources": {
+        "engine": 1,
+        "package": 9
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S16",
+      "activeSlots": 8,
+      "painted": 8,
+      "addedFixture": false,
+      "mode": "flowmask",
+      "unchangedAssets": 15,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S17",
+      "activeSlots": 2,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 102,
+      "fontSources": {
+        "engine": 2,
+        "package": 3
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S18",
+      "activeSlots": 5,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 125,
+      "fontSources": {
+        "engine": 3,
+        "package": 6
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S19",
+      "activeSlots": 39,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "flowmask",
+      "unchangedAssets": 153,
+      "fontSources": {
+        "engine": 3,
+        "package": 8
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S20",
+      "activeSlots": 64,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 112,
+      "fontSources": {
+        "package": 3
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S21",
+      "activeSlots": 0,
+      "painted": 1,
+      "addedFixture": true,
+      "mode": "opacitymask",
+      "unchangedAssets": 6,
+      "fontSources": {},
+      "renderFailures": 0
+    },
+    {
+      "sample": "S22",
+      "activeSlots": 5,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 57,
+      "fontSources": {
+        "package": 3
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S23",
+      "activeSlots": 19,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 199,
+      "fontSources": {
+        "engine": 2,
+        "package": 3
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S24",
+      "activeSlots": 2,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 75,
+      "fontSources": {
+        "engine": 3,
+        "package": 5
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S25",
+      "activeSlots": 3,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 53,
+      "fontSources": {
+        "engine": 2,
+        "package": 5
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S26",
+      "activeSlots": 11,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 133,
+      "fontSources": {
+        "engine": 4,
+        "package": 5
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S27",
+      "activeSlots": 21,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 188,
+      "fontSources": {
+        "engine": 2,
+        "package": 3
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S28",
+      "activeSlots": 4,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 64,
+      "fontSources": {
+        "engine": 1
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S29",
+      "activeSlots": 1,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 53,
+      "fontSources": {
+        "engine": 2,
+        "package": 7
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S30",
+      "activeSlots": 1,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 110,
+      "fontSources": {
+        "package": 5
+      },
+      "renderFailures": 0
+    },
+    {
+      "sample": "S31",
+      "activeSlots": 30,
+      "painted": 1,
+      "addedFixture": false,
+      "mode": "opacitymask",
+      "unchangedAssets": 198,
+      "fontSources": {
+        "engine": 3,
+        "package": 9
+      },
+      "renderFailures": 0
+    }
+  ]
+}

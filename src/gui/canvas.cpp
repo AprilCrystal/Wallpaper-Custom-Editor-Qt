@@ -333,6 +333,7 @@ void Canvas::drawForeground(QPainter *p, const QRectF &)
         for (const auto &layer : std::as_const(current.layers)) {
             if (!layer.visible || layer.opacity <= 0 || layer.proxy.isNull()) continue;
             p->setWorldTransform(layer.imageMatrix() * view);
+            p->setCompositionMode(layer.composition());
             p->setOpacity(layer.opacity);
             p->drawImage(layer.rect, layer.proxy);
         }

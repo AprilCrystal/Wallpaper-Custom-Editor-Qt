@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
+#include <QScopedValueRollback>
 #include "gui/window.h"
 #include "scene/assets.h"
 #include "scene/authoring.h"
@@ -157,6 +158,7 @@ QJsonArray definitions(bool mcp)
     QJsonObject view{{"maxEdge", number(32768)}, {"output", file}, {"metadataOnly", boolean}};
     const QString options = " maxEdge defaults to 1600 (0 = native). Return PNG inline, write a new output file,"
                             " or use metadataOnly for dimensions, RGBA SHA-256 and diagnostics.";
+    view.insert("root",file);
     add("scene_preview", "Composite visible layers with static defaults." + options, view);
     auto ui = view;
     ui.remove("maxEdge");
@@ -171,6 +173,7 @@ QJsonArray definitions(bool mcp)
     view.insert("id", id);
     add("layer_preview", "Resolve a layer to its base image before transforms; frame/timeMs select atlas/video." + options,
         view, {"id"});
+    view.remove("root");
     view.remove("id");
     view.insert("entry", file);
     add("tex_preview", "Decode TEX. Use zero-based frame for an atlas, timeMs for a video." + options, view, {"entry"});
@@ -661,6 +664,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const bool metadata = args.value("metadataOnly").toBool();
         if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
         const auto dest = args.contains("output") ? output() : QString();
+        QScopedValueRollback<QString> fonts(m_renderer->fontRoot);
+        if (args.contains("root")) m_renderer->fontRoot=path(args.value("root").toString());
         Preview preview;
         if (name=="mask_preview") {
             preview={m_mask->image(),m_mask->status()};

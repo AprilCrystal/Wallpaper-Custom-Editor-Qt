@@ -300,6 +300,28 @@ QString AssetCatalog::libraryDirectory(const QString &library)
 AssetCatalog::AssetCatalog(Document &document, const QString &library)
     : doc(document), root(libraryDirectory(library)) {}
 
+QByteArray AssetCatalog::fontData(const QString &path, QString &origin)
+{
+    constexpr qint64 limit=32*1024*1024;
+    if (!path.startsWith("fonts/") || !validPath(path) ||
+        !(path.endsWith(".ttf",Qt::CaseInsensitive) || path.endsWith(".otf",Qt::CaseInsensitive)))
+        return {};
+    for (const auto &entry : doc.assets().entries()) {
+        if (entry.path!=path) continue;
+        origin="package";
+        return doc.assets().readEntry(path,limit);
+    }
+    const auto file=external(root,path);
+    if (file.isEmpty()) return {};
+    QFile input(file);
+    pkg::openAssetInput(input);
+    if (input.size()<=0 || input.size()>limit) throw Error("Invalid font size");
+    const auto bytes=input.read(limit);
+    if (bytes.size()!=input.size()) throw Error("Short font read");
+    origin="engine";
+    return bytes;
+}
+
 QJsonObject AssetCatalog::list(ObjectId id)
 {
     Resolver resolver(doc.assets(), root);
