@@ -1,6 +1,6 @@
-# WPE Tools 0.16.0 · CLI 和 MCP
+# WPE Tools 0.16.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **120 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **123 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -216,7 +216,17 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+
+### 音频响应（3 个）
+
+| 工具名 | 参数 | 返回或行为 |
+| --- | --- | --- |
+| `audio_list` | id?、root? | 检查场景中的音频声明与可绑定数值目标，不执行脚本 |
+| `audio_bind` | id、path、response、expectedHash? | 在已有数值上添加频段响应，传 null 只移除内容未改动的 WPE 响应脚本 |
+| `native_spectrum` | listen、bands?、samples?、intervalMs?、player（仅 CLI） | 无需工程，单独读取原生 16、32、64 段的逐帧数据，需要已获同意并显式设置 listen 为 true。MCP 用启动时的播放器路径 |
+
+参阅[频谱、参数和示例](audio.md)。`stereo` 按左右求均值，`average` 读取原生平均缓冲。两者在低分辨率下不一定相等。读取前关闭现有预览。
 
 ### 组件与效果栈（13 个）
 

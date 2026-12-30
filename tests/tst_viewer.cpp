@@ -18,6 +18,7 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QScopeGuard>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
@@ -1189,12 +1190,32 @@ private slots:
                 auto *emitter=tree->currentItem();
                 QCOMPARE(emitter->data(0,Qt::UserRole+1).toString(),"emitter");
                 QCOMPARE(input("rate")->text(),QString(cancel ? "26" : "12"));
+                auto mode=[&]{return d->findChild<QComboBox *>("particleValue_audioprocessingmode");};
                 if (cancel) {
+                    QVERIFY(mode());
+                    QCOMPARE(mode()->currentData().toInt(),2);
+                    QCOMPARE(input("audioprocessingfrequencystart")->text(),"6");
+                    QCOMPARE(input("audioprocessingfrequencyend")->text(),"11");
+                    QCOMPARE(input("audioprocessingbounds")->text(),"0.54 0.8");
+                    auto *scroll=d->findChild<QScrollArea *>();
+                    QVERIFY(scroll);
+                    scroll->ensureWidgetVisible(input("audioprocessingbounds"));
+                    QTest::qWait(80);
+                    capture(*d,"emitters-"+suffix);
+                    mode()->setCurrentIndex(mode()->findData(0));
                     input("rate")->setText("40");
                     b("particleCancel")->click();
                     done=true;
                     return;
                 }
+                QVERIFY(mode() && !mode()->currentData().isValid());
+                QCOMPARE(mode()->findText("右声道"),mode()->findData(2));
+                QVERIFY(mode()->findData(2)>=0);
+                mode()->setCurrentIndex(mode()->findData(2));
+                QVERIFY(b("particleApply")->isEnabled());
+                b("particleReset")->click();
+                QVERIFY(mode() && !mode()->currentData().isValid());
+                QVERIFY(!b("particleApply")->isEnabled());
                 input("rate")->setText("-1");
                 tree->setCurrentItem(tree->topLevelItem(0));
                 QCOMPARE(tree->currentItem(),emitter);
@@ -1217,6 +1238,12 @@ private slots:
                 QCOMPARE(emitters->childCount(),1);
                 tree->setCurrentItem(emitters->child(0));
                 input("rate")->setText("26");
+                if (player.isEmpty()) {
+                    mode()->setCurrentIndex(mode()->findData(2));
+                    input("audioprocessingfrequencystart")->setText("6");
+                    input("audioprocessingfrequencyend")->setText("11");
+                    input("audioprocessingbounds")->setText("0.54 0.8");
+                }
                 QTest::keyClick(input("rate"),Qt::Key_Return);
                 auto *points=system->child(4);
                 tree->setCurrentItem(points->child(1));

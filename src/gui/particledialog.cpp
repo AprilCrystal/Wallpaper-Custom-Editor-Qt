@@ -70,9 +70,12 @@ struct Input {
     Obj spec;
     QLineEdit *text=nullptr;
     QCheckBox *check=nullptr;
+    QComboBox *choice=nullptr;
     bool changed() const {
         if (!spec["writable"].toBool()) return false;
         const auto v=spec.value("value");
+        if (choice) return choice->currentData().isValid() &&
+                           choice->currentData().toInt()!=v.toInt(-1);
         if (check) return check->checkState()!=Qt::PartiallyChecked &&
             (!v.isBool() || v.toBool()!=check->isChecked());
         return text && text->text()!=valueString(v);
@@ -369,7 +372,18 @@ void Editor::showForm()
         box->setSpacing(8);
         Input input{spec};
         QWidget *widget;
-        if (kind=="boolean") {
+        if (const auto items=spec["choices"].toArray(); !items.isEmpty()) {
+            auto *combo=new QComboBox;
+            for (int i=0;i<items.size();++i) combo->addItem(items[i].toString(),i);
+            const auto option=val.toInt(-1);
+            if (option<0 || option>=items.size()) {
+                combo->insertItem(0,val.isUndefined() ? "默认" : "保留原值    "+valueString(val));
+                combo->setCurrentIndex(0);
+            } else combo->setCurrentIndex(option);
+            connect(combo,&QComboBox::currentIndexChanged,this,[this]{refresh();});
+            input.choice=combo;
+            widget=combo;
+        } else if (kind=="boolean") {
             auto *check=new QCheckBox;
             check->setCheckState(val.isUndefined() ? Qt::PartiallyChecked : val.toBool() ? Qt::Checked : Qt::Unchecked);
             connect(check,&QCheckBox::clicked,this,[this,check]{check->setTristate(false);refresh();});
@@ -479,6 +493,7 @@ bool Editor::append(const Obj &cmd)
     } catch (const pkg::Error &e) {
         const auto reason=QString::fromUtf8(e.what());
         if (reason.contains("cannot exceed")) error("下限不能超过上限    "+reason);
+        else if (reason.contains("Audio bounds")) error("音量上限必须高于下限，范围为 0 到 1。");
         else if (reason.contains("lifetime initializer")) error("请至少保留一个生命周期初始化器。");
         else if (reason.contains("control point flags")) error("该控制点使用了其他模式，不能同时启用指针跟随。");
         else error("未应用    "+reason);
@@ -493,6 +508,10 @@ bool Editor::flush()
         if (!field.changed()) continue;
         const auto spec=field.spec;
         const auto key=spec.value("key").toString();
+        if (field.choice) {
+            changed.insert(key,field.choice->currentData().toInt());
+            continue;
+        }
         if (field.check) {
             changed.insert(key,field.check->isChecked());
             continue;

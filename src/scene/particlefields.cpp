@@ -245,6 +245,9 @@ QJsonArray parameters(const QString &section,const QJsonObject &row)
         (section=="initializer" && name=="turbulentvelocityrandom") ||
         (section=="operator" && name=="vortex")) {
         t.whole("audioprocessingmode","音频模式",0,3);
+        auto channel=t.entries.last().toObject();
+        channel.insert("choices",Arr{"关闭","左声道","右声道","中央（双声道）"});
+        t.entries.replace(t.entries.size()-1,channel);
         t.whole("audioprocessingfrequencystart","起始频段",0,15);
         t.whole("audioprocessingfrequencyend","结束频段",0,15);
         t.add("audioprocessingbounds","音量上下限","vec2",0,1);
