@@ -23,7 +23,7 @@ def check(ok, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="directory containing WPE.exe from a trusted build")
-    parser.add_argument("--build", type=Path, default=REPO / "build/phase15patch",
+    parser.add_argument("--build", type=Path, required=True,
                         help="matching Release build, including tst_viewer.exe")
     parser.add_argument("--input", type=Path, required=True, help="local scene.pkg")
     args = parser.parse_args()
@@ -41,6 +41,7 @@ def main():
                  "Qt6Widgets.dll", "platforms/qwindows.dll", "platforms/qoffscreen.dll",
                  "imageformats/qjpeg.dll", "liblz4.dll", "libjpeg-8.dll", "ffmpeg.exe",
                  "wpe-capture.exe", "native-preview.md", "authoring.md", "LICENSE", "export.md", "tools.md", "phase13.md", "phase14.md",
+                 "recovery.md", "verify_portable.ps1", "puppet.md", "particles.md", "effects.md", "audio.md",
                  "scenescript.md", "timeline.md", "licenses/tree-sitter/LICENSE", "licenses/tree-sitter/unicode/LICENSE",
                  "licenses/tree-sitter-javascript/LICENSE", "licenses/ffmpeg/GPL-3.0-only.txt"):
         check((release / path).is_file(), f"Release missing {path}")
@@ -70,6 +71,8 @@ with os.add_dll_directory(str(root)):
             raise RuntimeError(f"Cannot load release DLL {file.relative_to(root)}") from e
     print("Loaded",len(libraries),"release DLLs",flush=True)
 """, release)
+        run(system / "System32/WindowsPowerShell/v1.0/powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive",
+            "-File", release / "verify_portable.ps1", "-Work", temp)
         specs = json.loads(run(cli, "tools", capture_output=True).stdout)["tools"]
         required = {"project_export", "native_start", "native_status", "native_frame", "native_focus", "native_stop",
                     "layer_duplicate", "layer_delete", "layer_group", "layer_lock", "layer_order", "native_pick", "native_transform",

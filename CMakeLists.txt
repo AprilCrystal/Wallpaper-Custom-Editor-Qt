@@ -143,6 +143,7 @@ install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.
     docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/effects.md docs/puppet.md docs/recovery.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
     docs/asset-validation.json DESTINATION .)
 if(WIN32)
+    install(FILES tools/verify_portable.ps1 DESTINATION .)
     install(CODE "include(\"$<TARGET_FILE:wpe-pkg>.runtime.cmake\")")
     install(CODE "include(\"$<TARGET_FILE:wpe-tools>.runtime.cmake\")")
     install(CODE "include(\"$<TARGET_FILE:WPE>.runtime.cmake\")")

@@ -1,6 +1,6 @@
-# WPE Tools 0.17.1 · CLI 和 MCP
+# WPE Tools 0.18.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **133 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **143 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -249,6 +249,34 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 {"name":"script_edit","arguments":{"id":1,"path":"/color","source":null}}
 ```
 
+## 自动保存与恢复
+
+桌面按 `Ctrl+Shift+O` 查看最近项目与恢复点，`Ctrl+Alt+S` 创建手动备份。CLI 和 MCP 在启动时都关闭本地存储。用 `session` 或同一个 MCP 连接操作，在打开工程前设置一个已存在、仅供自己使用的本地目录。目录内容可能包含原工程的全部素材和本地路径，避免放在项目目录、代码仓库或共享文件夹内。
+
+```powershell
+$state = Join-Path $env:LOCALAPPDATA 'WPE-Private-Example'
+$null = New-Item -Path $state -ItemType Directory -Force
+$requests = @(
+    @{name='recovery_configure'; arguments=@{directory=$state; intervalSeconds=120}}
+    @{name='scene_new'; arguments=@{title='海风';width=1920;height=1080;background='#254069'}}
+    @{name='text_create'; arguments=@{text='第一版'}}
+    @{name='recovery_save'; arguments=@{}}
+)
+$rows = $requests | ForEach-Object { $_ | ConvertTo-Json -Depth 8 -Compress } |
+    .\wpe-tools.exe session | ForEach-Object { $_ | ConvertFrom-Json }
+$key = $rows[-1].result.key
+if (!$key) { throw '创建恢复点失败' }
+$target = Join-Path $HOME ('WPE-recovered-' + [guid]::NewGuid().ToString('N'))
+@(
+    @{name='recovery_configure'; arguments=@{directory=$state; intervalSeconds=0}}
+    @{name='recovery_check'; arguments=@{key=$key}}
+    @{name='recovery_restore'; arguments=@{key=$key}}
+    @{name='project_export'; arguments=@{output=$target;preview=$false}}
+) | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
+```
+
+MCP 中 `directory` 须在可写的 `--root` 下。`--read-root` 可用于读取原工程及引擎资产库。恢复会打开独立副本，旧撤销历史不会随恢复点保存。手动恢复点持续保留，删除需要指定完整键并显式确认。首次备份或资源改变时需容纳全部资源，恢复及检查还需一份临时工作空间。[存储边界与验证](recovery.md)
+
 ## 连接 MCP
 
 在支持 stdio 的客户端中指向实际 EXE。下面以 `mcpServers` 配置为例。预先建立可写目录，使用与源样本分开的文件夹。配置格式由客户端决定。
@@ -279,7 +307,22 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、恢复与最近项目的管理操作、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+
+### 恢复与最近项目（10 个）
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `recovery_configure` | `directory, intervalSeconds` | 指定本地父目录。秒数为 5 至 3600，设 0 仅关闭自动写入 |
+| `recovery_status` | 无 | 查阅配置、等待保存、正在写入、最后一次键、备份和最近列表错误 |
+| `recovery_save` | 无 | 对当前文档创建手动恢复点。先处理遮罩草稿。返回键及资源大小、摘要和复用状态 |
+| `recovery_list` | 无 | 返回 `checkpoints`。`active` 表示另一个会话正在使用，`current` 指示当前会话 |
+| `recovery_check` | `key, root?` | 校验完整快照，重开并检查依赖。`root` 指向本机资产库。`verified` 说明备份通过校验，仍需查看 `missingAssets` 及 `parseErrors`。`library-unchecked` 表示尚未核对资产库 |
+| `recovery_restore` | `key, discard?` | 校验后作为未保存副本打开。放弃当前未保存内容须传 `discard=true` |
+| `recovery_remove` | `key, confirm` | 仅在 `confirm=true` 时删除指定恢复点，同时清理没有其他恢复点引用的备份资源。无法撤销 |
+| `recent_list` | 无 | 返回 `projects`。按当前权限核对路径，最多 20 项。另传的工程描述文件随包成对记录 |
+| `recent_open` | `key, discard?` | 校验后按原打开方式重开，Video 和 MP4 转成 Scene。未保存内容保护同上 |
+| `recent_forget` | `key` | 从列表移出此项，保留磁盘文件 |
 
 ### 骨骼与变形网格（8 个）
 
