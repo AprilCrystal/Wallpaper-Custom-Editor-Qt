@@ -2,6 +2,8 @@
 #include "archive.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -38,6 +40,38 @@ void check(bool ok, const QString &message)
 {
     if (!ok)
         throw Error(message);
+}
+
+// Identity is taken from the open file, not from a later path lookup. The
+// recovery writer reopens each file on its own thread and checks both ends
+// of the copy. Never seek a QFile that belongs to the renderer.
+QByteArray stamp(QFile &f)
+{
+    QByteArray bytes;
+    const auto append=[&](quint64 value) { bytes+=QByteArray::number(value)+':'; };
+#ifdef Q_OS_WIN
+    BY_HANDLE_FILE_INFORMATION info{};
+    const auto handle=reinterpret_cast<HANDLE>(_get_osfhandle(f.handle()));
+    check(GetFileInformationByHandle(handle,&info),"Cannot identify source file");
+    append(info.dwVolumeSerialNumber);
+    append(info.nFileIndexHigh);
+    append(info.nFileIndexLow);
+    append(info.ftLastWriteTime.dwHighDateTime);
+    append(info.ftLastWriteTime.dwLowDateTime);
+    append(info.nFileSizeHigh);
+    append(info.nFileSizeLow);
+#elif defined(Q_OS_UNIX)
+    struct stat info{};
+    check(fstat(f.handle(),&info)==0,"Cannot identify source file");
+    append(info.st_dev);
+    append(info.st_ino);
+    append(info.st_size);
+    append(info.st_mtime);
+#else
+    append(f.size());
+    append(QFileInfo(f).lastModified().toMSecsSinceEpoch());
+#endif
+    return bytes;
 }
 
 void checkVersion(const QString &version)
@@ -274,6 +308,12 @@ QString assetPath(const QDir &files, const QString &path)
 }
 } // namespace
 
+void checkInputDirectory(const QString &path)
+{
+    check(!path.isEmpty(),"Missing directory");
+    checkDirectory(QFileInfo(path).absoluteFilePath());
+}
+
 void checkInputFile(const QString &file)
 {
     checkDirectory(QFileInfo(file).absolutePath());
@@ -295,6 +335,7 @@ Archive::Archive(const QString &fileName) : m_file(fileName)
 {
     if (!m_file.open(QIODevice::ReadOnly))
         throw Error(fileName + ": " + m_file.errorString());
+    m_sourceStamp=stamp(m_file);
     m_version = readString(m_file, 8);
     checkVersion(m_version);
     const auto count = read32(m_file);
@@ -382,6 +423,80 @@ void Archive::Tail::apply(bool forward) const
         }
         owner.m_assetVersion = before;
     }
+}
+
+Archive::Snapshot Archive::snapshot(qint64 sceneBytes) const
+{
+    struct Input { QString path; QByteArray id,prefix; };
+    Snapshot result;
+    Input source;
+    if (m_file.isOpen()) source={QFileInfo(m_file).absoluteFilePath(),m_sourceStamp,{}};
+    QMap<QString,Input> media;
+    for (auto it=m_streams.cbegin();it!=m_streams.cend();++it) {
+        auto &file=*it->file;
+        check(file.isOpen() && file.flush() && file.size()==it->length,"Staged video changed");
+        const auto path=file.fileName();
+        media.insert(it.key(),{path,stamp(file),it->prefix});
+        result.keepAlive.append(it->file);
+    }
+    qint64 payload=0,header=16;
+    auto table=m_entries;
+    bool found=false;
+    for (auto &e : table) {
+        header+=12+e.path.toUtf8().size();
+        if (e.path=="scene.json") { e.size=0; found=true; }
+        payload+=e.size;
+    }
+    check(found && sceneBytes>=0 && payload+sceneBytes<=MaxPayload && header<=MaxIndexBytes,
+          "Recovery package exceeds format limits");
+    result.bytes=header+payload;
+    result.write=[table,version=m_version,start=m_dataStart,memory=m_memory,source,media](QIODevice &out) {
+        writeIndex(out,version,table);
+        QFile file(source.path);
+        if (!source.path.isEmpty()) {
+            openAssetInput(file);
+            check(stamp(file)==source.id,"Source package changed. Reopen before backing up");
+        }
+        for (const auto &e : table) {
+            if (e.path=="scene.json") continue;
+            auto bytes=memory.constFind(e.path);
+            if (bytes!=memory.cend()) {
+                check(bytes->size()==e.size,"Invalid recovery asset size");
+                writeBytes(out,bytes->constData(),bytes->size());
+                continue;
+            }
+            auto item=media.constFind(e.path);
+            if (item!=media.cend()) {
+                QFile stream(item->path);
+                openAssetInput(stream);
+                check(stamp(stream)==item->id && stream.size()+item->prefix.size()==e.size,"Staged media changed");
+                writeBytes(out,item->prefix.constData(),item->prefix.size());
+                transfer(stream,out,stream.size());
+                check(stamp(stream)==item->id,"Staged media changed during backup");
+                continue;
+            }
+            check(file.seek(start+e.offset),"Cannot seek recovery input");
+            transfer(file,out,e.size);
+        }
+        if (file.isOpen()) check(stamp(file)==source.id,"Source package changed during backup");
+    };
+    return result;
+}
+
+void Archive::restoreSnapshot(const QString &source,qint64 bytes,const QByteArray &sha256,
+                              const QByteArray &scene,const QString &target)
+{
+    QFile checked(source);
+    openAssetInput(checked);
+    check(checked.size()==bytes && sha256.size()==32,"Unexpected recovery asset size");
+    const auto original=stamp(checked);
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    check(digest.addData(&checked) && digest.result()==sha256,"Recovery asset checksum mismatch");
+    Archive assets(source);
+    check(original==assets.m_sourceStamp,"Recovery resources changed while opening");
+    check(assets.readEntry("scene.json",0).isEmpty(),"Invalid recovery package");
+    assets.saveWithEntry("scene.json",scene,target);
+    check(stamp(assets.m_file)==original,"Recovery resources changed while reading");
 }
 
 void Archive::copy(const Entry &entry, QIODevice &destination)

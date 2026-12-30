@@ -250,8 +250,8 @@ class Document::ControlEdit final : public QUndoCommand {
 public:
     ControlEdit(Document &document,const QJsonObject &next)
         : QUndoCommand("Edit project properties"),doc(document),before(doc.m_project),after(next) {}
-    void redo() override { doc.m_project=after; }
-    void undo() override { doc.m_project=before; }
+    void redo() override { doc.m_project=after; ++doc.m_editStamp; }
+    void undo() override { doc.m_project=before; ++doc.m_editStamp; }
 private:
     Document &doc;
     std::optional<QJsonObject> before;
@@ -408,6 +408,7 @@ void Document::apply(const QList<json::Patch> &patches, bool forward, int i,
             m_raw.replace(it->offset, it->after.size(), it->before);
     }
     m_scene = QJsonDocument::fromJson(m_raw).object();
+    ++m_editStamp;
     if (tail || i == -3) {
         buildTree();
         ++m_revision;

@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.17.1 LANGUAGES CXX C)
+project(WallpaperCustomEditor VERSION 0.18.0 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -103,7 +103,7 @@ target_include_directories(wpe_pkg PUBLIC src)
 target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
 include(cmake/SceneSyntax.cmake)
-add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp
+add_library(wpe_scene STATIC src/scene/document.cpp src/scene/journal.cpp src/scene/recovery.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp
     src/scene/curves.cpp src/scene/timeline.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp src/scene/rigformat.cpp src/scene/rig.cpp src/scene/rigedit.cpp src/scene/rigbuild.cpp
     src/scene/syntax.cpp src/scene/scripts.cpp src/scene/scriptsymbols.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
     src/scene/authoring.cpp src/scene/typography.cpp src/scene/design.cpp src/scene/effects.cpp src/scene/effectroutes.cpp src/scene/effectlibrary.cpp src/scene/effectprogram.cpp src/scene/components.cpp src/scene/stack.cpp)
@@ -140,7 +140,7 @@ add_dependencies(WPE wpe_media)
 wpe_deploy_runtime(WPE)
 install(TARGETS WPE wpe-pkg wpe-tools RUNTIME DESTINATION .)
 install(FILES LICENSE docs/pkg-cli.md docs/tools.md docs/preview.md docs/canvas.md docs/export.md docs/native-preview.md
-    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/effects.md docs/puppet.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
+    docs/authoring.md docs/phase12.md docs/phase13.md docs/phase13-validation.json docs/phase14.md docs/scenescript.md docs/timeline.md docs/particles.md docs/audio.md docs/effects.md docs/puppet.md docs/recovery.md docs/assets.md docs/phase4-validation.json docs/phase5-validation.json
     docs/asset-validation.json DESTINATION .)
 if(WIN32)
     install(CODE "include(\"$<TARGET_FILE:wpe-pkg>.runtime.cmake\")")
@@ -172,6 +172,11 @@ if(BUILD_TESTING)
     target_link_libraries(tst_scene PRIVATE wpe_scene Qt6::Test)
     wpe_deploy_runtime(tst_scene)
     add_test(NAME scene COMMAND tst_scene)
+    add_executable(tst_recovery tests/tst_recovery.cpp)
+    set_target_properties(tst_recovery PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_recovery PRIVATE wpe_scene Qt6::Test)
+    wpe_deploy_runtime(tst_recovery)
+    add_test(NAME recovery COMMAND tst_recovery)
     add_executable(tst_assets tests/tst_assets.cpp)
     set_target_properties(tst_assets PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_assets PRIVATE wpe_scene Qt6::Test)

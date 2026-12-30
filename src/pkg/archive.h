@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QTemporaryFile>
 #include <memory>
+#include <functional>
 #include <QList>
 #include <QMap>
 #include <QString>
@@ -42,6 +43,18 @@ public:
     const QList<Entry> &entries() const { return m_entries; }
     qint64 dataStart() const { return m_dataStart; }
 
+    // Recovery keeps the writer's I/O independent from the live archive.
+    // The owner holds keepAlive on its thread while write runs on a worker.
+    // The resource index retains the scene slot, with a zero-length payload.
+    struct Snapshot {
+        qint64 bytes=0;
+        QList<std::shared_ptr<QTemporaryFile>> keepAlive;
+        std::function<void(QIODevice &)> write;
+    };
+    Snapshot snapshot(qint64 sceneBytes) const;
+    static void restoreSnapshot(const QString &source,qint64 bytes,const QByteArray &sha256,
+                                const QByteArray &scene,const QString &target);
+
     // A structural command owns its validated tail, including while undone.
     // The original archive handle and its offsets never change.
     class Tail {
@@ -78,6 +91,7 @@ private:
     void copy(const Entry &entry, QIODevice &destination);
     void writeWorkspace(const QString &directory, const QByteArray *looseScene);
     QFile m_file;
+    QByteArray m_sourceStamp;
     QString m_version;
     QList<Entry> m_entries;
     QMap<QString, QByteArray> m_memory;
@@ -89,6 +103,7 @@ private:
 // The format fixes the base directory to files/ (workspace) or . (loose
 // project). The manifest supplies version and order, never a caller-defined root.
 void pack(const QString &workspace, const QString &newFile);
+void checkInputDirectory(const QString &path);
 void checkInputFile(const QString &file);
 void openAssetInput(QFile &file);
 void writeNewFile(const QString &path, const QByteArray &data);

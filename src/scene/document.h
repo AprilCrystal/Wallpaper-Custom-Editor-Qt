@@ -67,6 +67,9 @@ public:
                    const QMap<QString,QByteArray> &files);
     // Revision invalidates structural caches on every apply, undo and redo.
     // Asset identity returns to its previous value on undo.
+    // Includes scalar edits, project controls and navigation of the undo
+    // stack. revision() is reserved for structural cache invalidation.
+    quint64 editStamp() const { return m_editStamp; }
     quint64 revision() const { return m_revision; }
     quint64 assetVersion() const { return m_archive->assetVersion(); }
     void bind(ObjectId id, const QString &pointer, const QJsonValue &user);
@@ -89,6 +92,7 @@ public:
     pkg::Archive &assets() const { return *m_archive; }
 
 private:
+    friend class Recovery;
     QJsonObject publish(const QString &newDirectory,const QString &format,const QString &title,
                         const QByteArray &previewPng,const QByteArray &sceneBytes,
                         const QJsonObject &temporaryControls={});
@@ -120,7 +124,7 @@ private:
     std::unique_ptr<pkg::Archive> m_archive;
     QString m_inputDirectory;
     QString m_newTitle;
-    quint64 m_revision = 0;
+    quint64 m_revision = 0, m_editStamp = 0;
     QByteArray m_raw;
     QJsonObject m_scene;
     std::optional<QJsonObject> m_project;
