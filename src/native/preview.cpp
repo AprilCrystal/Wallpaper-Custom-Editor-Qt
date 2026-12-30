@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
+#include "watch.h"
 #include "scene/properties.h"
 #include <QJsonDocument>
 #include <QCoreApplication>
@@ -348,6 +349,12 @@ QJsonObject NativePreview::stop()
 QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QSize size,
                                  const QString &scratchRoot, bool borderless)
 {
+    return startSession(doc,player,size,scratchRoot,borderless,nullptr);
+}
+
+QJsonObject NativePreview::startSession(scene::Document &doc,const QString &player,QSize size,
+                                        const QString &scratchRoot,bool borderless,const ScriptProbe *probe)
+{
 #ifdef Q_OS_WIN
     const QFileInfo input(player);
     const auto file = input.fileName().toLower();
@@ -379,7 +386,8 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         s.scratch = std::make_unique<QTemporaryDir>(QDir(parent).filePath("wpe-native-XXXXXX"));
         if (!s.scratch->isValid()) throw Error(s.scratch->errorString());
         const auto project = s.scratch->filePath("project");
-        doc.exportProject(project, "packed", "WPE Preview");
+        if (probe) probe->publish(doc,*s.scratch);
+        else doc.exportProject(project, "packed", "WPE Preview");
         s.scene=doc.get({},"");
         s.controls=doc.controls();
         s.assets=doc.assetVersion();
@@ -388,7 +396,7 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         s.requested = true;
         // Isolated regression probes request a background window, without touching
         // the user's editor, wallpaper settings, pointer or desktop geometry.
-        const bool unattended=qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
+        const bool unattended=probe || qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1;
         const int x=unattended ? GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN)+32 : 60;
         QStringList args{"openWallpaper", "-file", QDir::toNativeSeparators(project + "/project.json"),
                        "-playInWindow", s.token, "-width", QString::number(size.width()),
@@ -417,7 +425,7 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         throw;
     }
 #else
-    Q_UNUSED(doc) Q_UNUSED(player) Q_UNUSED(size) Q_UNUSED(scratchRoot) Q_UNUSED(borderless)
+    Q_UNUSED(doc) Q_UNUSED(player) Q_UNUSED(size) Q_UNUSED(scratchRoot) Q_UNUSED(borderless) Q_UNUSED(probe)
     throw Error("Native Wallpaper Engine preview requires Windows");
 #endif
 }

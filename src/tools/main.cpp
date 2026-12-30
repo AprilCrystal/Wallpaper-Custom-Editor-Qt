@@ -43,7 +43,7 @@ int run(QStringList args)
                      "wpe-tools run <batch.json|->\n"
                      "wpe-tools session     (one JSON {name,arguments} per line)\n"
                      "wpe-tools mcp [--root <workspace>] [--read-root <directory>] ... [--player <absolute-exe-path>]\n"
-                     "Native preview runs trusted scene scripts and can play audio. MCP native_start is disabled\n"
+                     "Native preview runs trusted scene scripts and can play audio. MCP native_start and script_watch are disabled\n"
                      "unless the operator supplies --player for wallpaper64.exe or wallpaper32.exe.\n";
         return args.isEmpty() ? 2 : 0;
     }

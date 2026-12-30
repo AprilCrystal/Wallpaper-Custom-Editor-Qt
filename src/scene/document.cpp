@@ -650,6 +650,33 @@ void Document::protectSource(const QString &inputDirectory)
 QJsonObject Document::exportProject(const QString &newDirectory, const QString &format,
                                     const QString &title, const QByteArray &previewPng)
 {
+    return publish(newDirectory,format,title,previewPng,m_raw);
+}
+
+void Document::exportObservation(const QTemporaryDir &scratch,qint64 id,const QString &pointer,
+                                 const QString &source,const QJsonArray &extra)
+{
+    if (!scratch.isValid() || extra.isEmpty() || extra.size()>96 || source.isEmpty())
+        throw Error("Invalid native observation project");
+    const auto path=resolve(id,pointer)+QStringList{"script"};
+    if (!json::at(m_scene,path).isString()) throw Error("Observation target is not an attached script");
+    const auto script=json::replacement(m_raw,path,source);
+    const auto layers=json::appendObjects(m_raw,{"objects"},extra);
+    if (script.offset+script.before.size()>layers.offset ||
+        m_raw.size()+layers.after.size()+script.after.size()-script.before.size()>MaxDocument)
+        throw Error("Observation exceeds scene limits");
+    QByteArray copy=m_raw;
+    copy.insert(layers.offset,layers.after);
+    copy.replace(script.offset,script.before.size(),script.after);
+    const auto check=json::object(copy,SceneFile);
+    if (json::at(check,path)!=source || check.value("objects").toArray().size()!=m_nodes.size()+extra.size())
+        throw Error("Cannot prepare observation copy");
+    publish(scratch.filePath("project"),"packed","WPE SceneScript",{},copy);
+}
+
+QJsonObject Document::publish(const QString &newDirectory,const QString &format,const QString &title,
+                              const QByteArray &previewPng,const QByteArray &sceneBytes)
+{
     if (format != "packed" && format != "loose") throw Error("Expected packed or loose project");
     const auto fallback = m_newTitle.isEmpty() ? QFileInfo(newDirectory).fileName() : m_newTitle;
     const auto name = projectTitle(title.isEmpty() ? fallback : title);
@@ -689,7 +716,7 @@ QJsonObject Document::exportProject(const QString &newDirectory, const QString &
     if (preview) metadata.insert("preview", "preview.png");
     const auto bytes = QJsonDocument(metadata).toJson(QJsonDocument::Compact);
     if (bytes.size() > MaxDocument) throw Error("Exported project metadata too large");
-    m_archive->publishProject(newDirectory, m_inputDirectory, packed, bytes, m_raw, previewPng);
+    m_archive->publishProject(newDirectory, m_inputDirectory, packed, bytes, sceneBytes, previewPng);
     return {{"format", format}, {"title", name}, {"files", m_archive->entries().size()},
             {"preview", preview}, {"project", "project.json"}, {"entry", packed ? "scene.pkg" : "scene.json"}};
 }

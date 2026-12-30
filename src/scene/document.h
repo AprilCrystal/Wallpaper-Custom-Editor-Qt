@@ -70,12 +70,18 @@ public:
     // Publish a separate project without changing this document's save point.
     QJsonObject exportProject(const QString &newDirectory, const QString &format,
                               const QString &title, const QByteArray &previewPng = {});
+    // Private native observation projects can only be written inside a fresh
+    // scratch directory. Normal export never receives temporary layer data.
+    void exportObservation(const QTemporaryDir &scratch,qint64 id,const QString &pointer,
+                           const QString &source,const QJsonArray &extra);
     // Conversions create a fresh scene but must not publish inside the source.
     void protectSource(const QString &inputDirectory);
     bool dirty() const { return !m_history.isClean(); }
     pkg::Archive &assets() const { return *m_archive; }
 
 private:
+    QJsonObject publish(const QString &newDirectory,const QString &format,const QString &title,
+                        const QByteArray &previewPng,const QByteArray &sceneBytes);
     struct Node {
         qint64 id;
         int parent = -1;

@@ -5,6 +5,7 @@
 #include <atomic>
 
 namespace wpe {
+class ScriptProbe;
 // A value snapshot for UI-thread geometry checks. Never accepted from a client.
 struct NativeTarget {
     quintptr handle = 0;
@@ -23,6 +24,8 @@ public:
     NativePreview &operator=(const NativePreview &) = delete;
     QJsonObject start(scene::Document &doc, const QString &player, QSize size,
                       const QString &scratchRoot = {}, bool borderless = false);
+    QJsonObject watch(scene::Document &doc,const QString &player,const QJsonObject &request,
+                      const QString &scratchRoot={},const std::function<void(const QJsonObject &)> &onSample={});
     NativeTarget target() const;
     QJsonObject status() const;
     QJsonObject focus();
@@ -33,6 +36,8 @@ public:
     QJsonObject stop();
     void cancel() { cancelled = true; }
 private:
+    QJsonObject startSession(scene::Document &doc,const QString &player,QSize size,
+                             const QString &scratchRoot,bool borderless,const ScriptProbe *probe);
     struct Session;
     std::unique_ptr<Session> session;
     std::atomic_bool cancelled{false};

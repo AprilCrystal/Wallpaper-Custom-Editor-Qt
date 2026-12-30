@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.14.1 LANGUAGES CXX C)
+project(WallpaperCustomEditor VERSION 0.14.2 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -110,7 +110,7 @@ target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared 
 
 add_library(wpe_texture STATIC src/texture/texture.cpp src/texture/blocks.cpp src/texture/video.cpp)
 target_link_libraries(wpe_texture PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared)
-add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/media.cpp src/preview/projection.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/preview/mask.cpp src/native/preview.cpp)
+add_library(wpe_preview STATIC src/preview/preview.cpp src/preview/media.cpp src/preview/projection.cpp src/preview/layout.cpp src/preview/livepick.cpp src/preview/guides.cpp src/preview/mask.cpp src/native/preview.cpp src/native/watch.cpp)
 target_link_libraries(wpe_preview PUBLIC wpe_scene wpe_texture)
 if(WIN32)
     target_link_libraries(wpe_preview PRIVATE user32)
@@ -174,6 +174,11 @@ if(BUILD_TESTING)
     target_link_libraries(tst_assets PRIVATE wpe_scene Qt6::Test)
     wpe_deploy_runtime(tst_assets)
     add_test(NAME assets COMMAND tst_assets)
+    add_executable(tst_watch tests/tst_watch.cpp)
+    set_target_properties(tst_watch PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_watch PRIVATE wpe_preview Qt6::Test)
+    wpe_deploy_runtime(tst_watch)
+    add_test(NAME watch COMMAND tst_watch)
     add_executable(tst_texture tests/tst_texture.cpp)
     set_target_properties(tst_texture PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_texture PRIVATE wpe_texture Qt6::Test)

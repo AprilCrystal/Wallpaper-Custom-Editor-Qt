@@ -245,6 +245,8 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `script_find` | source, query, caseSensitive?, wholeWord?, replacement? | 查找字面量并预览全部替换结果，不更改文档 |
 | `script_complete` | prefix, source?, installation?, id?, path? | 关键字、本地声明和指定安装目录的原生 API 补全。指定脚本输入需同时给出 id 和 path |
 | `script_templates` | installation? | 列出空回调和指定安装目录中的本机脚本模板 |
+| `script_watchpoints` | source | 不执行代码，列出可监视的同步导出函数、语句行、返回行和变量名 |
+| `script_watch` | id, path, expressions, trusted, player（仅 CLI）, event?, mode?, line?, samples?, intervalMs?, expectedHash? | 在临时工程运行真实脚本。必须 trusted=true，MCP 必须用 --player 启动。最多 4 个变量或点分成员。event 默认 update。mode 为 entry、return（默认，可用 $return）、before（必须指定语句行）。1–60 条，采样间隔 0–1000 ms，合计不超过 12 秒。结果包含 baselines、samples、state 和 complete。使用前阅读[限制](scenescript.md) |
 | `script_edit` | id, path, source?, inputs?, expectedHash? | 绑定、替换源码，或修改已有脚本输入的默认值。传入 source 为 null 解除脚本。可选旧指纹防止过时写入。一次撤销 |
 | `scene_bindings` | id? | `bindings` 列出默认值、用户控件引用、关联状态、脚本和动画标记 |
 | `scene_set` | id?, path, value | 设置已有标量属性或绑定默认值，返回状态 |

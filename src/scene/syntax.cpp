@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "scripts.h"
+#include "watchpoints.h"
 #include "pkg/archive.h"
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -86,10 +87,8 @@ QString fingerprint(const QString &source)
     return QString::fromLatin1(QCryptographicHash::hash(source.toUtf8(),QCryptographicHash::Sha256).toHex());
 }
 
-QJsonObject check(const QString &source,bool includeTokens)
+static auto parse(Source &input)
 {
-    validateSource(source);
-    Source input{source,{}};
     input.clock.start();
     std::unique_ptr<TSParser,decltype(&ts_parser_delete)> parser(ts_parser_new(),ts_parser_delete);
     if (!parser || !ts_parser_set_language(parser.get(),tree_sitter_javascript()))
@@ -101,6 +100,14 @@ QJsonObject check(const QString &source,bool includeTokens)
         ts_parser_parse_with_options(parser.get(),nullptr,bytes,options),ts_tree_delete);
     if (!tree) throw Error("Script parsing time limit exceeded");
 
+    return tree;
+}
+
+QJsonObject check(const QString &source,bool includeTokens)
+{
+    validateSource(source);
+    Source input{source,{}};
+    auto tree=parse(input);
     QJsonArray diagnostics,symbols,tokens,events;
     QSet<QString> exported;
     int count=0,errors=0;
@@ -226,5 +233,129 @@ QJsonObject find(const QString &source,const QString &query,Qt::CaseSensitivity 
         result.insert("source",updated);
     }
     return result;
+}
+
+QJsonObject Callback::describe() const
+{
+    QJsonArray lines,returns;
+    for (auto i=statements.constBegin();i!=statements.constEnd();++i) lines.append(i.key());
+    for (const auto &site : exits) returns.append(site.line);
+    return {{"name",name},{"line",line},{"endLine",endLine},{"lines",lines},{"returns",returns},
+            {"parameters",QJsonArray::fromStringList(parameters)},{"variables",QJsonArray::fromStringList(variables)}};
+}
+
+QList<Callback> callbacks(const QString &source)
+{
+    if (!check(source).value("ok").toBool())
+        throw Error("Fix syntax errors before debugging the script");
+    Source input{source,{}};
+    auto tree=parse(input);
+    const auto root=ts_tree_root_node(tree.get());
+    QList<Callback> result;
+    auto kind=[](TSNode node) { return ts_node_is_null(node) ? QLatin1StringView{} : QLatin1StringView(ts_node_type(node)); };
+    auto start=[](TSNode node){return int(ts_node_start_byte(node)/2);};
+    auto end=[](TSNode node){return int(ts_node_end_byte(node)/2);};
+    auto line=[](TSNode node){return int(ts_node_start_point(node).row)+1;};
+    for (uint32_t i=0;i<ts_node_named_child_count(root);++i) {
+        const auto statement=ts_node_named_child(root,i);
+        if (kind(statement)!="export_statement"_L1) continue;
+        const auto fn=ts_node_child_by_field_name(statement,"declaration",11);
+        if (kind(fn)!="function_declaration"_L1 || kind(ts_node_child(fn,0))=="async"_L1) continue;
+        const auto name=ts_node_child_by_field_name(fn,"name",4);
+        const auto body=ts_node_child_by_field_name(fn,"body",4);
+        const auto params=ts_node_child_by_field_name(fn,"parameters",10);
+        if (kind(name)!="identifier"_L1 || end(name)-start(name)>128 || kind(body)!="statement_block"_L1) continue;
+        if (result.size()>=256) throw Error("Too many script callbacks");
+        Callback item;
+        item.name=input.token(name);
+        item.line=line(fn);
+        item.endLine=int(ts_node_end_point(body).row)+1;
+        item.bodyStart=start(body)+1;
+        item.bodyEnd=end(body)-1;
+        if (!ts_node_is_null(params)) {
+            for (uint32_t j=0;j<ts_node_named_child_count(params) && item.parameters.size()<64;++j) {
+                auto p=ts_node_named_child(params,j);
+                if (kind(p)=="assignment_pattern"_L1) p=ts_node_child_by_field_name(p,"left",4);
+                if (kind(p)=="identifier"_L1) item.parameters.append(input.token(p));
+            }
+        }
+        // Preserve the directive prologue of a strict function. Nested functions
+        // have a different invocation, return value and set of local variables.
+        for (uint32_t j=0;j<ts_node_named_child_count(body);++j) {
+            const auto child=ts_node_named_child(body,j);
+            if (kind(child)=="comment"_L1) continue;
+            if (kind(child)!="expression_statement"_L1 || kind(ts_node_named_child(child,0))!="string"_L1) break;
+            item.bodyStart=end(child);
+        }
+        auto cursor=ts_tree_cursor_new(body);
+        int depth=0;
+        for (;;) {
+            const auto n=ts_tree_cursor_current_node(&cursor);
+            const auto t=kind(n);
+            const bool nested=t=="function_declaration"_L1 || t=="function_expression"_L1 ||
+                t=="arrow_function"_L1 || t=="generator_function"_L1 || t=="generator_function_declaration"_L1 ||
+                t=="class_declaration"_L1 || t=="class"_L1 || t=="method_definition"_L1;
+            if (!nested && depth && ts_node_is_named(n) && start(n)>=item.bodyStart) {
+                const int row=line(n);
+                if (kind(ts_node_parent(n))=="statement_block"_L1 && t!="statement_block"_L1 &&
+                    (t.endsWith("_statement"_L1) || t=="lexical_declaration"_L1 || t=="variable_declaration"_L1) &&
+                    !item.statements.contains(row))
+                    item.statements.insert(row,start(n));
+                if (t=="variable_declarator"_L1 && item.variables.size()<256) {
+                    const auto id=ts_node_child_by_field_name(n,"name",4);
+                    if (kind(id)=="identifier"_L1 && !item.variables.contains(input.token(id)))
+                        item.variables.append(input.token(id));
+                }
+                if (t=="return_statement"_L1) {
+                    Callback::Exit site{row,start(n),end(n),-1,-1};
+                    for (uint32_t j=0;j<ts_node_named_child_count(n);++j) {
+                        const auto expr=ts_node_named_child(n,j);
+                        if (kind(expr)=="comment"_L1) continue;
+                        site.expressionStart=start(expr);
+                        site.expressionEnd=end(expr);
+                        break;
+                    }
+                    item.exits.append(site);
+                }
+            }
+            if (!nested && ts_tree_cursor_goto_first_child(&cursor)) {++depth;continue;}
+            while (depth && !ts_tree_cursor_goto_next_sibling(&cursor)) {ts_tree_cursor_goto_parent(&cursor);--depth;}
+            if (!depth) break;
+        }
+        ts_tree_cursor_delete(&cursor);
+        result.append(item);
+    }
+    return result;
+}
+
+QJsonObject watchBaseline(const QJsonObject &property,const QJsonObject &controls,const QString &expression)
+{
+    QJsonObject out;
+    QJsonValue binding;
+    if (expression=="$return" || expression.startsWith("$return.")) {
+        out.insert("stored",property.value("fallback"));
+        binding=property.value("user");
+    } else if (expression.startsWith("scriptProperties.")) {
+        const auto input=property.value("scriptproperties").toObject().value(expression.section('.',1,1));
+        if (input.isObject()) {
+            out.insert("stored",input.toObject().value("value"));
+            binding=input.toObject().value("user");
+        } else out.insert("stored",input);
+    } else if (expression.startsWith("engine.userProperties.")) {
+        binding=expression.section('.',2,2);
+    }
+    const auto user=binding.isString() ? binding.toString() : binding.toObject().value("name").toString();
+    if (!user.isEmpty()) {
+        out.insert("user",user);
+        out.insert("projectDefault",controls.value(user).toObject().value("value"));
+    }
+    return out;
+}
+
+QJsonObject watchpoints(const QString &source)
+{
+    QJsonArray events;
+    for (const auto &cb : callbacks(source)) events.append(cb.describe());
+    return {{"sha256",fingerprint(source)},{"events",events}};
 }
 } // namespace wpe::scene::script

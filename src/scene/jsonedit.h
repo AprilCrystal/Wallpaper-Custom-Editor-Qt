@@ -19,5 +19,6 @@ Patch reorderObjects(const QByteArray &raw, const QJsonArray &before, const QJso
 Patch replacement(const QByteArray &raw, const QStringList &path, const QJsonValue &value);
 Patch removeMember(const QByteArray &raw, const QStringList &path, const QString &key);
 Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonObject &fields);
+Patch appendObjects(const QByteArray &raw,const QStringList &path,const QJsonArray &objects);
 Patch appendObject(const QByteArray &raw, const QStringList &path, const QJsonObject &object);
 } // namespace wpe::scene::json

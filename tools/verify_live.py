@@ -62,7 +62,7 @@ class Session:
                     "missing native MCP tools")
 
     def __call__(self, name, /, **args):
-        if name == "native_start" and not self.mcp:
+        if name in ("native_start", "script_watch") and not self.mcp:
             args["player"] = str(self.player)
         request = dict(name=name, arguments=args)
         if self.mcp:

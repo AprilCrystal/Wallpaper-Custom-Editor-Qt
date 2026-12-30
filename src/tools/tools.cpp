@@ -2,6 +2,7 @@
 #include "tools.h"
 #include "scene/properties.h"
 #include "scene/scripts.h"
+#include "scene/watchpoints.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include <QScopedValueRollback>
@@ -158,6 +159,8 @@ QJsonArray definitions(bool mcp)
         {{"id",id}},{"id"});
     add("script_get","Read a script, saved value and input metadata on a supported property.",
         {{"id",id},{"path",pointer}},{"id","path"});
+    add("script_watchpoints","List executable lines, local names and return sites of exported SceneScript functions without running them.",
+        {{"source",file}},{"source"});
     add("script_check","Parse JavaScript locally without running it. Diagnostics, declarations and optional UTF-16 token ranges.",
         {{"source",str},{"tokens",boolean}},{"source"});
     add("script_find","Find literal text and optionally preview a replacement in supplied source. Does not edit the document.",
@@ -296,6 +299,16 @@ QJsonArray definitions(bool mcp)
     add("native_start", "Start or refresh a native preview in an already running Wallpaper Engine player on Windows. "
                         "Set interactive=true for a Qt canvas. Only use trusted local projects. This executes scene scripts and may play audio. " + player,
         native, required);
+    QJsonObject watch{{"id",id},{"path",pointer},{"event",file},{"expectedHash",file},
+        {"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"entry","before","return"}}}},
+        {"line",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",262144}}},
+        {"expressions",QJsonObject{{"type","array"},{"items",file},{"minItems",1},{"maxItems",4}}},
+        {"samples",bounded(1,60,8)},{"intervalMs",bounded(0,1000,80)},{"trusted",boolean}};
+    auto watchRequired=QJsonArray{"id","path","expressions","trusted"};
+    if (!mcp) {watch.insert("player",file); watchRequired.append("player");}
+    add("script_watch","Observe one to four dotted names or $return in a temporary instrumented native scene. "
+        "Choose event (default update) and mode (default return). before requires a line from script_watchpoints. "
+        "Stop active previews first. trusted=true executes scene scripts and may play audio. "+player,watch,watchRequired);
     add("native_check","Check selected player and report a running sibling by name only. Never launches or changes players.",
         mcp ? QJsonObject{} : QJsonObject{{"player",file}},required);
     add("native_status", "Check if this session's native preview is active and if its scene or assets changed.");
@@ -468,6 +481,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
     const bool discard = args.value("discard").toBool();
+    if (name=="script_watchpoints") return scene::script::watchpoints(args.value("source").toString());
     if (name=="script_check") return scene::script::check(args.value("source").toString(),args.value("tokens").toBool());
     if (name=="script_find") return scene::script::find(args.value("source").toString(),args.value("query").toString(),
         args.value("caseSensitive").toBool() ? Qt::CaseSensitive : Qt::CaseInsensitive,
@@ -508,7 +522,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return result;
     }
     if (name == "native_stop") return stopNative();
-    if ((name == "native_start" || name=="native_check") && !m_root.isEmpty() && m_player.isEmpty())
+    if ((name == "native_start" || name=="native_check" || name=="script_watch") && !m_root.isEmpty() && m_player.isEmpty())
         throw Error("Native playback disabled. The server operator must authorize a player with mcp --player <exe>.");
     if (name=="native_check")
         return NativePreview::checkPlayer(playerFile(m_root.isEmpty()?args.value("player").toString():m_player));
@@ -580,6 +594,13 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     }
     if (!m_doc)
         throw Error("Open or create a scene first");
+    if (name=="script_watch") {
+        if (!args.value("trusted").toBool()) throw Error("Only sample explicitly trusted scenes");
+        if (m_mask) throw Error("Finish the mask draft first");
+        if (m_surface) throw Error("Stop the interactive preview before debugging");
+        const auto player=playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);
+        return m_native.watch(*m_doc,player,args,m_root);
+    }
     if (name == "native_focus") return m_native.focus();
     if (name == "native_start") {
         const auto player = playerFile(m_root.isEmpty() ? args.value("player").toString() : m_player);

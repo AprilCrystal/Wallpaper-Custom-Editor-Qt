@@ -490,6 +490,9 @@ def authoring_requests(work):
         "script_attach": request("script_edit",id=1,path="/visible",source="export function update(value) { return value && engine.runtime > 0; }"),
         "script_list": request("script_list",id=1),
         "script_read": request("script_get",id=1,path="/visible"),
+        "watchpoints": request("script_watchpoints",source="export function update(value) { const f=()=>{return value}; return f(); }"),
+        "reject_broken_points": request("script_watchpoints",source="export function update( {"),
+        "reject_untrusted": request("script_watch",id=1,path="/visible",expressions=["value"],trusted=False),
         "reject_script": request("script_edit",id=1,path="/visible",source="export function broken( {"),
         "reject_script_hash": request("script_edit",id=1,path="/visible",source=None,expectedHash="stale"),
         "reject_script_input": request("script_edit",id=1,path="/visible",inputs={"absent":True}),
@@ -513,6 +516,9 @@ def check_authoring(results, png_hash):
     assert results["new_binding"]["changed"] and results["check_binding"]["value"]["user"]=="showmark"
     assert results["empty_scripts"]["count"]==0 and results["script_list"]["count"]==1
     assert results["script_list"]["scripts"][0]["sha256"]==results["script_check"]["sha256"]
+    points = results["watchpoints"]["events"]
+    assert len(points)==1 and points[0]["parameters"]==["value"] and points[0]["returns"]==[1]
+    assert points[0]["variables"]==["f"] and points[0]["lines"]==[1]
     assert results["script_find"]["source"]=="X X abcxy" and results["script_find"]["count"]==2
     assert results["script_check"]["events"]==["update"] and results["script_check"]["tokens"]
     assert results["script_complete"]["items"][0]["name"]=="skyValue"
@@ -635,9 +641,11 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 108
+    assert len(advertised) == len(tools) == 110
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
+    watch = tools.pop("script_watch")["inputSchema"]
+    assert watch["required"]==["id", "path", "expressions", "trusted", "player"]
     cli = tools.pop("native_start")["inputSchema"]
     assert cli["required"] == ["player"] and not cli["additionalProperties"]
     assert set(cli["properties"]) == {"width", "height", "player", "interactive"}
@@ -654,6 +662,9 @@ def check_catalog(advertised, calls, server=None):
         remote = {t["name"]: t for t in server}
         assert len(server) == len(remote) == len(advertised)
         assert not remote.pop("native_check")["inputSchema"]["properties"]
+        watch_api = remote.pop("script_watch")["inputSchema"]
+        assert watch_api["required"]==watch["required"][:-1]
+        assert watch_api["properties"]=={k:v for k,v in watch["properties"].items() if k!="player"}
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
         assert not mcp["required"] and not mcp["additionalProperties"]

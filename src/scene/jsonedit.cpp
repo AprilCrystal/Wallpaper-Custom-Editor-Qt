@@ -283,6 +283,12 @@ Patch insertMembers(const QByteArray &raw, const QStringList &path, const QJsonO
     return appendToken(raw, path, '{', encoded.mid(1, encoded.size() - 2));
 }
 
+Patch appendObjects(const QByteArray &raw,const QStringList &path,const QJsonArray &objects)
+{
+    const auto encoded=QJsonDocument(objects).toJson(QJsonDocument::Compact);
+    return appendToken(raw,path,'[',encoded.mid(1,encoded.size()-2));
+}
+
 Patch appendObject(const QByteArray &raw, const QStringList &path, const QJsonObject &object)
 {
     return appendToken(raw, path, '[', QJsonDocument(object).toJson(QJsonDocument::Compact));
