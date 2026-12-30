@@ -78,11 +78,21 @@ QJsonObject Pose::updated(const QJsonObject &obj, const QJsonObject &args) const
 
 QPainter::CompositionMode Layer::composition() const
 {
-    // Static preview only. Wallpaper Engine's common_blending.h maps 7 to
-    // Screen and 11 to Overlay. Reset for every layer, including normal ones.
+    // The same Qt approximation is used by the compositor and live drag proxy.
+    // Engine modes without a direct equivalent retain a static limitation note.
     switch (plain(object.value("colorBlendMode")).toInt()) {
+    case 1: return QPainter::CompositionMode_Darken;
+    case 2: return QPainter::CompositionMode_Multiply;
+    case 3: return QPainter::CompositionMode_ColorBurn;
+    case 6: return QPainter::CompositionMode_Lighten;
     case 7: return QPainter::CompositionMode_Screen;
+    case 8: return QPainter::CompositionMode_ColorDodge;
+    case 9: case 31: return QPainter::CompositionMode_Plus;
     case 11: return QPainter::CompositionMode_Overlay;
+    case 12: return QPainter::CompositionMode_SoftLight;
+    case 13: return QPainter::CompositionMode_HardLight;
+    case 18: return QPainter::CompositionMode_Difference;
+    case 19: return QPainter::CompositionMode_Exclusion;
     default: return QPainter::CompositionMode_SourceOver;
     }
 }

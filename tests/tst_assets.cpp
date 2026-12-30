@@ -243,6 +243,17 @@ private slots:
             ++sources;
         }
         QCOMPARE(sources, 2);
+        const auto totals=report.value("resolutionCounts").toObject();
+        QCOMPARE(totals.value("compiled").toInt(),2);
+        QCOMPARE(totals.value("unresolved").toInt(),2);
+        QCOMPARE(totals.value("library-unchecked").toInt(),0);
+        const auto unconfigured=scene::AssetCatalog(doc).list().value("resolutionCounts").toObject();
+        QCOMPARE(unconfigured.value("library-unchecked").toInt(),3);
+        QCOMPARE(unconfigured.value("unresolved").toInt(),0);
+        const auto library=scene::AssetCatalog(doc,lib);
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,library.supplement("materials/../outside.json",1024));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,library.supplement("materials/bars.json",1));
+        QVERIFY(library.supplement("materials/bars.json",1024).contains("dot.png"));
     }
 
     void liveBindingsAndRuntimeReferences()

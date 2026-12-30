@@ -7,6 +7,7 @@
 #include <QScopeGuard>
 #include <QJsonDocument>
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QPainter>
 #include <QVector3D>
 #include <cmath>
@@ -65,6 +66,12 @@ void issue(QJsonArray &issues, qint64 id, const QString &code, const QString &de
 {
     QJsonObject item{{"id", id}, {"code", code},
                      {"severity", code=="resource-error" ? "error" : "info"}};
+    static const QSet<QString> approximate{"blend-fallback","3d-rotation","instanced","puppet",
+                                            "default-projection","extra-passes","model","text"};
+    const auto category=code=="resource-error" ? QString("resource")
+        : code=="system-font" || code=="off-canvas" ? code
+        : approximate.contains(code) ? QString("static-limit") : QString("native");
+    item.insert("category",category);
     if (!detail.isEmpty()) item.insert("detail", detail);
     issues.append(item);
 }
@@ -76,8 +83,7 @@ QJsonObject summary(const QJsonArray &issues)
     for (const auto &v : issues) {
         const auto entry=v.toObject();
         if (entry.value("severity")=="error") { ++errors; continue; }
-        const auto code=entry.value("code").toString();
-        const auto key=code=="system-font" || code=="off-canvas" ? code : QString("native");
+        const auto key=entry.value("category").toString();
         groups[key].insert(entry.value("id").toInteger());
     }
     QJsonObject info;
@@ -214,11 +220,39 @@ QJsonObject Renderer::effectStack(qint64 id)
     return result;
 }
 
+bool Renderer::inPackage(const QString &name) const
+{
+    for (const auto &entry : doc.assets().entries())
+        if (entry.path==name) return true;
+    return false;
+}
+
+QJsonObject Renderer::resource(const QString &name)
+{
+    constexpr int limit=16*1024*1024;
+    const auto data=assetRoot.isEmpty() || inPackage(name)
+        ? doc.assets().readEntry(name,limit)
+        : scene::AssetCatalog(doc,assetRoot).supplement(name,limit);
+    return scene::json::object(data,name);
+}
+
 Preview Renderer::texture(const QString &entry, int edge, int frame, int timeMs)
 {
-    auto info = textures.info(entry);
-    auto pixels = textures.image(entry, frame, timeMs);
+    // Reuse the validated TEX parser for loose files. Do not mix successive
+    // libraries into the package's decoded cache or override a corrupt member.
+    std::unique_ptr<pkg::Archive> local;
+    std::unique_ptr<texture::Store> loose;
+    if (!assetRoot.isEmpty() && !inPackage(entry)) {
+        const auto bytes=scene::AssetCatalog(doc,assetRoot).supplement(entry,256*1024*1024);
+        local=std::make_unique<pkg::Archive>("PKGV0024","{}");
+        local->prepareAppend({{entry,bytes}},2).apply(true);
+        loose=std::make_unique<texture::Store>(*local);
+    }
+    auto &store=loose ? *loose : textures;
+    auto info = store.info(entry);
+    auto pixels = store.image(entry, frame, timeMs);
     auto meta = info.json();
+    if (loose) meta.insert("source","engine");
     meta.insert("frame", frame);
     meta.insert("timeMs", timeMs);
     if (!info.frames.isEmpty()) {
@@ -244,24 +278,38 @@ Preview Renderer::source(const QJsonObject &obj, int frame, int timeMs, QJsonArr
             try {
                 // Do not let an unavailable external library prevent use of a local font.
                 bytes=scene::AssetCatalog(doc).fontData(fontPath,origin);
-                if (origin.isEmpty() && !fontRoot.isEmpty())
-                    bytes=scene::AssetCatalog(doc,fontRoot).fontData(fontPath,origin);
+                if (origin.isEmpty() && !assetRoot.isEmpty())
+                    bytes=scene::AssetCatalog(doc,assetRoot).fontData(fontPath,origin);
             } catch (const pkg::Error &) {}
         }
-        auto result=textLayer(obj,plain(obj.value("text")).toString(),bytes,origin);
+        // Cache raster pixels only. No installed font or registration survives
+        // the operation. Changing a loose file or style invalidates the key.
+        QJsonObject style;
+        for (const auto key : {"text","font","pointsize","size","alignment","color","backgroundcolor",
+                               "opaquebackground","horizontalalign","verticalalign"})
+            style.insert(key,plain(obj.value(key)));
+        style.insert("_origin",origin);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        hash.addData(QJsonDocument(style).toJson(QJsonDocument::Compact));
+        hash.addData(bytes);
+        const auto key=hash.result();
+        Preview result;
+        if (const auto *cached=textImages.object(key)) result=*cached;
+        else {
+            result=textLayer(obj,plain(obj.value("text")).toString(),bytes,origin);
+            textImages.insert(key,new Preview(result),result.pixels.sizeInBytes()+1024);
+        }
         if (!fontPath.isEmpty() && result.meta.value("fontSource")=="system") issue(issues,id,"system-font",fontPath);
         if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
         return result;
     }
     if (path.isEmpty()) throw pkg::Error("Layer has no base image");
     if (!obj.value("effects").toArray().isEmpty()) issue(issues, id, "effects");
-    auto resource = [this](const QString &name) {
-        return scene::json::object(doc.assets().readEntry(name, 16 * 1024 * 1024), name);
-    };
-    const bool builtin = path == "models/util/solidlayer.json";
-    if (!builtin && path.startsWith("models/util/"))
+    const bool builtin = path == "models/util/solidlayer.json" && !inPackage(path);
+    if (!builtin && path.startsWith("models/util/") && !inPackage(path))
         throw pkg::Error("Engine-only layer: " + path);
     const auto model = builtin ? QJsonObject{} : resource(path);
+    if (model.value("composelayer").toBool()) throw pkg::Error("Engine-only layer: " + path);
     if (builtin || model.value("solidlayer").toBool()) {
         if (frame || timeMs) throw pkg::Error("Solid layer has no frames");
         if (model.contains("instanced")) issue(issues, id, "instanced");

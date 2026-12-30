@@ -159,7 +159,7 @@ QJsonArray definitions(bool mcp)
     const QString options = " maxEdge defaults to 1600 (0 = native). Return PNG inline, write a new output file,"
                             " or use metadataOnly for dimensions, RGBA SHA-256 and diagnostics.";
     view.insert("root",file);
-    add("scene_preview", "Composite visible layers with static defaults." + options, view);
+    add("scene_preview", "Composite visible layers with static defaults. Optional root supplements missing models, materials, textures and fonts." + options, view);
     auto ui = view;
     ui.remove("maxEdge");
     ui.insert("layout", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"studio", "classic"}}});
@@ -664,8 +664,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const bool metadata = args.value("metadataOnly").toBool();
         if (metadata && args.contains("output")) throw Error("Choose output or metadataOnly");
         const auto dest = args.contains("output") ? output() : QString();
-        QScopedValueRollback<QString> fonts(m_renderer->fontRoot);
-        if (args.contains("root")) m_renderer->fontRoot=path(args.value("root").toString());
+        QScopedValueRollback<QString> fonts(m_renderer->assetRoot);
+        if (args.contains("root")) m_renderer->assetRoot=path(args.value("root").toString());
         Preview preview;
         if (name=="mask_preview") {
             preview={m_mask->image(),m_mask->status()};

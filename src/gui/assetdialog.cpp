@@ -31,6 +31,7 @@ QString title(const QString &key)
 {
     static const QHash<QString, QString> names{
         {"package", "包内"}, {"engine", "指定目录"}, {"runtime", "运行时"},
+        {"compiled", "包内有 TEX"}, {"unresolved", "未定位"}, {"library-unchecked", "待查资产库"},
         {"missing", "缺失"}, {"blocked", "已拦截"}, {"issue", "解析错误"},
         {"mouse", "鼠标交互"}, {"cursorPosition", "光标位置"}, {"cursorOrigin", "位置脚本读取光标"}, {"audio", "音频响应"},
         {"audioBars", "音频条"}, {"script", "脚本"}, {"effect", "特效"}, {"particle", "粒子"},
@@ -242,13 +243,14 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
     }
     for (const auto &entry : links) {
         const auto obj = entry.toObject();
-        const auto kind = obj.value("kind").toString(), origin = obj.value("source").toString();
+        const auto kind = obj.value("kind").toString(), origin = obj.value("resolution").toString(obj.value("source").toString());
         const auto file = obj.value("path").toString(), from = obj.value("from").toString();
         const auto owner = obj.contains("id") ? QString::number(obj.value("id").toInteger()) : QString("间接");
         refs->add({owner, title(kind), title(origin), file, from}, {kind}, origin);
-        if (origin == "missing" || origin == "blocked") {
+        if (origin == "unresolved" || origin == "blocked" || origin=="library-unchecked" || origin=="compiled") {
             const auto tex = obj.value("compiledTexture").toString();
-            issues->add({title(origin), file, tex.isEmpty() ? "引用自 " + from : "缺少编辑源文件，包内有 " + tex}, {origin});
+            issues->add({title(origin), file, origin=="library-unchecked" ? "尚未指定资产库，引用自 " + from :
+                         tex.isEmpty() ? "引用自 " + from : "编辑源未随包提供，已找到 " + tex}, {origin});
         }
     }
     for (const auto &entry : report.value("issues").toArray()) {
@@ -258,7 +260,7 @@ QString showAssets(QWidget *parent, const QJsonObject &report, const QString &ro
     for (auto *page : {layers, refs, issues}) page->refresh();
     tabs->addTab(layers, QString("图层 (%1)").arg(layers->model->rowCount()));
     tabs->addTab(refs, QString("引用 (%1)").arg(refs->model->rowCount()));
-    tabs->addTab(issues, QString("诊断 (%1)").arg(issues->model->rowCount()));
+    tabs->addTab(issues, QString("检查与说明 (%1)").arg(issues->model->rowCount()));
     if (selected >= 0 && !links.isEmpty()) tabs->setCurrentWidget(refs);
     QObject::connect(scope, &QComboBox::currentIndexChanged, refs, [=] {
         refs->model->selectLayer(links, scope->currentData().toLongLong());

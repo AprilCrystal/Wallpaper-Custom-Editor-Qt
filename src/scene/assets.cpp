@@ -151,6 +151,18 @@ public:
             const auto lower = path.toLower();
             static const QRegularExpression bars(R"(audio[-_ ]*bars?)");
             features.bars |= bars.match(lower).hasMatch();
+            // Workshop templates may have an anonymous path and localized keys.
+            // Inspect the declaration only. Preserve the original keys verbatim.
+            for (const auto &pass : fx.value("passes").toArray()) {
+                const auto constants=pass.toObject().value("constantshadervalues").toObject();
+                bool count=false, spacing=false;
+                for (auto it=constants.begin();it!=constants.end();++it) {
+                    const auto key=it.key().trimmed().toLower();
+                    count |= key=="bar count" || key=="栏的条数";
+                    spacing |= key=="bar spacing" || key=="栏的间距";
+                }
+                features.bars |= count && spacing;
+            }
             features.audio |= features.bars || lower.contains("audio");
             features.mouse |= lower.contains("cursor") || lower.contains("mouse");
             passes(fx);
@@ -197,7 +209,8 @@ public:
                 add("dependency", fileValue(dep));
         }
         return {{"layers", layers}, {"links", links}, {"counts", counts},
-                {"issues", issues}, {"libraryEnabled", !root.isEmpty()}};
+                {"issues", issues}, {"libraryEnabled", !root.isEmpty()},
+                {"resolutionCounts", resolutions}, {"parseErrors",issues.size()}};
     }
 
 private:
@@ -247,6 +260,13 @@ private:
             const auto compiled = path.left(path.lastIndexOf('.')) + ".tex";
             if (sizes.contains(compiled)) link.insert("compiledTexture", compiled);
         }
+        auto resolution=origin;
+        if (origin=="missing") {
+            if (link.contains("compiledTexture")) resolution="compiled";
+            else resolution=root.isEmpty() ? "library-unchecked" : "unresolved";
+        }
+        link.insert("resolution",resolution);
+        increment(resolutions,resolution);
         if (owner) link.insert("id", *owner);
         links.append(link);
         increment(counts, origin);
@@ -275,7 +295,7 @@ private:
     QHash<QString, qint64> sizes;
     QHash<QString, QString> sources;
     QJsonArray layers, links, issues;
-    QJsonObject counts;
+    QJsonObject counts, resolutions;
     QStringList queue;
     qint64 jsonBytes = 0;
 };
@@ -299,6 +319,21 @@ QString AssetCatalog::libraryDirectory(const QString &library)
 
 AssetCatalog::AssetCatalog(Document &document, const QString &library)
     : doc(document), root(libraryDirectory(library)) {}
+
+QByteArray AssetCatalog::supplement(const QString &path, qint64 limit) const
+{
+    if (!validPath(path) || !(path.endsWith(".json",Qt::CaseInsensitive) ||
+                              path.endsWith(".tex",Qt::CaseInsensitive)))
+        throw Error("Invalid preview resource path: " + path);
+    const auto file=external(root,path);
+    if (file.isEmpty()) throw Error("Missing resource: " + path);
+    QFile input(file);
+    pkg::openAssetInput(input);
+    if (input.size()<=0 || input.size()>limit) throw Error("Invalid asset size: " + path);
+    auto bytes=input.read(limit);
+    if (bytes.size()!=input.size()) throw Error("Short asset read: " + path);
+    return bytes;
+}
 
 QByteArray AssetCatalog::fontData(const QString &path, QString &origin)
 {

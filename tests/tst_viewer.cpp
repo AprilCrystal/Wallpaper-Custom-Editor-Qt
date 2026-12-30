@@ -832,6 +832,52 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void staticBlendAndLibrary()
+    {
+        const QMap<int,QPainter::CompositionMode> modes {
+            {1,QPainter::CompositionMode_Darken},{2,QPainter::CompositionMode_Multiply},
+            {3,QPainter::CompositionMode_ColorBurn},{6,QPainter::CompositionMode_Lighten},
+            {7,QPainter::CompositionMode_Screen},{8,QPainter::CompositionMode_ColorDodge},
+            {9,QPainter::CompositionMode_Plus},{11,QPainter::CompositionMode_Overlay},
+            {12,QPainter::CompositionMode_SoftLight},{13,QPainter::CompositionMode_HardLight},
+            {18,QPainter::CompositionMode_Difference},{19,QPainter::CompositionMode_Exclusion},
+            {31,QPainter::CompositionMode_Plus},{99,QPainter::CompositionMode_SourceOver}
+        };
+        Layer layer;
+        for (auto it=modes.begin();it!=modes.end();++it) {
+            layer.object.insert("colorBlendMode",QJsonObject{{"value",it.key()}});
+            QCOMPARE(layer.composition(),it.value());
+        }
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto library=dir.filePath("assets");
+        QVERIFY(QDir().mkpath(library+"/materials"));
+        QVERIFY(QDir().mkpath(library+"/models"));
+        scene::Document doc("Assets",32,32,"#000000");
+        doc.appendLayer({{"id",1},{"image","models/demo.json"},{"origin","16 16 0"},
+                         {"size","32 32"},{"colorBlendMode",99}}, {});
+        Renderer renderer(doc);
+        QCOMPARE(renderer.scene(0).meta.value("failed").toInt(),1);
+        pkg::writeNewFile(library+"/models/demo.json",R"({"material":"materials/demo.json"})");
+        pkg::writeNewFile(library+"/materials/demo.json",R"({"passes":[{"textures":["demo"]}]})");
+        QImage image(32,32,QImage::Format_RGBA8888);
+        image.fill(Qt::red);
+        pkg::writeNewFile(library+"/materials/demo.tex",scene::maskTexture(image));
+        renderer.assetRoot=library;
+        auto rendered=renderer.scene(0);
+        QCOMPARE(rendered.pixels.pixelColor(16,16),QColor(Qt::red));
+        QCOMPARE(rendered.meta.value("issueSummary").toObject().value("info").toObject()
+            .value("static-limit").toArray(),QJsonArray{1});
+        image.fill(Qt::blue);
+        doc.appendLayer({{"id",2}},{{"materials/demo.tex",scene::maskTexture(image)}});
+        QCOMPARE(renderer.scene(0).pixels.pixelColor(16,16),QColor(Qt::blue));
+        doc.undo();
+        renderer.textures.clear();
+        QCOMPARE(renderer.scene(0).pixels.pixelColor(16,16),QColor(Qt::red));
+        doc.appendLayer({{"id",3}},{{"materials/demo.tex","broken"}});
+        QCOMPARE(renderer.scene(0).meta.value("failed").toInt(),1);
+    }
+
     void screenBlend()
     {
         const auto path=qEnvironmentVariable("WPE_TEST_SCREEN");
@@ -847,7 +893,7 @@ private slots:
         Renderer renderer(doc);
         QCOMPARE(renderer.layer(267,120).meta.value("fontSource").toString(),QString("system"));
         QCOMPARE(renderer.layer(2045,120).meta.value("fontSource").toString(),QString("package"));
-        renderer.fontRoot=root;
+        renderer.assetRoot=root;
         auto result=renderer.scene(960);
         QCOMPARE(result.meta.value("failed").toInt(),0);
         auto layout=Layout::from(doc);

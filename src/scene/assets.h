@@ -10,6 +10,7 @@ class AssetCatalog {
 public:
     explicit AssetCatalog(Document &doc, const QString &root = {});
     static QString libraryDirectory(const QString &selected);
+    QByteArray supplement(const QString &path, qint64 limit) const;
     QByteArray fontData(const QString &path, QString &origin);
     QJsonObject list(ObjectId id = {});
     QJsonObject extract(qint64 id, const QString &newDirectory);

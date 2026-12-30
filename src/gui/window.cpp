@@ -1880,7 +1880,7 @@ void Window::load(const QString &path, Command command, Factory create)
             if (!path.isEmpty()) {
                 auto doc = create ? create() : std::make_unique<scene::Document>(path);
                 auto renderer = std::make_unique<Renderer>(*doc);
-                renderer->fontRoot=fonts;
+                renderer->assetRoot=fonts;
                 renderer->textures.setLimit(mib);
                 reply.render(*doc, *renderer, report);
                 worker->renderer = std::move(renderer);
@@ -1889,7 +1889,7 @@ void Window::load(const QString &path, Command command, Factory create)
                 if (create) reply.newTitle = path.chopped(4);
             } else {
                 auto &r = *worker->renderer;
-                r.fontRoot=fonts;
+                r.assetRoot=fonts;
                 const int frame = movie ? 0 : position, time = movie ? position : 0;
                 if (id) reply.preview = r.layer(*id, 0, frame, time);
                 else if (!entry.isEmpty()) reply.preview = r.texture(entry, 0, frame, time);
@@ -2025,7 +2025,7 @@ void Window::apply(Reply reply)
             auto *item=new QListWidgetItem(tr("错误    ")+diagnostic(note),problems);
             item->setToolTip(item->text().toHtmlEscaped());
         } else {
-            const auto key=info.contains(code) ? code : QString("native");
+            const auto key=note.value("category").toString(code);
             details[key].append(diagnostic(note));
         }
     }
@@ -2036,6 +2036,7 @@ void Window::apply(Reply reply)
         item->setToolTip(details.value(key).join('\n').toHtmlEscaped());
     };
     group("native",tr("原生预览    静态画布未运行 %1 个对象的引擎功能，按 F5 查看"));
+    group("static-limit",tr("静态近似    %1 个对象未完整呈现，悬停查看详情"));
     group("system-font",tr("字体替代    %1 个文本层暂用系统字体，请检查资产目录"));
     group("off-canvas",tr("画布之外    %1 个图层的静态位置超出画布，检查父组和脚本"));
     QString explanation = reply.error;
