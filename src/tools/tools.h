@@ -2,6 +2,7 @@
 #pragma once
 
 #include "gui/livesurface.h"
+#include "scene/recovery.h"
 #include "preview/layout.h"
 #include "preview/preview.h"
 #include "preview/mask.h"
@@ -31,6 +32,7 @@ private:
     QString m_filename;
     QStringList m_readRoots;
     std::unique_ptr<scene::Document> m_doc;
+    scene::Recovery m_recovery{[this](const QString &name){return path(name);}};
     std::unique_ptr<Renderer> m_renderer;
     std::unique_ptr<MaskDraft> m_mask;
     QString m_player;

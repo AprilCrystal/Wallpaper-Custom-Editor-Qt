@@ -34,6 +34,7 @@ public:
     QJsonArray recent() const;
     QString recentPath(const QString &key) const;
     void remember(const QString &path);
+    void noteSaved(const QString &path);
     void forget(const QString &key);
 private:
     struct Impl;

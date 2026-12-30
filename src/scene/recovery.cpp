@@ -302,6 +302,16 @@ QString Recovery::recentPath(const QString &key) const
     throw Error("Recent project unavailable or outside permitted roots");
 }
 
+void Recovery::noteSaved(const QString &path)
+{
+    if (!configured()) return;
+    // A successful save must not be reported as failed if the recent list
+    // is busy or read-only. Surface the history error independently.
+    try { remember(path); }
+    catch (const Error &e) { d->historyError=QString::fromUtf8(e.what()); }
+    poll();
+}
+
 void Recovery::forget(const QString &key)
 {
     d->check();

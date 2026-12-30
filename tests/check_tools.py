@@ -779,6 +779,7 @@ def check_read_root(exe, work, source):
         request("component_list",root=library),
         request("effect_mask",id=1,index=0,slot=1,path=str(source / "scene.png")),
         request("component_add",root=library,name="fixture/0"),
+        request("recovery_configure", directory=str(source), intervalSeconds=0),
         request("scene_save", output=str(source / "denied.pkg")),
         request("component_list",root=str(source.parent)),
         request("effect_mask",id=1,index=0,slot=1,path=str(source.parent / "outside.png")),
@@ -800,9 +801,72 @@ def check_read_root(exe, work, source):
     assert not (source / "denied.pkg").exists()
 
 
+def recovery_requests(exe, work):
+    # Seed an independent session. The tested process must open its checkpoint
+    # without access to any in-memory state of the original editor.
+    fixture = run(exe, "session", lines=[
+        request("recovery_configure", directory=str(work), intervalSeconds=0),
+        request("scene_new", title="Draft", width=640, height=360, background="#142638"),
+        request("text_create", text="Revision 1"),
+        request("scene_save", output=str(work/"recovery-original.pkg")),
+        request("scene_set", id=1, path="/text", value="Revision 2"),
+        request("recovery_save"),
+        request("recent_list"),
+    ])
+    key = fixture[-2]["result"]["key"]
+    source = fixture[-1]["result"]["projects"][0]["key"]
+    return {
+        "reject_unconfigured": request("recovery_list"),
+        "reject_recovery_interval": request("recovery_configure", directory=".", intervalSeconds=3),
+        "configure": request("recovery_configure", directory=".", intervalSeconds=0),
+        "points": request("recovery_list"),
+        "recovery_check": request("recovery_check", key=key),
+        "reject_recovery_traversal": request("recovery_check", key="../"+key),
+        "history_projects": request("recent_list"),
+        "resume_old": request("recent_open", key=source, discard=True),
+        "original_text": request("scene_get", id=1, path="/text"),
+        "resume_edit": request("scene_set", id=1, path="/text", value="Keep me"),
+        "reject_unsaved_restore": request("recovery_restore", key=key),
+        "reject_unsaved_recent": request("recent_open", key=source),
+        "reject_recovery_missing": request("recovery_restore", key="a"*32+"-"+"c"*32, discard=True),
+        "check_not_lost": request("scene_get", id=1, path="/text"),
+        "recovered": request("recovery_restore", key=key, discard=True),
+        "recovered_text": request("scene_get", id=1, path="/text"),
+        "checkpoint": request("recovery_save"),
+        "checkpoint_status": request("recovery_status"),
+        "reject_unconfirmed_removal": request("recovery_remove", key=key, confirm=False),
+        "remove_point": request("recovery_remove", key=key, confirm=True),
+        "reject_removed": request("recovery_check", key=key),
+        "forget": request("recent_forget", key=source),
+        "empty_recent": request("recent_list"),
+        "reject_forgotten": request("recent_open", key=source, discard=True),
+        "check_detached": request("scene_get", id=1, path="/text"),
+    }
+
+
+def check_recovery(rows, work):
+    assert rows["configure"]["configured"] and not rows["configure"]["error"]
+    point, = rows["points"]["checkpoints"]
+    assert point["title"] == "Draft" and not point["automatic"] and not point["active"]
+    assert len(point.pop("key")) == 65 and point.pop("utcMs") > 0
+    assert rows["recovery_check"]["verified"]
+    project, = rows["history_projects"]["projects"]
+    assert project["available"] and len(project.pop("key")) == 32
+    assert Path(project.pop("path")) == work/"recovery-original.pkg"
+    assert rows["original_text"]["value"] == "Revision 1"
+    assert rows["check_not_lost"]["value"] == "Keep me"
+    assert rows["recovered"]["dirty"] and not rows["recovered"]["canUndo"]
+    assert rows["check_detached"] == rows["recovered_text"] == {"value": "Revision 2"}
+    key = rows["checkpoint"].pop("key")
+    assert len(key) == 65 and rows["checkpoint_status"].pop("lastKey") == key
+    assert not rows["checkpoint_status"]["pending"] and not rows["checkpoint_status"]["error"]
+    assert rows["remove_point"]["removed"] and rows["forget"]["forgotten"]
+    assert rows["empty_recent"]["projects"] == [] and (work/"recovery-original.pkg").is_file()
+
+
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 133
+    assert len(advertised) == len(tools) == 143
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]
@@ -906,6 +970,7 @@ def exercise(exe, root, mcp):
     editor = editor_requests(work, files, raw, mcp)
     editor.update(authoring_requests(work))
     editor.update(rig_requests(work))
+    editor.update(recovery_requests(exe, work))
     calls.extend(editor.values())
     advertised = run(exe, "tools")[0]["tools"]
     check_catalog(advertised, calls)
@@ -919,7 +984,8 @@ def exercise(exe, root, mcp):
                           rpc(None, "notifications/initialized"), rpc(2, "tools/list"),
                           rpc(3, "ping"), rpc(4, "unknown")]
             # The preceding CLI run produced valid inputs outside this MCP root.
-            limited = [request("rig_list", root=".."),
+            limited = [request("recovery_configure", directory="..", intervalSeconds=5),
+                       request("rig_list", root=".."),
                        request("image_import", path="../命令/scene.png"),
                        request("effect_list", root="../命令/authoring/assets"),
                        request("effect_add", id=7, name="scroll", root="../命令/authoring/assets"),
@@ -977,6 +1043,7 @@ def exercise(exe, root, mcp):
         edits = dict(zip(editor, results[-len(editor):]))
         check_editor(edits, work, files, entry)
         check_authoring(edits, results[35]["rgbaSha256"])
+        check_recovery(edits, work)
         check_native(edits, dict(zip(editor, errors[-len(editor):])), work, mcp)
         results = results[:-len(editor)]
         assert [i for i, v in enumerate(results) if v is None] == [15, 16, 17, 18, 24, 27, 39, 40, 41, 49, 52, 53]

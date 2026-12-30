@@ -55,6 +55,23 @@ QJsonArray definitions(bool mcp)
     add("pkg_pack", "Pack a workspace into a new PKG.", {{"input", file}, {"output", file}}, {"input", "output"});
     const QJsonObject dimension{{"type", "integer"}, {"minimum", 16}, {"maximum", 8192}};
     const QJsonObject color{{"type", "string"}, {"pattern", "^#[0-9a-fA-F]{6}$"}};
+    add("recovery_configure","Use a private subfolder inside an existing writable local directory for this session. "
+        "Autosave every 5 to 3600 seconds while dirty. Use 0 for manual checkpoints only.",
+        {{"directory",file},{"intervalSeconds",QJsonObject{{"type","integer"},{"minimum",0},{"maximum",3600}}}},
+        {"directory","intervalSeconds"});
+    add("recovery_status","Read the autosave setting, pending edits, background progress, last key and errors.");
+    add("recovery_save","Commit a durable manual checkpoint. Preserves unsaved assets and the current undo position.");
+    add("recovery_list","List this directory's recovery points. Other active sessions cannot be restored or removed.");
+    add("recovery_check","Verify document and asset checksums and inspect resource dependencies without changing the open document.",
+        {{"key",file},{"root",file}},{"key"});
+    add("recovery_restore","Open a verified independent dirty copy, without overwriting the source or starting a player.",
+        {{"key",file},{"discard",boolean}},{"key"});
+    add("recovery_remove","Remove the selected recovery point and any unshared assets. Requires confirm=true.",
+        {{"key",file},{"confirm",boolean}},{"key","confirm"});
+    add("recent_list","List recent projects in the configured local store, subject to current input permissions.");
+    add("recent_open","Open one project by recent key. Rechecks current access and preserves unsaved changes unless discarded.",
+        {{"key",file},{"discard",boolean}},{"key"});
+    add("recent_forget","Forget the selected recent entry. Never deletes the project.",{{"key",file}},{"key"});
     add("scene_new", "Create a blank scene with a title, pixel dimensions and #RRGGBB background. "
                      "Explicit discard is required to replace an unsaved document.",
         {{"title", file}, {"width", dimension}, {"height", dimension}, {"background", color}, {"discard", boolean}},
@@ -650,10 +667,38 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         throw Error("Unknown tool: " + name);
     validate(schema, args);
     if (m_surface && name != "native_stop") pump();
+    if (m_recovery.configured()) m_recovery.poll();
 
     const auto input = [&] { return path(args.value("input").toString()); };
     const auto output = [&] { return path(args.value("output").toString(), true); };
     const bool discard = args.value("discard").toBool();
+    const auto key=args.value("key").toString();
+    if (name=="recovery_configure") {
+        // Validate the output parent, even when a read-only source root
+        // happens to contain a state directory created by a different tool.
+        const auto local=args.value("directory").toString();
+        const auto state=path(QDir(local).filePath(".wpe-local-v1"),true);
+        m_recovery.configure(QFileInfo(state).absolutePath(),args.value("intervalSeconds").toInt());
+        return m_recovery.status();
+    }
+    if (name=="recovery_status") return m_recovery.status();
+    if (name=="recovery_list") return {{"checkpoints",m_recovery.list()}};
+    if (name=="recovery_save") {
+        if (m_mask) throw Error("Apply or cancel the mask draft first");
+        return m_recovery.save();
+    }
+    if (name=="recovery_check")
+        return m_recovery.verify(key,args.contains("root") ? path(args.value("root").toString()) : QString());
+    if (name=="recovery_remove") {
+        if (!args.value("confirm").toBool()) throw Error("Confirm removal of this checkpoint");
+        m_recovery.remove(key);
+        return {{"removed",true}};
+    }
+    if (name=="recent_list") return {{"projects",m_recovery.recent()}};
+    if (name=="recent_forget") {
+        m_recovery.forget(key);
+        return {{"forgotten",true}};
+    }
     if (name=="script_watchpoints") return scene::script::watchpoints(args.value("source").toString());
     if (name=="script_check") return scene::script::check(args.value("source").toString(),args.value("tokens").toBool());
     if (name=="script_find") return scene::script::find(args.value("source").toString(),args.value("query").toString(),
@@ -730,7 +775,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         return {{"components",scene::componentList(path(args.value("root").toString()))}};
     if (name == "effect_list")
         return {{"effects", scene::effectTemplates(path(args.value("root").toString()))}};
-    if (name == "scene_close" || name == "scene_open" || name == "scene_new") {
+    if (name == "scene_close" || name == "scene_open" || name == "scene_new" ||
+        name=="recovery_restore" || name=="recent_open") {
         if (m_mask && !discard) throw Error("Apply or cancel the mask draft first");
         if (m_doc && m_doc->dirty() && !discard)
             throw Error("Unsaved changes. Save first or explicitly discard.");
@@ -739,20 +785,23 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             clearPickingLayout();
             m_renderer.reset();
             m_mask.reset();
+            m_recovery.finish(true);
             m_doc.reset();
             m_selected.reset();
             return {{"closed", true}};
         }
-        QString filename;
+        QString filename,source;
         QJsonObject conversion;
         std::unique_ptr<scene::Document> document;
         if (name == "scene_new") {
             filename = args.value("title").toString().trimmed();
             document = std::make_unique<scene::Document>(args.value("title").toString(),
                 args.value("width").toInt(), args.value("height").toInt(), args.value("background").toString());
+        } else if (name=="recovery_restore") {
+            document=m_recovery.restore(key,&filename);
         } else {
             const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
-            const auto source = input();
+            source=name=="recent_open" ? m_recovery.recentPath(key) : input();
             filename = QFileInfo(source).fileName();
             auto opened=openEditable(source,project);
             document=std::move(opened.document);
@@ -761,6 +810,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         }
         auto renderer = std::make_unique<Renderer>(*document);
         stopNative();
+        if (name=="recovery_restore") m_recovery.finish(); // keep the selected copy until explicitly removed
+        m_recovery.attach(*document,filename,source);
         m_filename = filename;
         clearPickingLayout();
         m_renderer = std::move(renderer);
@@ -800,6 +851,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                                                  args.value("title").toString(), args.value("preview").toBool(true));
         result.insert("output", args.value("output"));
         if (args.value("markSaved").toBool()) m_doc->markProjectSaved();
+        m_recovery.noteSaved(QDir(output()).filePath("project.json"));
         return result;
     }
     if (name=="timeline_edit") {
@@ -1266,7 +1318,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name == "scene_get") return {{"value", m_doc->get(id, pointer)}};
     if (name == "scene_set") m_doc->set(id, pointer, args.value("value"));
     if (name == "scene_bind") m_doc->bind(id, pointer, args.value("user"));
-    if (name == "scene_save") m_doc->save(output());
+    if (name == "scene_save") {
+        const auto file=output();
+        m_doc->save(file);
+        m_recovery.noteSaved(file);
+    }
     return m_doc->status();
 }
 } // namespace wpe
