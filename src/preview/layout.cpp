@@ -198,6 +198,13 @@ const Layer &Layout::at(qint64 id) const
     return layers.at(index.value(id));
 }
 
+// Pure black in an unprocessed Screen image leaves the background unchanged
+// even when the atlas has no transparent pixels. Keep its bounds selectable.
+static bool screenBlackPasses(const Layer &layer)
+{
+    return layer.blendMode()==7 && !layer.isText() && layer.object.value("effects").toArray().isEmpty();
+}
+
 void Layout::cacheImage(qint64 id, const QImage &image)
 {
     auto &l = layers[index.value(id)];
@@ -209,13 +216,18 @@ void Layout::cacheImage(qint64 id, const QImage &image)
         ? image.scaled(edge, edge, Qt::KeepAspectRatio, Qt::FastTransformation) : image;
     const qsizetype count = qsizetype(image.width()) * image.height();
     const auto bytes = (count + 7) / 8;
+    maskBytes-=l.mask.size();
+    l.mask.clear();
     if (bytes + maskBytes <= 32 * 1024 * 1024 && l.proxy.size() != image.size()) {
         l.mask = QByteArray(bytes, 0);
         maskBytes += bytes;
         auto *bits = reinterpret_cast<uchar *>(l.mask.data());
         const auto *pixels = image.constBits();
-        for (qsizetype i = 0; i < count; ++i)
-            if (pixels[i * 4 + 3]) bits[i >> 3] |= 1 << (i & 7);
+        const bool screen=screenBlackPasses(l);
+        for (qsizetype i = 0; i < count; ++i) {
+            const auto *p=pixels+i*4;
+            if (p[3] && (!screen || p[0] || p[1] || p[2])) bits[i >> 3] |= 1 << (i & 7);
+        }
     }
     l.nativeSize = image.size();
 }
@@ -233,8 +245,9 @@ bool Layer::hit(QPointF point) const
         const auto i = qMin(h - 1, int(v * h)) * w + qMin(w - 1, int(u * w));
         return mask.at(i >> 3) & (1 << (i & 7));
     }
-    return qAlpha(proxy.pixel(qMin(proxy.width() - 1, int(u * proxy.width())),
-                              qMin(proxy.height() - 1, int(v * proxy.height())))) != 0;
+    const auto pixel=proxy.pixel(qMin(proxy.width() - 1, int(u * proxy.width())),
+                                 qMin(proxy.height() - 1, int(v * proxy.height())));
+    return qAlpha(pixel) && (qRed(pixel) || qGreen(pixel) || qBlue(pixel) || !screenBlackPasses(*this));
 }
 
 scene::ObjectId Layout::pick(QPointF point) const

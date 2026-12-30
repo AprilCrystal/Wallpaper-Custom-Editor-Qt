@@ -90,6 +90,97 @@ def play(api):
         api("native_stop")
 
 
+def pointer_assets(sample):
+    """Only the reviewed layer and its three local dependencies may enter the isolated scene."""
+    from probe_structure import index, take
+    layer=next(o for o in read_scene(sample)[0]["objects"] if o["id"]==133)
+    encoded=json.dumps(layer,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()
+    require(sha256(encoded).hexdigest()=="c924e56b374501521b07903e0e4e3cc0f9381098966d96fe02d0ce53fd7d9bb1",
+            "S24 pointer definition changed")
+    assets={}
+    with sample.open("rb") as f:
+        _,base,table=index(f,sample.stat().st_size)
+        def resource(name,digest):
+            off,size=table[name]
+            f.seek(base+off)
+            data=take(f,size)
+            require(sha256(data).hexdigest()==digest,"S24 pointer asset changed")
+            assets[name]=data
+            return data
+        model=json.loads(resource(layer["image"],"96452a2030e3b593f57f1dd21d1a64f632168a14f0a76affca314c5a3e42cbbf"))
+        mat=json.loads(resource(model["material"],"2c829e07956c3dc8f91f9b791f6e35e1f8b07498c1b4357ced1c50c44bf11f9f"))
+        tex="materials/"+mat["passes"][0]["textures"][0]+".tex"
+        resource(tex,"dafbf2da9fbfab336acb0b72f64def6c60b331509096a37f0a6ac9a3b4764463")
+    return layer,assets,tex
+
+
+def pointer_proxy(api,sample):
+    _,_,entry=pointer_assets(sample)
+    hashes=[]
+    for frame in (0,49,99):
+        options=dict(frame=frame,maxEdge=0)
+        image=api("layer_preview",id=133,**options,output=f"pointer-{frame}.png")
+        tex=api("tex_preview",entry=entry,**options,metadataOnly=True)
+        require(image["rgbaSha256"]==tex["rgbaSha256"],"layer and TEX disagree")
+        hashes.append(image["rgbaSha256"])
+    require(len(set(hashes))>1,"unexpected static atlas")
+    state=api("canvas_state",id=133)
+    require(state["blendMode"]==7 and state["effectiveVisible"],"wrong visibility or blend mode")
+    a,b,_,d=state["corners"]
+    with Image.open(api.cli_root/"pointer-0.png") as image:
+        pixels=image.convert("RGBA")
+    require(pixels.getchannel("A").getextrema()==(255,255),"changed pointer alpha")
+    counts=Counter()
+    for j in range(9):
+        for i in range(9):
+            col,row=int((i+.5)*pixels.width/9),int((j+.5)*pixels.height/9)
+            u,v=(col+.5)/pixels.width,(row+.5)/pixels.height
+            x,y=(p+u*(q-p)+v*(r-p) for p,q,r in zip(a,b,d))
+            hits=api("canvas_hits",x=x,y=y)["candidates"]
+            hit=next(h for h in hits if h["id"]==133)
+            visible=any(pixels.getpixel((col,row))[:3])
+            require(hit["boundsOnly"]!=visible,"pointer Screen coverage disagrees")
+            counts["pointer.color" if visible else "pointer.black"]+=1
+    require(len(counts)==2,"insufficient pointer probe coverage")
+    counts["pointer.atlasFrames"]=len(hashes)
+    return counts
+
+
+def pointer_runtime(api,sample):
+    from verify_watch import checked, values
+    layer,assets,_=pointer_assets(sample)
+    api("scene_new",title="Isolated pointer",width=3840,height=2160,background="#000000",discard=True)
+    api("project_export",output="pointer",format="loose",preview=False)
+    base=api.root/"pointer"
+    def read(name):
+        return json.loads((base/name).read_bytes())
+    doc,meta,manifest=map(read,("scene.json","project.json","wpe-package.json"))
+    doc["objects"]=[layer]
+    meta["general"]["properties"][layer["visible"]["user"]]=dict(type="bool",value=True,text="Pointer",order=0)
+    for name,data in assets.items():
+        dest=(base/name).resolve()
+        require(dest.is_relative_to(base) and not dest.exists(),"unsafe pointer dependency")
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_bytes(data)
+        manifest["entries"].append(name)
+    for name,item in (("scene",doc),("project",meta),("wpe-package",manifest)):
+        (base/(name+".json")).write_text(json.dumps(item),encoding="utf-8")
+    api("scene_open",input="pointer",discard=True)
+    # No injected input. Do not log coordinates or persist the instrumented copy.
+    result=checked(api,id=133,path="/origin",mode="return",samples=6,intervalMs=40,
+                   expressions=["$return","input.cursorWorldPosition"])
+    require(result["state"]=="observed","S24 pointer not observed")
+    deltas=[]
+    for s in result["samples"]:
+        v=values(s)
+        pos,world=v["$return"],v["input.cursorWorldPosition"]
+        require(isinstance(pos,list) and isinstance(world,list) and min(len(pos),len(world))>=2,
+                "invalid pointer observations")
+        deltas.extend(abs(pos[i]-world[i]) for i in range(2))
+    require(max(deltas)<.01,"script output does not follow the native input")
+    return dict(case="S24-pointer",observations=len(result["samples"]),maxCoordinateError=max(deltas))
+
+
 def offline(args,work,stack):
     api=Pair(stack,args.exe.resolve(strict=True),work,args.source.resolve(strict=True),args.assets.resolve(strict=True))
     root=str(args.assets.resolve())
@@ -113,6 +204,7 @@ def offline(args,work,stack):
             require({v.get("user") for v in view["unresolvedBindings"] if v["id"]==5236}>={"x9","y9"},
                     "missing controls must not become default positions")
         if i==24:
+            totals.update(pointer_proxy(api,path))
             require(4995 in view["resolvedOrigins"] and 267 in view["resolvedOrigins"],"unresolved parent")
             require("off-canvas" not in result["issueSummary"]["info"],"unexpected off-canvas")
             require(result["fontSources"]==dict(package=5,engine=3),"font resolution")
@@ -237,7 +329,11 @@ def main():
             results.append(row)
         controlled=driven_camera(api,source,script)
         print(controlled,flush=True)
+        require(controlled["agreesWithUnbound"],"driven path marker mismatch")
         results.append(controlled)
+        pointer=pointer_runtime(api,sample)
+        results.append(pointer)
+        print(pointer,flush=True)
     report.write_text(json.dumps(results,indent=2)+"\n",encoding="utf-8")
 
 

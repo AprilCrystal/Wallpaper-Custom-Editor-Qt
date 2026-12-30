@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview/layout.h"
+#include "preview/blend.h"
 #include "preview/posematch.h"
 #include <QPainter>
 #include <QTest>
@@ -154,6 +155,41 @@ private slots:
         QVERIFY(QLineF(hits.primary.offset,QPointF(282,0)).length()<=2);
         for (const auto &p : QPolygonF(scene.at(1).rect))
             QVERIFY(QLineF((scene.at(1).imageMatrix()*hits.primary.correction).map(p),pose.map(p)).length()<3);
+    }
+
+    void screenPointer()
+    {
+        for (int width : {120,1920}) {
+            auto scene=sample(false);
+            auto &layer=scene.layers.first();
+            layer.object.insert("colorBlendMode",7);
+            layer.pose.opacity=.82;
+            scene.background=qRgb(36,72,95);
+            scene.update();
+            QImage atlas(width,88,QImage::Format_RGBA8888);
+            atlas.fill(Qt::black);
+            QPainter ink(&atlas);
+            ink.fillRect(width/2,0,width/2,88,QColor(255,240,20));
+            ink.end();
+            scene.cacheImage(1,atlas);
+            QCOMPARE(layer.mask.isEmpty(),width==120);
+            const QPoint dark(134,180),light(194,180);
+            const auto holes=scene.hits(dark);
+            QVERIFY(!holes.primary.id && holes.candidates.size()==1);
+            QVERIFY(holes.choose(1).boundsOnly);
+            QCOMPARE(scene.hits(light).primary.id,scene::ObjectId{1});
+            QImage drag(scene.size,QImage::Format_ARGB32_Premultiplied);
+            drag.fill(Qt::transparent);
+            QPainter painter(&drag);
+            QVERIFY(composite::drag(painter,scene,drag.rect()));
+            painter.end();
+            QCOMPARE(drag.pixel(dark),scene.background);
+            QVERIFY(qRed(drag.pixel(light))>200);
+            // The same source under Normal must still capture black pixels.
+            layer.object.insert("colorBlendMode",0);
+            scene.cacheImage(1,atlas);
+            QVERIFY(layer.hit(dark));
+        }
     }
 
     void noEvidence()

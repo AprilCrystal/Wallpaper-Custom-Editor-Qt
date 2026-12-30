@@ -12,7 +12,8 @@ from time import monotonic,sleep
 
 from verify_live import Session,require
 from verify_projection import measure
-from verify_component_pixels import capture
+from verify_component_pixels import capture, ready
+from verify_interaction import aligned
 
 
 def points(start,end):
@@ -216,6 +217,26 @@ def build(api,scenario,author):
     return sha256((api.root/"packed/scene.pkg").read_bytes()).hexdigest()
 
 
+def live_edit(api):
+    """Check both the committed path and the two history positions on real frames."""
+    result={}
+    for action in ("edit","undo","redo"):
+        if action=="edit":
+            steps=[dict(op="key",index=0,frame=f,x=0,y=0,zoom=1) for f in (0,120)]
+            require(api("camera_path_edit",id=3,steps=steps)["changed"],"no camera edit")
+        else:
+            api("scene_"+action)
+            if api("native_status")["stale"]:
+                api("native_refresh")
+        pair=measure(ready(api))
+        require(api("native_status")["viewport"]["mode"]=="edit","lost edit mode")
+        expected=([[152,204,36,36],[392,204,36,36]] if action=="undo"
+                  else [[240,180,24,24],[400,180,24,24]])
+        require(pair==expected,f"wrong {action} projection {pair}")
+        result[action]=pair
+    return result
+
+
 def run(args):
     ctypes.windll.kernel32.SetErrorMode(0x8003)
     os.environ["WPE_TEST_UNATTENDED"]="1"
@@ -229,7 +250,11 @@ def run(args):
             return result
         frames=[]
         try:
-            api("native_start",width=640,height=360)
+            interactive=args.author and args.scenario=="fixed"
+            api("native_start",width=640,height=360,interactive=interactive)
+            if interactive:
+                aligned(api,1)
+                api("native_mode",mode="edit")
             start=monotonic()
             while monotonic()-start<7:
                 if (args.scenario=="fixed" and len(frames)>=12) or (len(frames)>12 and monotonic()-start>=5.2):
@@ -238,6 +263,9 @@ def run(args):
                 if len(m)==2:
                     frames.append(m)
                 sleep(.035)
+            if interactive:
+                result["live"]=live_edit(api)
+                print("Live camera edits",result["live"],flush=True)
         finally:
             api("native_stop")
         result["summary"]=review(frames,args.scenario)
