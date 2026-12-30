@@ -6,6 +6,8 @@
 #include "assetdialog.h"
 #include "fontdialog.h"
 #include "projectiondialog.h"
+#include "camerapathdialog.h"
+#include "scene/camerapath.h"
 #include "layerdialog.h"
 #include "propertydialog.h"
 #include "propertydesign.h"
@@ -939,6 +941,31 @@ void Window::menus()
         });
     });
     projectionAction->setObjectName("sceneProjection");
+    cameraPathsAction=view->addAction(tr("相机路径…"),QKeySequence("Ctrl+Shift+F10"),this,[this] {
+        scene::ObjectId camera,last;
+        for (const auto &layer : canvas->sceneLayout().layers) {
+            if (!layer.object.contains("camera")) continue;
+            last=layer.id;
+            if (layer.visible) camera=layer.id;
+            if (selected==layer.id) {camera=selected;break;}
+        }
+        if (!camera) camera=last;
+        const auto root=assetRoot;
+        const quint64 ticket=serial;
+        status->setText(tr("正在读取相机路径…"));
+        runJob([camera,root](scene::Document &doc){return scene::camera::open(doc,camera,root);},
+               [this,camera,root,ticket](const QJsonObject &draft){
+            if (ticket!=serial) return;
+            status->setText(tr("已读取相机路径"));
+            const auto steps=editCameraPaths(this,draft);
+            if (steps.isEmpty() || ticket!=serial) return;
+            change([camera,root,steps,stamp=draft.value("expected").toString()](scene::Document &doc){
+                scene::camera::edit(doc,camera,root,steps,stamp);
+            });
+        });
+    });
+    cameraPathsAction->setObjectName("cameraPathsAction");
+    cameraPathsAction->setToolTip(tr("编辑所选相机的路径，未选择时使用最后一个可见相机"));
     replaceAction=assets->addAction(tr("替换选中图层的素材…"),QKeySequence("Ctrl+Shift+R"),this,[this] {
         const auto file=QFileDialog::getOpenFileName(this,tr("替换素材，保留图层变换和效果"),{},
             tr("图片与视频 (*.png *.jpg *.jpeg *.bmp *.mp4 project.json);;图片 (*.png *.jpg *.jpeg *.bmp);;视频 (*.mp4 project.json)"));
@@ -2037,6 +2064,7 @@ void Window::updateActions()
     bindingAction->setEnabled(writable);
     scriptAction->setEnabled(canAdd && !canvas->sceneLayout().layers.isEmpty());
     timelineAction->setEnabled(scriptAction->isEnabled());
+    cameraPathsAction->setEnabled(canAdd);
     audioAction->setEnabled(canAdd);
     rigAction->setEnabled(canAdd);
     newRigAction->setEnabled(canAdd && writable && !image.isEmpty() &&

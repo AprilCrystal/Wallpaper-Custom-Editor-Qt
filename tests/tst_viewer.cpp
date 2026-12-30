@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
 #include "scene/typography.h"
+#include "scene/camerapath.h"
+#include <QSlider>
 #include "gui/wallpaperdialog.h"
 #include "gui/webpane.h"
 #include "project/wallpaper.h"
@@ -3633,6 +3635,151 @@ export function update(value) {
         const auto plain=measure().value("width").toInt();
         text["text"]="WPE  ";
         QVERIFY(measure().value("width").toInt()>plain);
+    }
+
+    void cameraPaths_data() { nativePreview_data(); extraWallpaperThemes(); }
+    void cameraPaths()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        scene::Document doc("观景台",1280,720,"#132944");
+        using O=QJsonObject;
+        const QJsonArray setup{
+            O{{"op","create"},{"name","远景停留"},{"length",60}},
+            O{{"op","create"},{"name","向右推进"},{"length",180}},
+            O{{"op","create"},{"name","回到起点"},{"length",90}},
+            O{{"op","queue"},{"queue","sequential"}},
+            O{{"op","key"},{"index",1},{"frame",0},{"x",-120},{"y",10},{"zoom",1.}},
+            O{{"op","key"},{"index",1},{"frame",30},{"x",-96},{"y",16},{"zoom",1.05}},
+            O{{"op","key"},{"index",1},{"frame",75},{"x",-48},{"y",24},{"zoom",1.15},{"interpolation","smooth"}},
+            O{{"op","key"},{"index",1},{"frame",120},{"x",24},{"y",30},{"zoom",1.25}},
+            O{{"op","key"},{"index",1},{"frame",150},{"x",72},{"y",32},{"zoom",1.3}},
+            O{{"op","key"},{"index",1},{"frame",180},{"x",96},{"y",32},{"zoom",1.3}}
+        };
+        const auto snap=scene::camera::edit(doc,{},{},setup);
+        const auto owner=snap.value("id").toInteger();
+        doc.exportProject(dir.filePath("camera"),"packed","观景台");
+        gui::Window w(layout,theme);
+        w.resize(1160,710);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.show();
+        w.open(dir.filePath("camera/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *action=w.findChild<QAction *>("cameraPathsAction");
+        QVERIFY(action && action->isEnabled());
+        QCOMPARE(action->shortcut(),QKeySequence("Ctrl+Shift+F10"));
+        int pass=0;
+        QTimer watch;
+        connect(&watch,&QTimer::timeout,&w,[&]{
+            auto *dlg=w.findChild<QDialog *>("cameraPaths");
+            if (!dlg || !dlg->isVisible()) return;
+            watch.stop();
+            bool done=false;
+            auto guard=qScopeGuard([&]{if (!done) dlg->reject();});
+            auto *list=dlg->findChild<QTreeWidget *>("pathList");
+            auto *keys=dlg->findChild<QTreeWidget *>("pathKeys");
+            auto *frame=dlg->findChild<QSpinBox *>("pathFrame");
+            auto *x=dlg->findChild<QDoubleSpinBox *>("pathValue_x");
+            auto *queue=dlg->findChild<QComboBox *>("pathQueue");
+            auto *name=dlg->findChild<QLineEdit *>("pathName");
+            auto *on=dlg->findChild<QCheckBox *>("pathVisible");
+            auto *duration=dlg->findChild<QSpinBox *>("pathLength");
+            auto *seek=dlg->findChild<QSlider *>("pathSlider");
+            auto button=[&](const QString &id){return dlg->findChild<QPushButton *>("path"+id);};
+            for (auto label : {"Undo","Redo","Insert","MoveKey","RemoveKey","Apply","Duplicate","Add",
+                               "Up","Down","Remove"}) QVERIFY(button(label));
+            QVERIFY(list && keys && frame && x && queue && name && on && duration && seek);
+            QCOMPARE(list->topLevelItemCount(),3);
+            QCOMPARE(queue->currentData().toString(),"sequential");
+            QVERIFY(!button("Apply")->isEnabled());
+            list->setCurrentItem(list->topLevelItem(1));
+            QCOMPARE(keys->topLevelItemCount(),6);
+            QCOMPARE(name->text(),"向右推进");
+            keys->setCurrentItem(keys->topLevelItem(2));
+            QCOMPARE(frame->value(),75);
+            QCOMPARE(x->value(),-48.);
+            if (!pass) {
+                keys->setFocus();
+                QTest::qWait(60);
+                capture(*dlg,"paths-"+layout+"-"+theme);
+                dlg->resize(734,453);
+                QTest::qWait(25);
+                QVERIFY(keys->height()>=78);
+                QVERIFY(dlg->rect().contains(button("Apply")->mapTo(dlg,button("Apply")->rect().center())));
+                button("Duplicate")->click();
+                QCOMPARE(list->topLevelItemCount(),4);
+                button("Up")->click();
+                QCOMPARE(list->currentItem(),list->topLevelItem(1));
+                button("Down")->click();
+                QCOMPARE(list->currentItem(),list->topLevelItem(2));
+                on->setChecked(false);
+                QVERIFY(list->currentItem()->text(0).contains("停用"));
+                queue->setCurrentIndex(1);
+                button("Remove")->click();
+                button("Add")->click();
+                QCOMPARE(list->topLevelItemCount(),4);
+                QVERIFY(button("Apply")->isEnabled());
+                done=true;
+                ++pass;
+                dlg->reject();
+                return;
+            }
+            seek->setValue(90);
+            QCOMPARE(frame->value(),90);
+            QVERIFY(x->value()>-48. && x->value()<24.);
+            QVERIFY(button("MoveKey")->isEnabled());
+            button("MoveKey")->click();
+            QCOMPARE(keys->currentItem()->text(0),"90");
+            QCOMPARE(x->value(),-48.);
+            frame->setValue(120);
+            button("MoveKey")->click();
+            QCOMPARE(keys->topLevelItemCount(),6);
+            QVERIFY(dlg->findChild<QLabel *>("pathStatus")->text().contains("未应用"));
+            frame->setValue(95);
+            x->setValue(-45.5);
+            QCOMPARE(keys->topLevelItemCount(),7);
+            QCOMPARE(keys->currentItem()->text(2),"—");
+            button("Insert")->click();
+            QVERIFY(!button("Insert")->isEnabled());
+            QVERIFY(keys->currentItem()->text(2)!="—");
+            button("RemoveKey")->click();
+            QCOMPARE(keys->topLevelItemCount(),6);
+            button("Undo")->click();
+            QCOMPARE(keys->topLevelItemCount(),7);
+            button("Redo")->click();
+            QCOMPARE(keys->topLevelItemCount(),6);
+            duration->setValue(90);
+            QCOMPARE(keys->topLevelItem(2)->text(0),"45");
+            QCOMPARE(seek->maximum(),90);
+            QVERIFY(button("Apply")->isEnabled());
+            done=true;
+            ++pass;
+            button("Apply")->click();
+        });
+        for (int i=1;i<=2;++i) {
+            watch.start(20);
+            action->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(pass==i && !w.busy(),10000);
+            QTRY_COMPARE(w.isWindowModified(),i==2);
+        }
+        w.findChild<QAction *>("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy() && !w.isWindowModified(),10000);
+        w.findChild<QAction *>("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy() && w.isWindowModified(),10000);
+        const auto path=dir.filePath("camera-check.pkg");
+        w.savePackage(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy() && QFileInfo::exists(path),10000);
+        scene::Document reload(path);
+        const auto current=scene::camera::open(reload,owner);
+        QCOMPARE(current["count"].toInt(),3);
+        QCOMPARE(scene::camera::sample(current,1,45)["x"].toDouble(),-48.);
+        QCOMPARE(scene::camera::sample(current,1,90)["seconds"].toDouble(),3.);
     }
 
     void fontReview_data() { nativePreview_data(); }
