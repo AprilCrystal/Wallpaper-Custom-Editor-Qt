@@ -16,6 +16,7 @@
 #include "rigdialog.h"
 #include "rigbuilder.h"
 #include "recoverydialog.h"
+#include "wallpaperdialog.h"
 #include "scene/recovery.h"
 #include <QStandardPaths>
 #include <QRegularExpression>
@@ -632,6 +633,12 @@ void Window::menus()
     operation("down",tr("下移一层"),"Ctrl+[");
     operation("back",tr("置于底层"),"Ctrl+Shift+[");
     link(file, tr("打开项目或场景包…"), openButton, QKeySequence::Open);
+    wallpaperAction=file->addAction(tr("编辑视频工程…"),QKeySequence("Ctrl+Shift+V"),this,[this] {
+        openWallpaper(QFileDialog::getOpenFileName(this,tr("编辑视频工程"),{},
+            tr("视频工程 (project.json *.mp4)")));
+    });
+    wallpaperAction->setObjectName("editVideoWallpaper");
+    wallpaperAction->setToolTip(tr("独立编辑视频壁纸。如需叠加图层，请用导入视频。"));
     recoveryAction=file->addAction(tr("最近项目与恢复…"),QKeySequence("Ctrl+Shift+O"),this,&Window::manageRecovery);
     recoveryAction->setObjectName("projectHistory");
     recoveryAction->setEnabled(false);
@@ -1956,6 +1963,7 @@ void Window::updateActions()
     recoveryNotice->setEnabled(!m_busy && !nativeMode);
     importAction->setEnabled(ready && !editor->hasDraft());
     videoAction->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
+    wallpaperAction->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
     const auto *layer = canvas->selection();
 
     const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
@@ -2299,6 +2307,16 @@ void Window::importPicture(const QString &path)
     if (!importAction->isEnabled() || path.isEmpty()) return;
     change([path](scene::Document &doc) { scene::importImage(doc, path); });
     status->setText(tr("正在导入图片…"));
+}
+
+void Window::openWallpaper(const QString &path)
+{
+    if (path.isEmpty() || !wallpaperAction->isEnabled() || findChild<QDialog *>("wallpaperEditor")) return;
+    auto *window=new WallpaperDialog(this,path,[this] {
+        if (!QFileInfo::exists(playerPath) && !choosePlayer()) return QString();
+        return playerPath;
+    });
+    window->open();
 }
 
 void Window::importVideo(const QString &path)

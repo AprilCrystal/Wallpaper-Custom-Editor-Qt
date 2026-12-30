@@ -35,6 +35,7 @@ public:
     void enableRecovery(const QString &base={},int seconds=120);
     void importPicture(const QString &path);
     void importVideo(const QString &path);
+    void openWallpaper(const QString &path);
     void replaceMediaFile(const QString &path);
     bool busy() const { return m_busy; }
     const QImage &image() const { return nativeMode ? liveFrame.pixels : m_preview.pixels; }
@@ -153,7 +154,7 @@ private:
     scene::ObjectId requestedStack;
     quint64 stackTicket=0;
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;
-    QAction *newAction, *importAction, *videoAction, *effectAction, *programAction, *newProgramAction;
+    QAction *wallpaperAction, *newAction, *importAction, *videoAction, *effectAction, *programAction, *newProgramAction;
     QString assetRoot;
     QAction *recoveryAction=nullptr,*checkpointAction=nullptr;
     QPushButton *recoveryNotice=nullptr;

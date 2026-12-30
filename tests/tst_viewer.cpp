@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "gui/wallpaperdialog.h"
+#include "project/wallpaper.h"
+#include "moviefixture.h"
 #include "gui/rigcanvas.h"
 #include "rigfixture.h"
 #include <QCryptographicHash>
@@ -947,6 +950,160 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void directVideo_data() { nativePreview_data(); }
+    void directVideo()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto original=fixture(dir);
+        const auto path=dir.filePath("海湾日落.mp4");
+        const auto cover=dir.filePath("岸线.png");
+        QVERIFY(moviefixture::write(path,2));
+        QVERIFY(moviefixture::draw(45).save(cover));
+        gui::Window window(layout,theme);
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(1260,732);
+        window.show();
+        window.open(original);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.busy(),15000);
+        const auto sceneImage=window.image();
+        QVERIFY(!sceneImage.isNull());
+        const auto action=window.findChild<QAction *>("editVideoWallpaper");
+        QVERIFY(action && action->isEnabled());
+        QCOMPARE(action->shortcut(),QKeySequence("Ctrl+Shift+V"));
+        QCOMPARE(window.findChild<QAction *>("importVideo")->shortcut(),QKeySequence("Ctrl+Alt+V"));
+        window.openWallpaper(path);
+        auto *d=dynamic_cast<gui::WallpaperDialog *>(window.findChild<QDialog *>("wallpaperEditor"));
+        QVERIFY(d);
+        auto btn=[d](const char *name){return d->findChild<QPushButton *>(name);};
+        auto spin=[d](const char *name){return d->findChild<QSpinBox *>(name);};
+        const auto frame=d->findChild<QWidget *>("movieFrame");
+        const auto live=d->findChild<QWidget *>("wallpaperNative");
+        const auto feedback=d->findChild<QLabel *>("wallpaperMessage");
+        QVERIFY(frame && live && feedback);
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),15000);
+        QVERIFY2(frame->property("hasFrame").toBool(),qPrintable(feedback->text()));
+        QCOMPARE(d->status()["title"],"海湾日落");
+        QCOMPARE(d->status()["video"].toObject()["audioTracks"],2);
+        const auto title=d->findChild<QLineEdit *>("wallpaperTitle");
+        QTest::keyClicks(title,"io");
+        QCOMPARE(spin("movieOut")->value(),4000);
+        title->setText("海湾日落 · 片段");
+        auto *desc=d->findChild<QPlainTextEdit *>("wallpaperDescription");
+        desc->setPlainText("日落穿过远山，水面渐渐暗下来。");
+        d->findChild<QPlainTextEdit *>("wallpaperTags")->setPlainText("风景\n海岸");
+        QVERIFY(!btn("wpPlay")->isEnabled() && !btn("wpSave")->isEnabled());
+        btn("wallpaperApply")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),6000);
+        QCOMPARE(d->status()["undoCount"],1);
+        d->changeCover(cover);
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),6000);
+        QCOMPARE(d->status()["preview"],"preview.png");
+        QVERIFY(!d->findChild<QLabel *>("wallpaperCover")->pixmap().isNull());
+        auto *position=spin("moviePosition");
+        auto *view=d->findChild<QComboBox *>("movieView");
+        auto *audio=d->findChild<QComboBox *>("movieAudio");
+        QCOMPARE(audio->count(),4);
+        QCOMPARE(position->maximum(),3999);
+        position->setValue(3000);
+        QTest::keyClick(position,Qt::Key_O);
+        position->setValue(3200);
+        btn("movieMarkIn")->click();
+        QVERIFY(!btn("movieTrim")->isEnabled());
+        QVERIFY(!btn("wpUndo")->isEnabled() && !title->isEnabled());
+        position->setValue(1000);
+        position->setFocus();
+        QTest::keyClick(position,Qt::Key_I);
+        QCOMPARE(spin("movieIn")->value(),1000);
+        QCOMPARE(spin("movieOut")->value(),3000);
+        audio->setCurrentIndex(audio->findData(-1));
+        QVERIFY(btn("movieTrim")->isEnabled());
+        position->setValue(1900);
+        QTest::qWait(190);
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),10000);
+        QVERIFY(frame->property("hasFrame").toBool());
+        const auto dimensions=d->size();
+        d->resize(820,452);
+        QCoreApplication::processEvents();
+        QVERIFY2(d->width()<=850 && d->height()<=500,qPrintable(QString("%1x%2").arg(d->width()).arg(d->height())));
+        QVERIFY(frame->width()>=300 && frame->height()>=126);
+        QVERIFY(btn("movieTrim")->mapTo(d,QPoint()).y()+btn("movieTrim")->height()<=d->height());
+        d->resize(dimensions);
+        capture(*d,"direct-video-"+layout+"-"+theme);
+        btn("movieTrim")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),25000);
+        QCOMPARE(d->status()["video"].toObject()["durationMs"],2000);
+        QCOMPARE(d->status()["video"].toObject()["audioTracks"],0);
+        QCOMPARE(view->currentIndex(),1);
+        QCOMPARE(position->maximum(),1999);
+        QCOMPARE(audio->currentData().toInt(),-1);
+        btn("wpUndo")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),8000);
+        QCOMPARE(d->status()["video"].toObject()["durationMs"],4000);
+        btn("wpRedo")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),8000);
+        QCOMPARE(d->status()["video"].toObject()["durationMs"],2000);
+        d->saveAs(dir.filePath("输出"));
+        QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),8000);
+        QVERIFY2(!d->status()["dirty"].toBool(),qPrintable(feedback->text()));
+        project::Wallpaper exported(dir.filePath("输出"));
+        QCOMPARE(exported.status()["video"],d->status()["video"]);
+        QCOMPARE(exported.status()["tags"].toArray().size(),2);
+        QCOMPARE(exported.cover().size(),QSize(320,180));
+        auto player=qEnvironmentVariable("WPE_TEST_PLAYER");
+        if (!player.isEmpty() && qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED")==1) {
+            // Only this generated silent clip. Check the sun's motion inside
+            // the cropped time interval, in the actual Qt widget pixels.
+            d->playTrusted(player);
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),30000);
+            QVERIFY2(d->playing(),qPrintable(feedback->text()));
+            QVERIFY(!btn("wpSave")->isEnabled());
+            QTRY_VERIFY_WITH_TIMEOUT(live->property("hasFrame").toBool(),15000);
+            int count=0;
+            double low=320,high=0;
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed()<3600) {
+                QTest::qWait(65);
+                QVERIFY(d->playing());
+                const auto image=live->grab().toImage();
+                QRect r(QPoint(),QSize(320,180).scaled(image.size(),Qt::KeepAspectRatio));
+                r.moveCenter(image.rect().center());
+                const auto scaled=image.copy(r).scaled(320,180,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+                int n=0;
+                double sum=0;
+                for (int y=40;y<80;++y)
+                    for (int x=0;x<320;++x) {
+                        auto pixel=scaled.pixel(x,y);
+                        if (qRed(pixel)>230 && qGreen(pixel)>215) {++n; sum+=x+.5;}
+                    }
+                if (!count && n==0) continue;
+                QVERIFY2(n>530 && n<820,qPrintable(QString::number(n)));
+                const auto center=sum/n;
+                low=qMin(center,low);
+                high=qMax(center,high);
+                ++count;
+            }
+            d->stop();
+            QTRY_VERIFY_WITH_TIMEOUT(!d->busy(),20000);
+            QVERIFY(!d->playing());
+            qInfo()<<"Video GUI"<<layout<<count<<"frames, x range"<<low<<high;
+            QVERIFY(count>=24 && low>=96 && low<=104 && high>=190 && high<=198);
+        }
+        d->close();
+        QTRY_VERIFY(!window.findChild<QDialog *>("wallpaperEditor"));
+        QCOMPARE(window.image(),sceneImage);
+        window.openWallpaper(cover);
+        QTRY_VERIFY(window.findChild<QDialog *>("wallpaperEditor"));
+        d=dynamic_cast<gui::WallpaperDialog *>(window.findChild<QDialog *>("wallpaperEditor"));
+        QTRY_VERIFY(!d->busy());
+        QVERIFY(d->status().isEmpty());
+        QVERIFY(!d->findChild<QPushButton *>("wpSave")->isEnabled());
+        d->close();
     }
 
     void recovery_data() { nativePreview_data(); }
