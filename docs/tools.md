@@ -1,6 +1,6 @@
-# WPE Tools 0.14.1 · CLI 和 MCP
+# WPE Tools 0.15.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **108 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **116 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -122,6 +122,34 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 | `run 文件` 或 `run -` | 从文件或标准输入读取调用数组，遇到错误中止。此前已经保存的文件不会回滚 |
 | `session` | 每行接收一个 `{"name":"scene_status","arguments":{}}` 形式的请求，返回带 `result` 或 `error` 的 JSON。出错仍可继续 |
 | `mcp` | 启动 stdio 服务，标准输出仅发送 JSON-RPC，断开即结束会话 |
+
+## 属性时间轴
+
+| 工具 | 参数 | 操作 |
+| --- | --- | --- |
+| `timeline_list` | id? | 按场景或图层列出轨道，统计通道与关键帧，保留组合关系 |
+| `timeline_targets` | id | 列出支持的路径、类型、脚本及绑定状态、锁定状态 |
+| `timeline_get` | id, path, steps? | 原始动画、基础值、可编辑状态。提供 steps 可预检草稿 |
+| `timeline_sample` | id, path, frame, steps? | 读取辅助曲线原始通道和加上相对基础值后的结果。支持子帧，不运行脚本 |
+| `timeline_edit` | steps | 原子编辑，1–4096 个命令，整批撤销和重做。活动画面须另行刷新 |
+| `timeline_seek` | id, path, frame, trusted, player（仅 CLI）, steps?, keepOpen?, stabilize?, output?, metadataOnly? | 在临时副本定位所选原生动画组，返回同帧 PNG 与元数据。必须 trusted=true，MCP 启动时须指定 --player。keepOpen=true 时用 native_stop 结束 |
+
+每条命令都有图层 `id` 和属性的 JSON Pointer `path`。从 `timeline_targets` 读取路径，如 `/origin`、`/alpha` 或 `/effects/0/passes/0/constantshadervalues/multiply`。下列为同一会话中的工具请求。执行后得到一条两秒的往返动画。若你的图层编号不同，请在每处替换。
+
+```jsonl
+{"name":"scene_new","arguments":{"title":"Travel","width":640,"height":360,"background":"#131e2e"}}
+{"name":"solid_create","arguments":{"width":48,"height":24,"color":"#4cb8de"}}
+{"name":"timeline_edit","arguments":{"steps":[{"op":"create","id":1,"path":"/origin","name":"Move","fps":30,"length":60,"mode":"mirror"},{"op":"key","id":1,"path":"/origin","channel":0,"frame":0,"value":80,"interpolation":"smooth"},{"op":"key","id":1,"path":"/origin","channel":0,"frame":60,"value":560,"interpolation":"smooth"}]}}
+{"name":"timeline_sample","arguments":{"id":1,"path":"/origin","frame":30}}
+```
+
+- `create` 与 `options` 支持 length（帧数 1–1,000,000）、fps（1–240）、name、mode（loop、single、mirror）、wraploop、startpaused、relative。`options` 的 scaleKeys 可按新时长等比例取整。若不同键会合并，整批拒绝。切换相对模式会同步换算键值，保持相对存档基础值的曲线位置。
+- `key` 在 channel（从 0 开始）和整数 frame 处新增或修改一个键。新增须给出 value，使用存档单位，旋转以弧度表示。interpolation 有 linear、smooth、step、custom。阶跃写在到达的键上。自定义时指定 back 或 front，例如 `"back":{"x":-0.5,"y":-40,"enabled":true}`。入手柄 x 在 −1 至 0，出手柄在 0 至 1，单位是相邻时间间距的一半，y 是数值偏移。lockangle、locklength 控制手柄联动。未指定插值时保留现有手柄。
+- `move` 与 `copy` 需要带符号整数 offset 和 keys，例如 `"keys":[{"frame":12,"channel":0},{"frame":20,"channel":1}]`。`delete` 只需 keys。目标不得覆盖未选键，每个分量至少保留一个键。用 `remove` 删除整条属性动画。
+- `paste` 的 keys 数组每项包含目标 `channel` 和 `frame` 以及 `snapshot`。从 `timeline_get` 的 c0、c1 等数组中原样复制一个关键帧对象到 snapshot。可以在删掉源键之后粘贴，保留未知字段和手柄。
+- `link` 用 parent 指定同层主轨道路径，如 `/origin`。时长、帧率、循环方式和暂停状态须一致。在子轨道上调用 `unlink` 分离。组合关系会同步写回主、子设置。已有未知关系不会自动拆掉。
+- `timeline_seek` 默认精确请求输入的帧号。实测某些帧率下官方 `setFrame` 在整数位置可能返回下一帧的值。可显式选择 stabilize=true 给中间整数帧加 0.0001。查看 timeline.requestedFrame 和 timeline.commandFrame。仅定位这一组动画，不能暂停所有脚本或跳转视频。详见[实测与限制](timeline.md)。
+
 
 ## 编辑 SceneScript
 
