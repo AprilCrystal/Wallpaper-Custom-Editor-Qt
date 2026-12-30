@@ -693,7 +693,7 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `native_zoom` | factor?, x?, y? | 空对象恢复适应窗口。指定相对倍率 0.25 至 4，锚点为视口左上角起算的物理像素整数，x 和 y 须成对出现。返回实际倍率和裁剪范围 |
 | `native_click` | x?, y?, candidate?, toggle?, timeoutMs? | 编辑时传 x、y 选层，candidate 可指定当前命中列表中的 ID，toggle 为 true 时增减选择，返回图层状态或 `selected: false`。交互时读取最近一次真实左键点击 |
 | `native_drag` | dx?, dy?, timeoutMs? | 编辑时传 dx、dy 移动整组选中项并重载原生画面，返回窗口、视口和 `layer`。交互时读取最近一次真实拖拽 |
-| `native_pick` | x, y | 以场景像素试选，不改变选择。返回 source、dx、dy 和命中时的 id。frame 表示原生帧平移估计，project-defaults 表示工程投影，document 表示文档命中，none 表示无命中。candidates 保留遮挡备选，agreement 为有效采样中颜色接近的比例，limited 标记搜索预算用尽。等待视口对齐后使用 |
+| `native_pick` | x, y | 以场景像素试选，不改变选择。返回 source、dx、dy 和命中时的 id。frame 表示原生帧的平移或仿射估计，project-defaults 表示工程投影，document 表示文档命中，none 表示无命中。candidates 保留遮挡备选，agreement 为有效采样中颜色接近的比例，limited 标记搜索预算用尽。等待视口对齐后使用 |
 | `native_transform` | scaleX?, scaleY?, rotation? | 编辑模式中选中一个可编辑层后至少传一项。设定本地绝对倍率和角度，逆时针为正。重载后返回 layer、原生窗口及视口状态 |
 | `native_refresh` | 无 | 重新用当前文档建立原生快照，保留模式和视口。返回新窗口状态 |
 | `native_stop` | 无 | 关闭本会话的预览窗口并清理临时项目，成功时返回 `active: false`。可重复调用 |
@@ -727,6 +727,7 @@ CLI 的 `player` 必须是本地 `wallpaper64.exe` 或 `wallpaper32.exe` 的完�
 
 - `viewport.direct` 为 true 时，真实鼠标操作直接进入播放器。计数器 `clicks`、`drags` 和最近一次事件只涉及命中本会话原生窗口的左键，坐标为播放器窗口客户区物理像素。两个操作都不向系统注入输入。无参数或 `timeoutMs: 0` 读取最近一次事件。1 至 30000 整数毫秒等待下一次事件。返回 `observed`、`count`、`direct` 和 `event`，未观察到事件时最后一项为 null。交互模式拒绝坐标参数。窗口未激活时应先选择对应 Qt 窗口。
 - `viewport.wheel` 表示已注册画布滚轮或启用编辑模式。按住右键拖动来平移，滚轮上下平移，`Alt+滚轮` 左右平移，`Ctrl+滚轮` 锚定指针缩放。倍率 `zoom` 以适应画布为 1，受最长边 3072 和最小尺寸限制。默认锚点在可见内容中央。`client` 与 `visible` 分别是相对视口的原生内容矩形与可见交集。取帧和导出 PNG 使用原生客户区尺寸，不包含编辑轮廓。
+- `native_pick` 的顶层和各候选中，`dx`、`dy` 是图层锚点相对存档的位移。非平移变换另含 `matrix = [m11,m12,m21,m22,tx,ty]`，存档场景点 (x,y) 对应画面点 (m11 x + m21 y + tx, m12 x + m22 y + ty)。矩阵已含平移，不要再叠加锚点位移。`occluded` 记录匹配时排除的遮挡采样点数，零时省略。帧估计只对本次取样有效。
 - 编辑模式下，点击和位移均以原场景像素计，原点为左上角，向右、向下为正。可用 `canvas_select` 按 ID 选择。原生点选先比对脚本位置层的图像特征，无法确认时按静态布局和透明度遮罩命中。`native_click` 返回文档坐标，临时偏移见 `native_pick`。编辑模式拒绝 `timeoutMs`。每次移动记一个撤销步骤，重载后需等待新帧。若播放器重载失败，已提交的编辑可用 `scene_undo` 撤销。后台错误由 `native_status.interactionError` 报告。
 - 下面使用 CLI session 格式，先打开可信场景，播放器路径需替换为本机值。MCP 调用用相同的名称与参数，删除 `player`。示例假设中央有可选图层，未命中时先按 ID 选择。
 
