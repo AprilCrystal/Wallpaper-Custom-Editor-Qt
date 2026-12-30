@@ -440,12 +440,30 @@ def authoring_requests(work):
         "new_pass": request("compose_create",width=64,height=48),
         "pass_saved": request("scene_get",id=3),
         "back_to_fixture": request("scene_open", input="edited.pkg",discard=True),
+        "listed_controls": request("property_list"),
+        "reject_control_key": request("property_values",values={"foo":True}),
+        "reject_control_type": request("property_values",values={"switch":"false"}),
+        "edit_control": request("property_values",values={"switch":False}),
+        "reject_controls_pkg": request("scene_save",output="partial.pkg"),
+        "edited_defaults": request("scene_controls"),
+        "undo_control": request("scene_undo"),
+        "redo_control": request("scene_redo"),
+        "export_controls": request("project_export",output="with-properties",preview=False,markSaved=True),
+        "control_saved": request("scene_status"),
+        "control_reopened": request("scene_open",input="with-properties"),
+        "same_defaults": request("scene_controls"),
+        "restore_fixture": request("scene_open",input="edited.pkg"),
     }
 
 
 def check_authoring(results, png_hash):
     assert results["new_source"]["previousModel"] == results["old_source"]["value"]["image"]
     assert results["old_source"] == results["restored_source"]
+    assert results["listed_controls"]["live"]==1
+    assert results["edit_control"]["changed"] and results["edit_control"]["requiresProject"]
+    assert results["edited_defaults"]["controls"]["switch"]["value"] is False
+    assert not results["undo_control"]["dirty"] and results["redo_control"]["dirty"]
+    assert results["same_defaults"]==results["edited_defaults"] and not results["control_saved"]["dirty"]
     assert "missingAssets" in results["asset_checked"]
     assert "fonts" in results["font_options"]
     assert results["new_title"]["id"] == 1 and results["new_title"]["created"]
@@ -558,7 +576,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 91
+    assert len(advertised) == len(tools) == 93
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     cli = tools.pop("native_start")["inputSchema"]
@@ -575,7 +593,7 @@ def check_catalog(advertised, calls, server=None):
         assert (spec["minimum"], spec["maximum"], spec["default"]) == bounds
     if server is not None:
         remote = {t["name"]: t for t in server}
-        assert len(server) == len(remote) == 91
+        assert len(server) == len(remote) == 93
         assert not remote.pop("native_check")["inputSchema"]["properties"]
         mcp = remote.pop("native_start")["inputSchema"]
         assert remote == tools
@@ -600,7 +618,7 @@ def exercise(exe, root, mcp):
     (files / "model.json").write_text('{"material":"pass.json"}')
     (files / "pass.json").write_text('{"passes":[{"textures":["test"]}]}')
     (files / "scene.json").write_bytes(json.dumps(raw).encode())
-    (work / "project.json").write_text('{"general":{"properties":{"switch":{"type":"bool"}}}}')
+    (work / "project.json").write_text('{"general":{"properties":{"switch":{"type":"bool","value":true}}}}')
     (files.parent / "wpe-package.json").write_text(json.dumps({
         "format": "wpe-pkg-1", "version": "PKGV0021", "entries": ["scene.json", "model.json", "pass.json", entry]}))
     calls = [

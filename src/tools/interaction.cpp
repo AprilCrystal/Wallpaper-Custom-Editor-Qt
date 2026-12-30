@@ -24,7 +24,7 @@ void Tools::select(scene::ObjectId id,bool toggle)
 
 bool Tools::stale() const
 {
-    return m_doc && (m_doc->assetVersion() != m_nativeAssetVersion || m_doc->get({}, "") != m_nativeScene);
+    return m_doc && !m_native.current(*m_doc);
 }
 
 // Only stdin runs off the GUI thread. Keep the real HWND and the frame pipe
@@ -130,8 +130,6 @@ QJsonObject Tools::refresh()
         m_surface->attach(m_native.target(),size,edit);
         m_surface->restore(previous);
         outline();
-        m_nativeScene = m_doc->get({}, "");
-        m_nativeAssetVersion = m_doc->assetVersion();
         m_interactionError.clear();
         result.insert("viewport",m_surface->state());
         return result;

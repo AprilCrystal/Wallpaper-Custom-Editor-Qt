@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "preview.h"
+#include "scene/properties.h"
+#include <QJsonDocument>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -78,12 +80,20 @@ DWORD runningPlayer(const QString &exe)
     return result;
 }
 
-void control(const QString &exe, const QStringList &args)
+void control(const QString &exe, const QStringList &args, const QJsonObject &values = {})
 {
     QProcess process;
     process.setWorkingDirectory(QFileInfo(exe).absolutePath());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
+    if (!values.isEmpty()) {
+        // QProcess normally escapes JSON quotes. The player's RAW parser
+        // expects intact JSON. There is no shell in this command path.
+        const auto data=QString::fromUtf8(QJsonDocument(values).toJson(QJsonDocument::Compact));
+        if (data.contains(")~END") || data.contains("RAW~(") || data.size()>16384)
+            throw Error("Invalid native properties command");
+        process.setNativeArguments("-properties RAW~("+data+")~END");
+    }
     process.start(exe, QStringList{"-control"} + args);
     if (!process.waitForStarted(5000))
         throw Error("Could not send the native preview command: " + process.errorString());
@@ -160,6 +170,10 @@ bool NativeTarget::valid() const
 struct NativePreview::Session {
 #ifdef Q_OS_WIN
     QString exe, token;
+    QJsonObject controls;
+    QJsonValue scene;
+    quint64 assets=0;
+    int updates=0;
     DWORD pid = 0;
     HWND window = nullptr;
     bool requested = false;
@@ -265,9 +279,44 @@ QJsonObject NativePreview::status() const
 {
 #ifdef Q_OS_WIN
     if (session) return {{"active", session->active()}, {"frame", session->serial},
-                         {"windowName", session->token}, {"source", "Wallpaper Engine"}};
+                         {"windowName", session->token}, {"source", "Wallpaper Engine"},
+                         {"propertyUpdates",session->updates}};
 #endif
     return {{"active", false}};
+}
+
+bool NativePreview::current(const scene::Document &doc) const
+{
+#ifdef Q_OS_WIN
+    return session && session->active() && session->assets==doc.assetVersion() &&
+           session->scene==doc.get({},"") && session->controls==doc.controls();
+#else
+    Q_UNUSED(doc);
+    return false;
+#endif
+}
+
+bool NativePreview::syncValues(const scene::Document &doc)
+{
+#ifdef Q_OS_WIN
+    if (!session || !session->active() || cancelled) return false;
+    auto &s=*session;
+    if (s.assets!=doc.assetVersion() || s.scene!=doc.get({},"")) return false;
+    const auto next=doc.controls();
+    if (s.controls==next) return true;
+    const auto delta=scene::liveDelta(s.controls,next);
+    if (delta.isEmpty()) return false;
+    PlayerCommand guard(s.pid);
+    if (!s.active() || cancelled || !matches(s.pid,s.exe)) return false;
+    control(s.exe,{"applyProperties","-location",s.token},delta);
+    if (!s.active() || cancelled) return false;
+    s.controls=next;
+    ++s.updates;
+    return true;
+#else
+    Q_UNUSED(doc);
+    return false;
+#endif
 }
 
 QJsonObject NativePreview::focus()
@@ -331,6 +380,9 @@ QJsonObject NativePreview::start(scene::Document &doc, const QString &player, QS
         if (!s.scratch->isValid()) throw Error(s.scratch->errorString());
         const auto project = s.scratch->filePath("project");
         doc.exportProject(project, "packed", "WPE Preview");
+        s.scene=doc.get({},"");
+        s.controls=doc.controls();
+        s.assets=doc.assetVersion();
         PlayerCommand guard(pid);
         if (cancelled || !matches(pid, path)) throw Error("Native preview cancelled or player exited");
         s.requested = true;

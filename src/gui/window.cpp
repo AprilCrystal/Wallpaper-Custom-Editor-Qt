@@ -5,6 +5,7 @@
 #include "assetdialog.h"
 #include "projectiondialog.h"
 #include "layerdialog.h"
+#include "propertydialog.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include "exportdialog.h"
@@ -65,7 +66,7 @@ struct Reply {
     bool videoImported=false;
     bool structural = false;
     std::optional<QList<qint64>> newSelection;
-    QJsonObject history;
+    QJsonObject history, projectControls;
     Layout layout;
     QJsonArray nodes, textures;
     QHash<qint64, QImage> thumbnails;
@@ -556,19 +557,24 @@ void Window::menus()
     operation("back",tr("置于底层"),"Ctrl+Shift+[");
     link(file, tr("打开项目或场景包…"), openButton, QKeySequence::Open);
     saveAction = file->addAction(tr("另存场景包…"), QKeySequence::Save, this, [this] {
+        if (history.value("requiresProject").toBool()) { exportProject(true); return; }
         auto path = QFileDialog::getSaveFileName(this, tr("另存为新场景包"), "edited.pkg",
                                                  tr("场景包 (*.pkg)"), nullptr, QFileDialog::DontConfirmOverwrite);
         if (!path.isEmpty()) savePackage(path.endsWith(".pkg", Qt::CaseInsensitive) ? path : path + ".pkg");
     });
     saveAction->setObjectName("savePackage");
-    exportAction = file->addAction(tr("导出项目…"), QKeySequence("Ctrl+Shift+E"), this, &Window::exportProject);
+    exportAction = file->addAction(tr("导出项目…"), QKeySequence("Ctrl+Shift+E"), this, [this]{ exportProject(); });
     exportAction->setObjectName("exportProject");
     undoAction = edit->addAction(tr("撤销"), QKeySequence::Undo, this, [this] {
-        change([](scene::Document &doc) { doc.undo(); });
+        auto undo=[](scene::Document &doc){doc.undo();};
+        if (history.value("undoProperties").toBool()) changeControls(undo);
+        else change(undo);
     });
     undoAction->setObjectName("undo");
     redoAction = edit->addAction(tr("重做"), QKeySequence("Ctrl+Y"), this, [this] {
-        change([](scene::Document &doc) { doc.redo(); });
+        auto redo=[](scene::Document &doc){doc.redo();};
+        if (history.value("redoProperties").toBool()) changeControls(redo);
+        else change(redo);
     });
     redoAction->setObjectName("redo");
     redoAction->setShortcuts({QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")});
@@ -642,6 +648,11 @@ void Window::menus()
     play->addAction(tr("切换交互与编辑"), QKeySequence("F6"), this, [this] {
         if (nativeMode && modeSwitch->isEnabled()) modeSwitch->setCurrentIndex(1 - modeSwitch->currentIndex());
     })->setObjectName("switchNativeMode");
+    propertiesAction=play->addAction(tr("用户属性…"),QKeySequence("F8"),this,[this] {
+        const auto changes=propertyDialog(this,projectControls,nativeMode);
+        if (changes) changeControls([v=*changes](scene::Document &doc){doc.setControlValues(v);});
+    });
+    propertiesAction->setObjectName("projectProperties");
     play->addSeparator();
     playerAction = play->addAction(tr("选择 Wallpaper Engine 播放器…"), this, &Window::choosePlayer);
     clearPlayer = play->addAction(tr("清除播放器路径"), this, [this] {
@@ -1625,8 +1636,51 @@ void Window::arrangeLayers(QString operation)
     });
 }
 
+void Window::changeControls(Command command)
+{
+    if (m_busy || m_path.isEmpty() || stopping || (nativeMode && !liveSurface->editing())) return;
+    const bool playing=nativeMode;
+    const quint64 ticket=serial;
+    // General.properties is not in the PKG. Keep the layer tree, TEX cache
+    // and WGC capture alive while only the editable defaults change.
+    exclusive=m_busy=true;
+    updateActions();
+    openButton->setEnabled(false);
+    status->setText(tr("正在应用工程默认值…"));
+    QMetaObject::invokeMethod(worker,[this,playing,ticket,command] {
+        QString error;
+        bool sent=false;
+        try {
+            command(*worker->doc);
+            if (playing && ticket==serial) {
+                try { sent=worker->player.syncValues(*worker->doc); }
+                catch (const pkg::Error &) {} // Fall back to a full snapshot.
+            }
+        } catch (const pkg::Error &e) { error=QString::fromUtf8(e.what()); }
+        const auto controls=worker->doc->controls(),info=worker->doc->status();
+        QMetaObject::invokeMethod(this,[this,playing,ticket,error,sent,controls,info] {
+            projectControls=controls;
+            history=info;
+            exclusive=m_busy=false;
+            openButton->setEnabled(!nativeMode);
+            updateActions();
+            if (ticket!=serial) return;
+            if (!error.isEmpty()) { status->setText(tr("属性未应用    ")+error); return; }
+            if (playing && !sent) {
+                resumeView=liveSurface->viewport();
+                pendingEdit=[](scene::Document &){};
+                stopNative();
+                return;
+            }
+            status->setText(playing ? tr("已发送到当前原生窗口    F8 用户属性") :
+                                        tr("已更新工程默认值    按 F5 查看原生效果"));
+        });
+    });
+}
+
 void Window::change(Command command)
 {
+    if (m_busy) return;
     if (nativeMode && !stopping && liveSurface->editing() && !liveFrame.pixels.isNull()) {
         resumeView = liveSurface->viewport();
         pendingEdit = std::move(command);
@@ -1666,7 +1720,7 @@ void Window::updateActions()
     playerAction->setEnabled(!nativeMode);
     clearPlayer->setEnabled(!nativeMode && !playerPath.isEmpty());
     clearPlayer->setToolTip(playerPath.toHtmlEscaped());
-    const bool liveReady = nativeMode && !stopping && !liveFrame.pixels.isNull();
+    const bool liveReady = nativeMode && !m_busy && !stopping && !liveFrame.pixels.isNull();
     modeSwitch->setEnabled(liveReady && !m_id && m_entry.isEmpty());
     modeSwitch->setToolTip((m_id || !m_entry.isEmpty()) ? tr("从整张场景启动预览后可编辑图层") :
         tr("交互操作壁纸，编辑移动图层  F6"));
@@ -1682,6 +1736,7 @@ void Window::updateActions()
         tabs->setEnabled(true);
     }
     const bool allowHistory = ready || (liveReady && liveSurface->editing());
+    propertiesAction->setEnabled(allowHistory && !editor->hasDraft() && !projectControls.isEmpty());
     const bool editable=allowHistory && layer && selected && !editor->hasDraft() && !m_id && m_entry.isEmpty();
     const auto image=layer ? plain(layer->object.value("image")).toString() : QString();
     const bool text=layer && plain(layer->object.value("text")).isString();
@@ -1714,6 +1769,7 @@ void Window::updateActions()
     soloAction->setEnabled(ready && selected.has_value() && !editor->hasDraft());
     soloAction->setText(m_id ? tr("返回画布") : tr("单层预览"));
     saveAction->setEnabled(ready);
+    saveAction->setText(history.value("requiresProject").toBool() ? tr("另存完整工程…") : tr("另存场景包…"));
     exportAction->setEnabled(ready);
     if (m_busy) canvas->cancel();
     canvas->locked = m_busy || nativeMode;
@@ -1774,7 +1830,7 @@ void Window::savePackage(const QString &path)
     });
 }
 
-void Window::exportProject()
+void Window::exportProject(bool savePoint)
 {
     if (editor->hasDraft()) {
         inspectorAction->setChecked(true);
@@ -1785,8 +1841,10 @@ void Window::exportProject()
     const auto options = showExportDialog(this, m_path);
     if (!options) return;
     status->setText(tr("正在导出项目…"));
-    runJob([owner = worker, request = *options](scene::Document &) {
-        return owner->renderer->exportProject(request.directory, request.format, request.title, request.preview);
+    runJob([owner = worker, request = *options,savePoint](scene::Document &doc) {
+        auto result=owner->renderer->exportProject(request.directory,request.format,request.title,request.preview);
+        if (savePoint) doc.markProjectSaved();
+        return result;
     }, [this, path = QDir::toNativeSeparators(options->directory)](const QJsonObject &) {
         status->setText(tr("已导出项目    ") + path);
         status->setToolTip(path.toHtmlEscaped());
@@ -2062,7 +2120,10 @@ void Window::load(const QString &path, Command command, Factory create)
         } catch (const pkg::Error &e) {
             reply.error = QString::fromUtf8(e.what());
         }
-        if (worker->doc) reply.history = worker->doc->status();
+        if (worker->doc) {
+            reply.history=worker->doc->status();
+            reply.projectControls=worker->doc->controls();
+        }
         if (worker->renderer) reply.cache = worker->renderer->textures.status();
         QMetaObject::invokeMethod(this, [this, ticket, reply, path] {
             if (ticket != serial) return;
@@ -2150,6 +2211,7 @@ void Window::apply(Reply reply)
         }
     }
     history = reply.history;
+    projectControls=reply.projectControls;
     updateActions();
     const bool ok = reply.error.isEmpty();
     const bool composite = !m_id && m_entry.isEmpty();

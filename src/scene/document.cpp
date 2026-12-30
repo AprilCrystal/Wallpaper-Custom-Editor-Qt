@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "document.h"
 #include "authoring.h"
+#include "properties.h"
 
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -121,6 +122,7 @@ Document::Document(const QString &source, const QString &project)
     const QString meta = project.isEmpty() ? descriptorPath : project;
     if (!project.isEmpty() || (!m_project && QFileInfo::exists(meta)))
         m_project = readMetadata(meta);
+    m_originalControls=controls();
 }
 
 Document::Document(const QString &title, int width, int height, const QString &background)
@@ -227,11 +229,44 @@ QVariant Document::data(const QModelIndex &index, int role) const
     }
 }
 
+class Document::ControlEdit final : public QUndoCommand {
+public:
+    ControlEdit(Document &document,const QJsonObject &next)
+        : QUndoCommand("Edit project properties"),doc(document),before(doc.m_project),after(next) {}
+    void redo() override { doc.m_project=after; }
+    void undo() override { doc.m_project=before; }
+private:
+    Document &doc;
+    std::optional<QJsonObject> before;
+    QJsonObject after;
+};
+
+void Document::commitControls(const QJsonObject &next)
+{
+    if (controls()==next) return;
+    auto project=m_project.value_or(QJsonObject{{"type","scene"},{"file",SceneFile}});
+    if (project.contains("general") && !project.value("general").isObject()) throw Error("Invalid project general");
+    auto general=project.value("general").toObject();
+    if (general.contains("properties") && !general.value("properties").isObject()) throw Error("Invalid project properties");
+    general.insert("properties",next);
+    project.insert("general",general);
+    if (QJsonDocument(project).toJson(QJsonDocument::Compact).size()>MaxDocument) throw Error("Project metadata too large");
+    m_history.push(new ControlEdit(*this,project));
+}
+
+void Document::setControlValues(const QJsonObject &values)
+{
+    commitControls(changedControls(controls(),values));
+}
+
 QJsonObject Document::status() const
 {
     return {{"objects", m_nodes.size()}, {"roots", m_roots.size()},
             {"packageVersion", m_archive->version()}, {"sceneVersion", m_scene.value("version")},
             {"hasProject", m_project.has_value()}, {"controls", controls().size()},
+            {"requiresProject",requiresProject()},
+            {"undoProperties",m_history.canUndo() && dynamic_cast<const ControlEdit *>(m_history.command(m_history.index()-1))!=nullptr},
+            {"redoProperties",m_history.canRedo() && dynamic_cast<const ControlEdit *>(m_history.command(m_history.index()))!=nullptr},
             {"dirty", dirty()}, {"canUndo", m_history.canUndo()}, {"canRedo", m_history.canRedo()},
             {"undoCount", m_history.index()}, {"redoCount", m_history.count() - m_history.index()}};
 }
@@ -600,6 +635,7 @@ void Document::redo()
 
 void Document::save(const QString &newPackage)
 {
+    if (requiresProject()) throw Error("Project properties need project.json. Use project_export instead of scene_save");
     m_archive->saveWithEntry(SceneFile, m_raw, newPackage);
     m_history.setClean();
 }

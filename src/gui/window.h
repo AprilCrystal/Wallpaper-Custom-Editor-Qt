@@ -65,8 +65,9 @@ private:
     void refreshEffects();
     bool discardChanges();
     void change(Command command);
+    void changeControls(Command command);
     void updateActions();
-    void exportProject();
+    void exportProject(bool savePoint = false);
     void assetReport(scene::ObjectId id);
     void runJob(std::function<QJsonObject(scene::Document &)> work,
                 std::function<void(const QJsonObject &)> finished);
@@ -122,7 +123,8 @@ private:
     QString m_path, m_entry, m_title;
     scene::ObjectId m_id, selected;
     QHash<qint64, QTreeWidgetItem *> layerItems;
-    QJsonObject history;
+    QJsonObject history, projectControls;
+    QAction *propertiesAction;
     Inspector *editor;
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
+#include "scene/properties.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include <QScopedValueRollback>
@@ -132,6 +133,9 @@ QJsonArray definitions(bool mcp)
     add("scene_tree", "List ordered nodes with parent/children IDs and roots.");
     add("scene_resources", "Resolve dependencies of one layer or the entire scene.", {{"id", id}});
     add("scene_controls", "Read project user controls and their defaults.");
+    add("property_list", "List ordered properties with inert display labels, stored definitions and live update eligibility.");
+    add("property_values", "Change one or more project defaults as one undo step. Update a compatible active preview in place. Save via project_export.",
+        {{"values", QJsonObject{{"type","object"},{"additionalProperties",scalar}}}}, {"values"});
     add("scene_bindings", "List user, script and animation bindings with resolution status.", {{"id", id}});
     add("scene_get", "Read the original JSON value, including any binding metadata. Omit path for full object.",
         {{"id", id}, {"path", pointer}});
@@ -143,11 +147,11 @@ QJsonArray definitions(bool mcp)
     add("scene_redo", "Redo one undone document edit.");
     add("scene_save", "Save to a new PKG without overwriting. The external project.json remains separate.",
         {{"output", file}}, {"output"});
-    add("project_export", "Export an independent scene project to a new directory without changing undo or saved state. "
+    add("project_export", "Export an independent scene project to a new directory. Optional markSaved=true establishes a clean undo point. "
                           "Use packed (default) for scene.pkg or loose for editable scene.json and assets. "
                           "Title defaults to a new scene's title or the export directory name for opened scenes. "
                           "Generate a static PNG cover unless preview is false.",
-        {{"output", file}, {"title", str}, {"preview", boolean},
+        {{"output", file}, {"title", str}, {"preview", boolean}, {"markSaved",boolean},
          {"format", QJsonObject{{"type","string"}, {"enum",QJsonArray{"packed","loose"}}}}}, {"output"});
     add("scene_close", "Close the document. Discard unsaved edits only with approval.", {{"discard", boolean}});
     const QJsonObject real{{"type", "number"}};
@@ -371,8 +375,6 @@ QJsonObject Tools::stopNative()
     m_motion.reset();
     m_interactionError.clear();
     auto result = m_native.stop();
-    m_nativeScene = QJsonValue();
-    m_nativeAssetVersion = 0;
     return result;
 }
 
@@ -523,8 +525,6 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             return refresh();
         }
         auto result = m_native.start(*m_doc, player, size, m_root);
-        m_nativeScene = m_doc->get({}, "");
-        m_nativeAssetVersion = m_doc->assetVersion();
         return result;
     }
     if (name.startsWith("native_") && name != "native_frame") return interact(name,args);
@@ -532,6 +532,35 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         auto result = m_renderer->exportProject(output(), args.value("format").toString("packed"),
                                                  args.value("title").toString(), args.value("preview").toBool(true));
         result.insert("output", args.value("output"));
+        if (args.value("markSaved").toBool()) m_doc->markProjectSaved();
+        return result;
+    }
+    if (name=="property_list") return scene::controlIndex(m_doc->controls());
+    const bool propertyUndo=name=="scene_undo" && m_doc->status().value("undoProperties").toBool();
+    const bool propertyRedo=name=="scene_redo" && m_doc->status().value("redoProperties").toBool();
+    if (name=="property_values" || propertyUndo || propertyRedo) {
+        if (m_mask) throw Error("Finish the mask draft first");
+        const bool live=m_native.current(*m_doc);
+        if (m_surface && (!m_surface->editing() || !live)) throw Error("Enter a current live edit view first");
+        const auto before=m_doc->controls();
+        if (propertyUndo) m_doc->undo();
+        else if (propertyRedo) m_doc->redo();
+        else m_doc->setControlValues(args.value("values").toObject());
+        auto result=m_doc->status();
+        const bool changed=before!=m_doc->controls();
+        if (name=="property_values") result.insert("changed",changed);
+        if (live && changed) {
+            try {
+                if (m_native.syncValues(*m_doc)) result.insert("preview","dispatched");
+                else if (m_surface) { refresh(); result.insert("preview","reloaded"); }
+                else result.insert("preview","reload-required");
+            } catch (const Error &e) {
+                // The document edit already succeeded. Never report that a
+                // failed player update also rolled back the user's values.
+                result.insert("preview","reload-required");
+                result.insert("previewError",QString::fromUtf8(e.what()));
+            }
+        }
         return result;
     }
     scene::ObjectId id;

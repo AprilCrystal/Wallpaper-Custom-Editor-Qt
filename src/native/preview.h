@@ -26,6 +26,9 @@ public:
     NativeTarget target() const;
     QJsonObject status() const;
     QJsonObject focus();
+    // Updates only a matching session's own verified control values.
+    bool syncValues(const scene::Document &doc);
+    bool current(const scene::Document &doc) const;
     Preview frame(int timeoutMs);
     QJsonObject stop();
     void cancel() { cancelled = true; }

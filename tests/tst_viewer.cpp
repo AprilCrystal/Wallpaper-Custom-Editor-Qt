@@ -835,6 +835,84 @@ private slots:
         QTest::newRow("classic-light") << QString("classic") << QString("light");
     }
 
+    void propertyDialog_data() { nativePreview_data(); }
+    void propertyDialog()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        const auto fmt=QSettings::defaultFormat();
+        auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        scene::Document blank("Sky",640,360,"#345678");
+        const auto source=dir.filePath("scene.pkg");
+        blank.save(source);
+        pkg::writeNewFile(dir.filePath("project.json"),R"({"type":"scene","file":"scene.json","general":{"properties":{
+          "clock":{"type":"bool","text":"<b>显示时钟</b>","value":true,"order":100},
+          "brightness":{"type":"slider","text":"天空亮度","min":0,"max":1,"step":0.01,"precision":2,"value":0.85,"order":101},
+          "clouds":{"type":"slider","text":"云层速度","min":0,"max":5,"step":0.1,"precision":1,"value":1.2,"order":102},
+          "color":{"type":"color","text":"星光颜色","value":"0.25 0.73 0.92","order":103},
+          "time":{"type":"combo","text":"时间格式","value":"24","options":[{"value":"12","label":"12 小时"},{"value":"24","label":"24 小时"}],"condition":"clock.value","order":104},
+          "caption":{"type":"textinput","text":"标题","value":"暮色湖湾","order":105},
+          "follow":{"type":"bool","text":"视差跟随鼠标","value":false,"order":106}
+        }}})");
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280,820);
+        w.show();
+        auto act=[&](const char *name){return w.findChild<QAction *>(name);};
+        w.open(source);
+        QTRY_VERIFY(!w.busy());
+        auto *action=act("projectProperties");
+        QVERIFY(action && action->isEnabled());
+        auto open=[&](double expected,bool apply) {
+            bool done=false;
+            QTimer poll;
+            connect(&poll,&QTimer::timeout,&w,[&] {
+                auto *dialog=w.findChild<QDialog *>("propertyDialog");
+                if (!dialog || !dialog->isVisible()) return;
+                poll.stop();
+                QTimer::singleShot(5000,dialog,&QDialog::reject);
+                auto *list=dialog->findChild<QTreeWidget *>("controlList");
+                auto *value=dialog->findChild<QDoubleSpinBox *>("propertyNumber");
+                auto *filter=dialog->findChild<QLineEdit *>("propertyFilter");
+                auto *submit=dialog->findChild<QPushButton *>("applyProperties");
+                auto *revert=dialog->findChild<QPushButton *>("revertProperty");
+                QVERIFY(list && value && filter && submit && revert);
+                QCOMPARE(list->topLevelItemCount(),7);
+                QCOMPARE(list->topLevelItem(0)->text(0),QString("显示时钟"));
+                filter->setText("brightness");
+                QCOMPARE(list->currentItem(),list->topLevelItem(1));
+                QCOMPARE(value->value(),expected);
+                filter->clear();
+                value->setValue(.15);
+                QVERIFY(submit->isEnabled());
+                revert->click();
+                QVERIFY(!submit->isEnabled());
+                value->setValue(apply ? .62 : .9);
+                if (apply) capture(*dialog,"properties-"+layout+"-"+theme);
+                done=true;
+                if (apply) submit->click(); else dialog->reject();
+            });
+            poll.start(20);
+            action->trigger();
+            QVERIFY(done);
+            QTRY_VERIFY(!w.busy());
+        };
+        open(.85,true);
+        QVERIFY(w.isWindowModified());
+        QVERIFY(act("savePackage")->text().contains("完整工程"));
+        open(.62,false);
+        act("undo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(!w.isWindowModified());
+        open(.85,false);
+        act("redo")->trigger();
+        QTRY_VERIFY(!w.busy());
+        open(.62,false);
+    }
+
     void repairDialog_data() { nativePreview_data(); }
     void repairDialog()
     {

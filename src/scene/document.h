@@ -33,6 +33,9 @@ public:
     QJsonObject status() const;
     QJsonObject tree() const;
     QJsonObject controls() const;
+    void setControlValues(const QJsonObject &values);
+    bool requiresProject() const { return controls()!=m_originalControls; }
+    void markProjectSaved() { m_history.setClean(); }
     QJsonValue get(ObjectId id, const QString &pointer) const;
     QJsonArray bindings(ObjectId id = {}) const;
     QJsonObject resources(ObjectId id = {}) const;
@@ -76,6 +79,8 @@ private:
         QList<int> children;
     };
     class Edit;
+    class ControlEdit;
+    void commitControls(const QJsonObject &controls);
     void buildTree();
     int order(qint64 id) const;
     QJsonObject layer(int i) const;
@@ -98,6 +103,7 @@ private:
     QByteArray m_raw;
     QJsonObject m_scene;
     std::optional<QJsonObject> m_project;
+    QJsonObject m_originalControls;
     QList<Node> m_nodes;
     QHash<qint64, int> m_order;
     QList<int> m_roots;

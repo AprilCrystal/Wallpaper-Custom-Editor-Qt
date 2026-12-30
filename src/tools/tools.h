@@ -34,8 +34,6 @@ private:
     std::unique_ptr<Renderer> m_renderer;
     std::unique_ptr<MaskDraft> m_mask;
     QString m_player;
-    QJsonValue m_nativeScene;
-    quint64 m_nativeAssetVersion = 0;
     NativePreview m_native;
     std::unique_ptr<gui::LiveSurface> m_surface;
     QString m_activePlayer, m_interactionError;

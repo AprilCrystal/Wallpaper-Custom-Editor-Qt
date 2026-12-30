@@ -1,6 +1,6 @@
-# WPE Tools 0.12.0 · CLI 和 MCP
+# WPE Tools 0.13.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **91 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **93 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -214,15 +214,19 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | `scene_tree` | 无 | 根 ID 数组 `roots` 及按原始顺序排列的 `nodes`，节点含子 ID 数组 `children`。根节点无 `parent` 字段 |
 | `scene_get` | id?, path? | 返回 `value`。省略路径可读取整个对象或场景，保留原始绑定结构 |
 | `scene_resources` | id? | 资源引用边 `edges`、状态计数 `counts` 和解析诊断 `issues`，按需限制到某一层 |
-| `scene_controls` | 无 | `controls` 为外部工程中 `general.properties` 的控件定义，只读 |
+| `scene_controls` | 无 | 读取当前工程的 `general.properties` 控件定义 |
+| `property_list` | 无 | 按顺序列出属性键、纯文本标签、原始定义、可编辑状态及快速更新条件 |
+| `property_values` | values | 成组修改工程默认值。例 `{"values":{"clock":true,"speed":0.2,"tint":"0.3 0.5 1"}}`。各键必须存在，类型匹配且数值在范围内。颜色使用 0 到 1 的 RGB 向量。下拉值来自定义的 options。整组一步撤销 |
 | `scene_bindings` | id? | `bindings` 列出默认值、用户控件引用、关联状态、脚本和动画标记 |
 | `scene_set` | id?, path, value | 设置已有标量属性或绑定默认值，返回状态 |
 | `scene_bind` | id?, path, user | 关联用户控件，或用 null 取消关联。保留其他绑定信息，返回状态 |
 | `scene_undo` | 无 | 撤销一步，返回状态 |
 | `scene_redo` | 无 | 重做一步，返回状态 |
 | `scene_save` | output | 另存到新的 PKG 文件，标记当前状态已保存，保留撤销历史，返回文档状态 |
-| `project_export` | output, format?, title?, preview? | 把当前文档导出到新目录。默认 `packed`，也支持 `loose`。默认生成静态封面，保留当前保存标记和撤销历史 |
+| `project_export` | output, format?, title?, preview?, markSaved? | 把当前文档导出到新目录。默认 `packed`，也支持 `loose`。默认生成静态封面，保留当前保存标记和撤销历史 |
 | `scene_close` | discard? | 关闭当前文档，释放工作区快照和历史，返回 `{"closed":true}` |
+
+修改属性后 `scene_status.requiresProject` 为真，防止误丢元数据，此时 `scene_save` 拒绝只存包。使用 `project_export` 输出完整工程。可选 `markSaved=true` 只在导出成功后设置保存点，保留撤销和重做。已有预览与文档一致时，开关、数值和颜色等符合快速路径的属性会发送到同一窗口，返回 `preview=dispatched`。这一字段表示已发送，画面应另取帧核对。交互窗口中不适用的情况会重载，普通取帧会话收到 `reload-required` 后应重开。见[阶段 13](phase13.md)。
 
 只需要场景包时，调用 `scene_save`，在 `output` 中写明文件名。CLI 和 MCP 不会自动追加 `.pkg`。需要项目目录时，调用 `project_export`，将 `output` 指向新目录，同时生成新的 `project.json`。两种操作都要求上级目录已存在，目标路径尚未创建。
 
