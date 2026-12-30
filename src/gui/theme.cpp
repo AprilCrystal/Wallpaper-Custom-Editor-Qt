@@ -148,6 +148,11 @@ QDialog#rigDialog QLabel#rigRamp { background:qlineargradient(x1:0,y1:0,x2:1,y2:
     stop:0 #365997,stop:0.25 #369bb5,stop:0.5 #57c290,stop:0.75 #edc252,stop:1 #df5037); }
 QDialog#rigDialog QDoubleSpinBox { min-height:24px; font-size:@smallpt; }
 QDialog#rigDialog QScrollArea { border:0; }
+QDialog#projectRecovery QLabel#recoverySource, QDialog#projectRecovery QLabel#recoveryHint {
+  color:@secondary; font-size:@smallpt; }
+QDialog#projectRecovery QLabel#recoveryInfo { font-size:@smallpt; }
+QDialog#projectRecovery QTreeWidget { border:1px solid @line; background:@control; }
+QDialog#projectRecovery QPushButton#restorePoint:enabled,
 QDialog#rigDialog QPushButton#rigApply:enabled,
 QDialog#programDialog QPushButton#programApply:enabled,
 QDialog#programDialog QPushButton#programAdd:enabled,

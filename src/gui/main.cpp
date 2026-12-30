@@ -13,6 +13,7 @@ int main(int argc, char **argv)
     QSettings preferences;
     QCommandLineParser parser;
     parser.addHelpOption();
+    parser.addOption({"state-dir", "Existing local directory for the recovery and recent project store", "directory"});
     parser.addOption({"layout", "studio or classic", "name", preferences.value("layout", "studio").toString()});
     parser.addOption({"theme", "dark, light or system", "name", preferences.value("theme", "dark").toString()});
     parser.addOption({"light", "Use the light palette"});
@@ -27,6 +28,7 @@ int main(int argc, char **argv)
         preferences.setValue("layout", layout);
         preferences.setValue("theme", mode);
     };
+    window.enableRecovery(parser.value("state-dir"),preferences.value("checkpointSeconds",120).toInt());
     window.show();
     if (!parser.positionalArguments().isEmpty()) window.open(parser.positionalArguments().first());
     return app.exec();

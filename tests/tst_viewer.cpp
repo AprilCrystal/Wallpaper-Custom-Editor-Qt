@@ -12,6 +12,7 @@
 #include "scene/components.h"
 #include "scene/particles.h"
 #include "scene/assets.h"
+#include "scene/recovery.h"
 #include <QAction>
 #include <QProcess>
 #include "preview/media.h"
@@ -946,6 +947,138 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void recovery_data() { nativePreview_data(); }
+    void recovery()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto format=QSettings::defaultFormat();
+        const auto restore=qScopeGuard([&]{QSettings::setDefaultFormat(format);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto source=fixture(dir);
+        QString selected;
+        {
+            scene::Document doc(source);
+            scene::Recovery copies;
+            copies.configure(dir.path(),5);
+            copies.attach(doc,"暮色湖湾 · 蓝调",source);
+            doc.set(3,"/origin","510 396 0");
+            selected=copies.save()["key"].toString();
+            doc.set(3,"/origin","625 396 0");
+            copies.poll();
+            QTest::qWait(5100);
+            copies.poll();
+            copies.finish(); // Leave the automatic copy, as after an interruption.
+            scene::Document small("海风",640,360,"#254069");
+            small.appendLayer({{"id",1},{"name","标题"},{"text","海风"}},{});
+            copies.attach(small,"海风 · 片头");
+            copies.save();
+            const auto other=dir.filePath("海风 · 片头.pkg");
+            small.save(other);
+            copies.remember(other);
+            const auto old=dir.filePath("流星轨迹.pkg");
+            small.save(old);
+            copies.remember(old);
+            QVERIFY(QFile::rename(old,dir.filePath("archived.pkg")));
+        }
+        gui::Window w(layout,theme);
+        w.resize(1160,730);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.enableRecovery(dir.path());
+        w.show();
+        auto action=[&](const char *name){return w.findChild<QAction *>(name);};
+        auto *history=action("projectHistory"),*save=action("saveCheckpoint");
+        auto *badge=w.findChild<QPushButton *>("backupNotice");
+        QVERIFY(history && save && badge);
+        QTRY_VERIFY_WITH_TIMEOUT(history->isEnabled() && badge->isVisible(),5000);
+        QCOMPARE(history->shortcut(),QKeySequence("Ctrl+Shift+O"));
+        QCOMPARE(save->shortcut(),QKeySequence("Ctrl+Alt+S"));
+        QVERIFY(!save->isEnabled());
+        badge->click();
+        auto find=[&]{return w.findChild<QDialog *>("projectRecovery");};
+        QTRY_VERIFY(find() && find()->isVisible());
+        QPointer<QDialog> d=find();
+        auto btn=[&](const char *name){return d->findChild<QPushButton *>(name);};
+        auto *list=d->findChild<QTreeWidget *>("recoveryList");
+        auto *tabs=d->findChild<QTabBar *>("recoveryTabs");
+        auto *note=d->findChild<QLabel *>("recoveryInfo");
+        auto *interval=d->findChild<QSpinBox *>("recoverySeconds");
+        QVERIFY(list && tabs && note && interval);
+        QTRY_VERIFY(list->isEnabled() && list->topLevelItemCount()==3);
+        QVERIFY(!btn("checkpointNow")->isEnabled());
+        QCOMPARE(interval->value(),120);
+        interval->setValue(60);
+        btn("applyInterval")->click();
+        QTRY_VERIFY(list->isEnabled() && QSettings().value("checkpointSeconds").toInt()==60);
+        tabs->setCurrentIndex(1);
+        QCOMPARE(list->topLevelItemCount(),3);
+        QCOMPARE(list->currentItem()->text(0),"流星轨迹.pkg");
+        QVERIFY(!btn("restorePoint")->isEnabled());
+        btn("removePoint")->click();
+        QTRY_VERIFY(list->isEnabled() && list->topLevelItemCount()==2);
+        QVERIFY(btn("restorePoint")->isEnabled());
+        tabs->setCurrentIndex(0);
+        auto select=[&]{
+            for (int i=0;i<list->topLevelItemCount();++i) {
+                auto *item=list->topLevelItem(i);
+                if (item->data(0,Qt::UserRole).toJsonObject().value("key")==selected)
+                    list->setCurrentItem(item);
+            }
+        };
+        select();
+        QCOMPARE(list->currentItem()->text(0),"暮色湖湾 · 蓝调");
+        btn("verifyPoint")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(list->isEnabled() && note->text().contains("备份校验通过"),10000);
+        QVERIFY(note->text().contains("待核对引擎资产库"));
+        QVERIFY(!note->text().contains("缺失"));
+        capture(*d,"recovery-"+suffix);
+        d->resize(650,418);
+        QCoreApplication::processEvents();
+        for (auto *b : d->findChildren<QPushButton *>())
+            if (b->isVisible()) QVERIFY(d->rect().contains(QRect(b->mapTo(d,QPoint()),b->size())));
+        btn("restorePoint")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!d && !w.busy() && w.isWindowModified(),10000);
+        QVERIFY(save->isEnabled() && !action("undo")->isEnabled() && !w.nativeActive());
+        save->trigger();
+        QTRY_VERIFY(!w.busy());
+        QVERIFY(w.isWindowModified());
+        w.savePackage(dir.filePath("copy.pkg"));
+        QTRY_VERIFY(!w.busy() && !w.isWindowModified());
+        scene::Document original(source),copy(dir.filePath("copy.pkg"));
+        QCOMPARE(copy.get(3,"/origin"),"510 396 0");
+        QCOMPARE(original.get(3,"/origin"),"805 396 0");
+        history->trigger();
+        QTRY_VERIFY(find() && find()->isVisible());
+        d=find();
+        list=d->findChild<QTreeWidget *>("recoveryList");
+        QTRY_VERIFY(list->isEnabled() && list->topLevelItemCount()==4);
+        btn("checkpointNow")->click();
+        QTRY_VERIFY(list->isEnabled() && list->topLevelItemCount()==5);
+        d->findChild<QTabBar *>("recoveryTabs")->setCurrentIndex(1);
+        QCOMPARE(list->topLevelItemCount(),3);
+        list->setCurrentItem(list->topLevelItem(2));
+        QCOMPARE(list->currentItem()->text(0),"暮色湖湾.pkg");
+        QTest::keyClick(list,Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!d && !w.busy() && w.windowTitle().startsWith("暮色湖湾.pkg"),10000);
+        QVERIFY(!w.isWindowModified() && !w.nativeActive());
+        QFile historyFile(dir.filePath(".wpe-local-v1/recent.json"));
+        QVERIFY(historyFile.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        QCOMPARE(historyFile.write("{"),1);
+        historyFile.close();
+        history->trigger();
+        QTRY_VERIFY(find() && find()->isVisible());
+        d=find();
+        list=d->findChild<QTreeWidget *>("recoveryList");
+        QTRY_VERIFY(list->isEnabled() && list->topLevelItemCount()==5);
+        d->findChild<QTabBar *>("recoveryTabs")->setCurrentIndex(1);
+        QVERIFY(d->findChild<QLabel *>("recoveryInfo")->text().contains("列表读取失败"));
+        d->reject();
     }
 
     void rigBuilder_data() { nativePreview_data(); }

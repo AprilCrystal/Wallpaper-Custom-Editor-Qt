@@ -15,6 +15,10 @@
 #include "programdialog.h"
 #include "rigdialog.h"
 #include "rigbuilder.h"
+#include "recoverydialog.h"
+#include "scene/recovery.h"
+#include <QStandardPaths>
+#include <QRegularExpression>
 #include <QMenu>
 #include "scene/effectprogram.h"
 #include "scene/audio.h"
@@ -69,6 +73,10 @@ class Worker : public QObject {
 public:
     std::unique_ptr<scene::Document> doc;
     std::unique_ptr<Renderer> renderer;
+    scene::Recovery recovery;
+    QString localData;
+    std::atomic_bool orderlyClose=false;
+    ~Worker() override { recovery.finish(orderlyClose.load()); }
     NativePreview player;
     std::optional<QList<qint64>> newSelection;
 };
@@ -76,7 +84,7 @@ public:
 struct Reply {
     QString path, error, editError;
     QString newTitle;
-    bool videoImported=false, sameImage=false;
+    bool videoImported=false, sameImage=false, restored=false;
     bool structural = false;
     std::optional<QList<qint64>> newSelection;
     QJsonObject history, projectControls, sceneRoot;
@@ -624,6 +632,10 @@ void Window::menus()
     operation("down",tr("下移一层"),"Ctrl+[");
     operation("back",tr("置于底层"),"Ctrl+Shift+[");
     link(file, tr("打开项目或场景包…"), openButton, QKeySequence::Open);
+    recoveryAction=file->addAction(tr("最近项目与恢复…"),QKeySequence("Ctrl+Shift+O"),this,&Window::manageRecovery);
+    recoveryAction->setObjectName("projectHistory");
+    recoveryAction->setEnabled(false);
+    file->addSeparator();
     saveAction = file->addAction(tr("另存场景包…"), QKeySequence::Save, this, [this] {
         if (history.value("requiresProject").toBool()) { exportProject(true); return; }
         auto path = QFileDialog::getSaveFileName(this, tr("另存为新场景包"), "edited.pkg",
@@ -631,6 +643,13 @@ void Window::menus()
         if (!path.isEmpty()) savePackage(path.endsWith(".pkg", Qt::CaseInsensitive) ? path : path + ".pkg");
     });
     saveAction->setObjectName("savePackage");
+    checkpointAction=file->addAction(tr("创建恢复点"),QKeySequence("Ctrl+Alt+S"),this,[this] {
+        status->setText(tr("正在写入恢复点…"));
+        runJob([owner=worker](scene::Document &){return owner->recovery.save();},
+               [this](const QJsonObject &){status->setText(tr("已创建恢复点    Ctrl+Shift+O 查看"));});
+    });
+    checkpointAction->setObjectName("saveCheckpoint");
+    checkpointAction->setEnabled(false);
     exportAction = file->addAction(tr("导出项目…"), QKeySequence("Ctrl+Shift+E"), this, [this]{ exportProject(); });
     exportAction->setObjectName("exportProject");
     undoAction = edit->addAction(tr("撤销"), QKeySequence::Undo, this, [this] {
@@ -1623,6 +1642,10 @@ QWidget *Window::footer()
 {
     auto *w = new QWidget;
     auto *bar = row(w, 0, 0);
+    recoveryNotice=button({},"backupNotice",tr("最近项目与恢复  Ctrl+Shift+O"));
+    recoveryNotice->hide();
+    connect(recoveryNotice,&QPushButton::clicked,this,&Window::manageRecovery);
+    bar->addWidget(recoveryNotice);
     issues = button(tr(" 诊断"), "issues", tr("展开或折叠诊断  Ctrl+D"));
     issues->setCheckable(true);
     issues->setEnabled(false);
@@ -1800,6 +1823,7 @@ void Window::closeEvent(QCloseEvent *event)
     }
     closeAfterStop = false;
     QMainWindow::closeEvent(event);
+    if (event->isAccepted()) worker->orderlyClose=true;
 }
 
 void Window::arrangeLayers(QString operation)
@@ -1927,6 +1951,9 @@ void Window::updateActions()
 {
     const bool ready = !m_busy && !nativeMode && !m_path.isEmpty();
     newAction->setEnabled(!m_busy && !nativeMode);
+    recoveryAction->setEnabled(localDataEnabled && !m_busy && !nativeMode);
+    checkpointAction->setEnabled(recoveryAvailable && ready && !editor->hasDraft() && !pendingEdit);
+    recoveryNotice->setEnabled(!m_busy && !nativeMode);
     importAction->setEnabled(ready && !editor->hasDraft());
     videoAction->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
     const auto *layer = canvas->selection();
@@ -2052,14 +2079,16 @@ void Window::savePackage(const QString &path)
     if (path.isEmpty() || m_busy || nativeMode || stopping || pendingEdit) return;
     status->setText(tr("正在另存场景包…"));
     if (selected && editor->hasDraft()) {
-        change([path, id = *selected, text = editor->draft()](scene::Document &doc) {
+        change([path, owner=worker, id = *selected, text = editor->draft()](scene::Document &doc) {
             editLayer(doc, id, {{"text", text}});
             doc.save(path);
+            owner->recovery.noteSaved(path);
         });
         return;
     }
-    runJob([path](scene::Document &doc) {
+    runJob([path,owner=worker](scene::Document &doc) {
         doc.save(path);
+        owner->recovery.noteSaved(path);
         return QJsonObject{};
     }, [this, path](const QJsonObject &) {
         status->setText(tr("已保存    ") + path);
@@ -2081,6 +2110,7 @@ void Window::exportProject(bool savePoint)
     runJob([owner = worker, request = *options,savePoint](scene::Document &doc) {
         auto result=owner->renderer->exportProject(request.directory,request.format,request.title,request.preview);
         if (savePoint) doc.markProjectSaved();
+        owner->recovery.noteSaved(QDir(request.directory).filePath("project.json"));
         return result;
     }, [this, path = QDir::toNativeSeparators(options->directory)](const QJsonObject &) {
         status->setText(tr("已导出项目    ") + path);
@@ -2120,6 +2150,132 @@ void Window::assetReport(scene::ObjectId id)
             status->setToolTip(output.toHtmlEscaped());
         });
     });
+}
+
+void Window::enableRecovery(const QString &base,int seconds)
+{
+    if (localDataEnabled) return;
+    localDataEnabled=true;
+    checkpointSeconds=seconds>=5 && seconds<=3600 ? seconds : seconds==0 ? 0 : 120;
+    QMetaObject::invokeMethod(worker,[this,base,seconds=checkpointSeconds] {
+        auto &service=worker->recovery;
+        try {
+            const auto path=base.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                                            : QFileInfo(base).absoluteFilePath();
+            if (path.isEmpty()) throw pkg::Error("未找到应用数据目录");
+            if (base.isEmpty() && !QFileInfo::exists(path)) {
+                QDir parent(QFileInfo(path).absolutePath());
+                while (!parent.exists() && !parent.isRoot()) {
+                    const auto next=QFileInfo(parent.absolutePath()).absolutePath();
+                    if (next==parent.absolutePath()) break;
+                    parent=QDir(next);
+                }
+                pkg::checkInputDirectory(parent.absolutePath());
+                if (!QDir().mkpath(path)) throw pkg::Error("无法创建应用数据目录");
+            }
+            worker->localData=path;
+            service.configure(path,seconds);
+            auto *clock=new QTimer(worker);
+            auto tick=[this,previous=QJsonObject{}]() mutable {
+                worker->recovery.poll();
+                const auto state=worker->recovery.status();
+                if (state==previous) return;
+                previous=state;
+                QMetaObject::invokeMethod(this,[this,state] { showBackupState(state); });
+            };
+            connect(clock,&QTimer::timeout,worker,std::move(tick));
+            clock->start(1000);
+            const auto list=service.list();
+            QMetaObject::invokeMethod(this,[this,list] {
+                recoveryAvailable=true;
+                updateActions();
+                countRecovery(list);
+            });
+        } catch (const pkg::Error &e) {
+            QMetaObject::invokeMethod(this,[this,error=QString::fromUtf8(e.what())] {
+                showBackupState({{"error",error}});
+            });
+        }
+    });
+}
+
+void Window::countRecovery(const QJsonArray &points)
+{
+    orphanCount=0;
+    for (const auto &v : points) {
+        const auto item=v.toObject();
+        if (!item.value("current").toBool() && !item.value("active").toBool() &&
+            item.value("automatic").toBool() && !item.contains("error")) ++orphanCount;
+    }
+    showBackupState(backupStatus);
+}
+
+void Window::showBackupState(const QJsonObject &state)
+{
+    backupStatus=state;
+    auto error=state.value("error").toString();
+    if (error.isEmpty()) error=state.value("recentError").toString();
+    QString text;
+    if (!error.isEmpty()) text=tr("备份与历史异常");
+    else if (state.value("saving").toBool()) text=tr("正在备份…");
+    else if (orphanCount) text=tr("可恢复 %1").arg(orphanCount);
+    recoveryNotice->setText(text);
+    recoveryNotice->setVisible(!text.isEmpty());
+    recoveryNotice->setToolTip(error.isEmpty() ? tr("最近项目与恢复  Ctrl+Shift+O") : error.toHtmlEscaped());
+}
+
+void Window::manageRecovery()
+{
+    if (m_busy || nativeMode) return;
+    if (!recoveryAvailable) {
+        QMessageBox error(QMessageBox::Warning,tr("本地备份不可用"),{},QMessageBox::Ok,this);
+        error.setTextFormat(Qt::PlainText);
+        error.setText(backupStatus.value("error").toString(tr("正在检查恢复目录，请稍后重试。")));
+        error.exec();
+        return;
+    }
+    RecoveryHost host;
+    host.canSave=!m_path.isEmpty() && !editor->hasDraft() && !pendingEdit;
+    host.interval=checkpointSeconds;
+    host.open=[this](const QString &path){open(path);};
+    host.restore=[this](const QString &key,QString name) {
+        if (!discardChanges()) return;
+        // A record label is never an input filename.
+        name.replace(QRegularExpression(R"([\\/:*?"<>|\x00-\x1F])"),"_");
+        load(tr("恢复副本 · ")+name.left(120)+".pkg",{},
+             [owner=worker,key]{return owner->recovery.restore(key);},true);
+    };
+    host.submit=[this](QString op,QString key,int seconds,RecoveryHost::Reply done) {
+        QMetaObject::invokeMethod(worker,[this,op,key,seconds,done,library=assetRoot] {
+            QJsonObject result;
+            QString error;
+            auto &service=worker->recovery;
+            try {
+                if (op=="check") result=service.verify(key,library);
+                else if (op=="resolve") result.insert("path",service.recentPath(key));
+                else {
+                    if (op=="save") result.insert("selected",service.save().value("key"));
+                    else if (op=="remove") service.remove(key);
+                    else if (op=="forget") service.forget(key);
+                    else if (op=="configure") service.configure(worker->localData,seconds);
+                    result.insert("intervalSeconds",service.status().value("intervalSeconds"));
+                    result.insert("points",service.list());
+                    // A corrupt recent list must never hide otherwise valid backups.
+                    try { result.insert("recent",service.recent()); }
+                    catch (const pkg::Error &e) { result.insert("recentError",QString::fromUtf8(e.what())); }
+                }
+            } catch (const pkg::Error &e) { error=QString::fromUtf8(e.what()); }
+            QMetaObject::invokeMethod(this,[this,op,result,error,done] {
+                if (result.contains("points")) countRecovery(result.value("points").toArray());
+                if (op=="configure" && result.contains("intervalSeconds")) {
+                    checkpointSeconds=result.value("intervalSeconds").toInt();
+                    QSettings().setValue("checkpointSeconds",checkpointSeconds);
+                }
+                done(result,error);
+            });
+        });
+    };
+    showRecoveryDialog(this,std::move(host));
 }
 
 void Window::open(const QString &path)
@@ -2478,7 +2634,7 @@ void Window::chooseEffect()
     } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
 }
 
-void Window::load(const QString &path, Command command, Factory create)
+void Window::load(const QString &path, Command command, Factory create,bool restored)
 {
     if (nativeMode) return;
     const quint64 ticket = ++serial;
@@ -2501,7 +2657,7 @@ void Window::load(const QString &path, Command command, Factory create)
         m_preview.meta.value("mode")=="static-defaults" && !m_preview.pixels.isNull() &&
         !m_preview.meta.value("failed").toInt();
     // Qt shares both objects until a write. Never use a scaled thumbnail here.
-    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, fonts=assetRoot,
+    QMetaObject::invokeMethod(worker, [this, ticket, path, id, entry, mib, position, movie, command, create, restored, fonts=assetRoot,
                                       oldLayout=mayReuse ? canvas->sceneLayout() : Layout{},
                                       oldImage=mayReuse ? m_preview : Preview{}] {
         const auto report = [this, ticket](int percent) { if (ticket == serial) completed = percent; };
@@ -2520,10 +2676,16 @@ void Window::load(const QString &path, Command command, Factory create)
                 renderer->assetRoot=fonts;
                 renderer->textures.setLimit(mib);
                 reply.render(*doc, *renderer, report);
+                reply.path = path;
+                reply.restored=restored;
+                if (create) reply.newTitle = path.chopped(4);
+                if (restored) worker->recovery.finish();
+                const QFileInfo info(path);
+                const auto label=info.fileName()=="scene.pkg" || info.fileName()=="project.json"
+                    ? info.dir().dirName() : info.fileName();
+                worker->recovery.attach(*doc,reply.newTitle.isEmpty() ? label : reply.newTitle,create ? QString() : path);
                 worker->renderer = std::move(renderer);
                 worker->doc = std::move(doc);
-                reply.path = path;
-                if (create) reply.newTitle = path.chopped(4);
             } else {
                 auto &r = *worker->renderer;
                 const bool reuse=!oldImage.pixels.isNull() && r.assetRoot==fonts;
@@ -2609,7 +2771,9 @@ void Window::apply(Reply reply)
             ? file.dir().dirName() + "  /  " + file.fileName() : file.fileName();
         project->setText(filename);
         setWindowTitle(filename + tr("[*] — WPE 壁纸编辑器"));
-        project->setToolTip(reply.newTitle.isEmpty() ? m_path : tr("新建场景    Ctrl+Shift+E 导出项目"));
+        project->setToolTip(reply.newTitle.isEmpty() ? m_path :
+                            reply.restored ? tr("已恢复独立副本    Ctrl+Shift+E 导出项目") :
+                                             tr("新建场景    Ctrl+Shift+E 导出项目"));
     }
     if (!reply.path.isEmpty() || reply.structural) {
         if (reply.structural) {

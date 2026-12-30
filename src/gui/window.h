@@ -32,6 +32,7 @@ public:
     explicit Window(QString layout = "studio", QString mode = "dark");
     ~Window() override;
     void open(const QString &path);
+    void enableRecovery(const QString &base={},int seconds=120);
     void importPicture(const QString &path);
     void importVideo(const QString &path);
     void replaceMediaFile(const QString &path);
@@ -55,7 +56,10 @@ protected:
 private:
     using Command = std::function<void(scene::Document &)>;
     using Factory = std::function<std::unique_ptr<scene::Document>()>;
-    void load(const QString &path = {}, Command command = {}, Factory create = {});
+    void load(const QString &path = {}, Command command = {}, Factory create = {},bool restored=false);
+    void manageRecovery();
+    void countRecovery(const QJsonArray &points);
+    void showBackupState(const QJsonObject &state);
     void createScene();
     void chooseEffect();
     void showRig();
@@ -151,6 +155,11 @@ private:
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;
     QAction *newAction, *importAction, *videoAction, *effectAction, *programAction, *newProgramAction;
     QString assetRoot;
+    QAction *recoveryAction=nullptr,*checkpointAction=nullptr;
+    QPushButton *recoveryNotice=nullptr;
+    bool localDataEnabled=false,recoveryAvailable=false;
+    int checkpointSeconds=120,orphanCount=0;
+    QJsonObject backupStatus;
     bool exclusive = false;
     Canvas *canvas;
     QTreeWidget *layers, *entries;

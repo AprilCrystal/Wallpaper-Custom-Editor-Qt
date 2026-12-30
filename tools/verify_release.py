@@ -122,7 +122,7 @@ with os.add_dll_directory(str(root)):
         for layout, theme, src in [("studio", "dark", "packed/project.json"),
                                    ("classic", "light", "loose/project.json"),
                                    ("studio", "system", "edited.pkg")]:
-            cmd = [release / "WPE.exe", "-platform", "offscreen", "--layout", layout, "--theme", theme, src]
+            cmd = [release / "WPE.exe", "-platform", "offscreen", "--layout", layout, "--theme", theme, "--state-dir", str(temp), src]
             with subprocess.Popen(cmd, cwd=temp, env=env, creationflags=subprocess.CREATE_NO_WINDOW) as proc:
                 try:
                     time.sleep(3)
@@ -142,7 +142,7 @@ with os.add_dll_directory(str(root)):
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer", "blockBrokenParticles",
-                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "audioEditor", "programEditor", "rigEditor", "rigBuilder", "refreshEffectProxies",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "audioEditor", "programEditor", "rigEditor", "rigBuilder", "recovery", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():
