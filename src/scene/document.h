@@ -60,6 +60,9 @@ public:
     void appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files);
     void editComponent(qint64 id, const QString &key, const QJsonValue &value,
                        const QMap<QString, QByteArray> &files = {});
+    // The reference, changed nested files and overrides share one undo record.
+    void commitParticle(qint64 id, const QString &file, const QJsonValue &overrides,
+                        const QMap<QString,QByteArray> &files);
     // Revision invalidates structural caches on every apply, undo and redo.
     // Asset identity returns to its previous value on undo.
     quint64 revision() const { return m_revision; }

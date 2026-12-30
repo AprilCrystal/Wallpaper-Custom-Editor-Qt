@@ -13,6 +13,7 @@
 #include "scene/typography.h"
 #include "scene/effects.h"
 #include "scene/components.h"
+#include "scene/particles.h"
 
 #include <QCryptographicHash>
 #include <QPainter>
@@ -101,6 +102,26 @@ QJsonArray definitions(bool mcp)
     add("component_add","Append and select a native component by catalog name.",{{"root",file},{"name",file}},{"root","name"});
     add("particle_update","Edit native particle instance overrides, keeping bindings.",
         {{"id",id},{"parameters",parameters}},{"id","parameters"});
+    add("particle_templates","List standalone emitter, initializer, operator and renderer presets from the chosen assets.",
+        {{"root",file}},{"root"});
+    const QJsonObject pSection{{"type","string"},{"enum",QJsonArray{"system","instance","children","controlpoint",
+        "emitter","initializer","operator","renderer"}}};
+    const QJsonObject pNode{{"type","string"},{"description","Child indexes separated by /, e.g. 0/1. Empty for root."}};
+    const QJsonObject pStep{{"type","object"},{"properties",QJsonObject{
+        {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"set","add","replace","move","duplicate","remove"}}}},
+        {"section",pSection},{"node",pNode},{"index",index},{"to",index},{"name",file},
+        {"values",QJsonObject{{"type","object"},{"additionalProperties",scalar}}}}},
+        {"required",QJsonArray{"op","section"}},{"additionalProperties",false}};
+    const QJsonObject pSteps{{"type","array"},{"items",pStep},{"minItems",1},{"maxItems",scene::particles::MaxSteps}};
+    add("particle_get","Inspect a layer's particle system, nested references, signature and dependencies. "
+                       "Optional steps preview a draft without changing the document.",
+        {{"id",id},{"root",file},{"steps",pSteps}},{"id"});
+    add("particle_fields","Get typed parameters for a particle section. Provide a zero-based index except for "
+                          "system or instance. Use the same optional steps to query a draft.",
+        {{"id",id},{"root",file},{"node",pNode},{"section",pSection},{"index",index},{"steps",pSteps}},{"id","section"});
+    add("particle_edit","Apply one undoable batch to a particle layer. Use set with values, add/replace with a template "
+                        "name and root, or duplicate/move/remove by index. Optionally check the signature from particle_get.",
+        {{"id",id},{"root",file},{"steps",pSteps},{"expected",file}},{"id","steps"});
     add("component_follow","Toggle the editor's cursor position script on an unbound root layer.",
         {{"id",id},{"enabled",boolean}},{"id","enabled"});
     add("effect_stack","Read layer effects, zero-based passes, parameters, shader options, mask slots and particle settings.",
@@ -584,6 +605,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         }
         return {{"output", args.value("output")}};
     }
+    if (name == "particle_templates")
+        return {{"templates",scene::particles::templates(path(args.value("root").toString()))}};
     if (name == "component_list")
         return {{"components",scene::componentList(path(args.value("root").toString()))}};
     if (name == "effect_list")
@@ -764,6 +787,14 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name=="particle_get" || name=="particle_fields") {
+        const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
+        auto state=scene::particles::inspect(*m_doc,*id,root);
+        if (args.contains("steps")) state=scene::particles::preview(state,args.value("steps").toArray());
+        if (name=="particle_fields") return scene::particles::fields(state,args.value("node").toString(),
+            args.value("section").toString(),args.value("index").toInt(-1));
+        return state;
+    }
     if (name.startsWith("layer_") && name!="layer_preview") {
         if (m_surface && (!m_surface->editing() || stale())) throw Error("Enter a current live edit view first");
         auto op=name.mid(6);
@@ -818,7 +849,8 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     const bool design=name=="text_create" || name=="text_style" || name=="solid_create" ||
                       name=="compose_create" || name=="surface_style";
     const bool component=design || name=="asset_restore" || name=="media_replace" ||
-                         name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+                         name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" ||
+                         name=="particle_edit" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
@@ -826,7 +858,12 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const auto assets=m_doc->assetVersion();
         const auto budget = m_renderer->textures.status().value("limitBytes").toInteger() / (1024 * 1024);
         QJsonObject result;
-        if (name=="media_replace" || name=="asset_restore") {
+        if (name=="particle_edit") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            const auto root=args.contains("root") ? path(args.value("root").toString()) : QString();
+            result=scene::particles::edit(*m_doc,*id,root,args.value("steps").toArray(),args.value("expected").toString());
+            select(id);
+        } else if (name=="media_replace" || name=="asset_restore") {
             if (m_mask) throw Error("Finish the mask draft first");
             const auto source=path(args.value("path").toString());
             if (name=="media_replace") {

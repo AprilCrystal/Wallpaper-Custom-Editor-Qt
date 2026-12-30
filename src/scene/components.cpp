@@ -107,6 +107,17 @@ QJsonArray enumerate(const QString &selected, const QString &wanted, Files &targ
         } catch (const Error &) { if (!wanted.isEmpty()) throw; }
     };
     candidate("audio-bars","audio",[&](Files &f){ return audio(root,f,id); });
+    candidate("particle-basic","particle",[&](Files &f){
+        const QString key="particles/example.json";
+        const auto data=read(root,key);
+        const auto def=json::object(data,key);
+        if (def.value("material")!="materials/particle/halo.json" || def.value("emitter").toArray().isEmpty() ||
+            def.value("initializer").toArray().isEmpty() || !def.value("children").toArray().isEmpty())
+            throw Error("Invalid base particle preset");
+        read(root,"materials/particle/halo.json");
+        f.insert(key,data);
+        return QJsonObject{{"name","基础粒子"},{"particle",key}};
+    });
     candidate("cursor-follow","cursor",[&](Files &f){
         const QString key = "particles/examplecursorfollow.json";
         const auto data = read(root,key);

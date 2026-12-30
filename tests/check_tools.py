@@ -396,6 +396,22 @@ def authoring_requests(work):
         "part": request("component_add", name="fixture/0", root="authoring/assets"),
         "part_updated": request("particle_update", id=4, parameters={"size":2}),
         "part_result": request("effect_stack", id=4),
+        "element_library": request("particle_templates", root="authoring/assets"),
+        "part_graph": request("particle_get", id=4),
+        "part_draft": request("particle_get", id=4, steps=[
+            dict(op="set", section="system", values=dict(maxcount=125))]),
+        "part_fields": request("particle_fields", id=4, section="instance"),
+        "reject_particle_path": request("particle_edit", id=4, steps=[
+            dict(op="set", section="system", node="0", values=dict(maxcount=1))]),
+        "reject_particle_field": request("particle_edit", id=4, steps=[
+            dict(op="set", section="system", values=dict(maxcount=2)),
+            dict(op="set", section="system", values=dict(script="no"))]),
+        "part_unchanged": request("particle_get", id=4),
+        "part_system": request("particle_edit", id=4, steps=[
+            dict(op="set", section="system", values=dict(maxcount=125))]),
+        "part_committed": request("particle_get", id=4),
+        "part_restore": request("scene_undo"),
+        "part_roundtrip": request("particle_get", id=4),
         "reject_bad_particle": request("particle_update", id=4, parameters={"size":-1}),
         **{f"undo_stack_{i}": request("scene_undo") for i in range(7)},
         "undo_reused_effect": request("scene_undo"),
@@ -580,6 +596,13 @@ def check_authoring(results, png_hash):
     assert e["passes"][0]["masks"][0]["active"] and results["stack_cursor"]["follow"]
     assert results["parts"]["components"][0]["name"] == "fixture/0"
     assert results["part_result"]["particle"]["size"] == 2
+    assert results["element_library"]["templates"] == []
+    assert results["part_graph"] == results["part_unchanged"] == results["part_roundtrip"]
+    assert any(p["key"] == "size" and p["value"] == 2 for p in results["part_fields"]["parameters"])
+    assert results["part_system"]["addedFiles"] == 1 and results["part_system"]["changed"]
+    assert results["part_draft"]["changed"] and results["part_graph"]["file"] != results["part_committed"]["file"]
+    for name in ("part_committed", "part_draft"):
+        assert results[name]["nodes"][0]["definition"]["maxcount"] == 125
     assert [item["name"] for item in results["templates"]["effects"]] == ["scroll"]
     assert results["templates"]["effects"][0]["parameters"] == [
         dict(name="speedx", label="X speed", value=0.2, min=-2, max=2)]
@@ -666,7 +689,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 116
+    assert len(advertised) == len(tools) == 120
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     seek = tools.pop("timeline_seek")["inputSchema"]

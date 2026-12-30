@@ -82,6 +82,7 @@ with os.add_dll_directory(str(root)):
                     "text_create", "text_style", "solid_create", "compose_create", "asset_restore", "media_replace",
                     "canvas_guides", "canvas_align", "native_mode", "native_zoom", "native_click", "native_drag", "native_refresh",
                     "scene_new", "image_import", "effect_list", "effect_add", "component_list", "component_add",
+                    "particle_templates", "particle_get", "particle_fields", "particle_edit",
                     "component_follow", "particle_update", "effect_stack", "effect_update", "effect_move",
                     "effect_remove", "effect_mask", "mask_open", "mask_stroke", "mask_preview",
                     "mask_undo", "mask_redo", "mask_apply", "mask_cancel", "native_check"}
