@@ -13,6 +13,8 @@
 #include "particledialog.h"
 #include "audiodialog.h"
 #include "programdialog.h"
+#include "rigdialog.h"
+#include <QMenu>
 #include "scene/effectprogram.h"
 #include "scene/audio.h"
 #include "scene/particles.h"
@@ -586,6 +588,10 @@ void Window::menus()
     particleAction->setObjectName("editParticles");
     particleAction->setToolTip(tr("编辑所选图层的粒子系统和实例参数"));
     layers->addAction(particleAction);
+    rigAction=layerMenu->addAction(tr("骨骼与网格…"),QKeySequence("Ctrl+F11"),this,&Window::showRig);
+    rigAction->setObjectName("editRig");
+    rigAction->setToolTip(tr("编辑所选骨骼图层，或从场景中选择可用模型"));
+    layers->addAction(rigAction);
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
     effectAction->setToolTip(tr("选中图片或文本图层后添加 Wallpaper Engine 效果"));
@@ -1968,6 +1974,7 @@ void Window::updateActions()
     scriptAction->setEnabled(canAdd && !canvas->sceneLayout().layers.isEmpty());
     timelineAction->setEnabled(scriptAction->isEnabled());
     audioAction->setEnabled(canAdd);
+    rigAction->setEnabled(canAdd);
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
     particleAction->setEnabled(writable && !m_busy && layer->object.value("particle").isString());
@@ -2318,6 +2325,72 @@ void Window::addComponent()
         showEffects();
         change([root,key](scene::Document &doc){scene::addComponent(doc,root,key);});
     } catch (const pkg::Error &e) {status->setText(QString::fromUtf8(e.what()));}
+}
+
+void Window::showRig()
+{
+    if (!rigAction->isEnabled() || m_busy) return;
+    const auto root=assetRoot;
+    const quint64 ticket=serial;
+    const bool live=nativeMode;
+    runJob([root](scene::Document &doc){return scene::rig::list(doc,root);},
+           [this,root,ticket,live](const QJsonObject &report) {
+        if (serial!=ticket || nativeMode!=live || stopping || (live && !liveSurface->editing())) return;
+        const auto models=report.value("layers").toArray();
+        const auto issues=report.value("issues").toArray();
+        scene::ObjectId choice;
+        QMenu menu(this);
+        for (const auto &v : models) {
+            const auto item=v.toObject();
+            const auto id=item.value("id").toInteger();
+            if (!layerItems.contains(id)) continue;
+            const bool locked=item.value("locked").toBool();
+            if (selected==id && !locked) choice=id;
+            const auto text=QString("%1  %2    ·    %3 根骨骼    %4 个顶点").arg(id)
+                .arg(QString(layerItems.value(id)->text(0)).replace("&","&&"))
+                .arg(item.value("boneCount").toInt()).arg(item.value("vertices").toInt());
+            auto *action=menu.addAction(text+(locked ? tr("    已锁定") : QString()));
+            action->setData(id);
+            action->setEnabled(!locked);
+        }
+        for (const auto &v : issues) {
+            const auto error=v.toObject();
+            auto *text=menu.addAction(QString("%1    %2").arg(error.value("id").toInteger())
+                                                .arg(error.value("message").toString().left(80)));
+            text->setEnabled(false);
+        }
+        if (!choice) {
+            if (menu.isEmpty()) {
+                status->setText(tr("场景中未找到带骨骼或变形网格的图层。"));
+                return;
+            }
+            const auto *target=menu.exec(canvas->mapToGlobal(QPoint(20,28)));
+            if (!target || serial!=ticket || nativeMode!=live || stopping) return;
+            choice=target->data().toLongLong();
+            pickLayers(choice,false);
+        }
+        if (selected!=choice || m_busy) return;
+        const qint64 id=*choice;
+        auto draft=std::make_shared<scene::rig::Draft>();
+        auto texture=std::make_shared<QImage>();
+        runJob([owner=worker,root,id,draft,texture](scene::Document &doc) {
+            *draft=scene::rig::Draft::open(doc,id,root);
+            try { *texture=owner->renderer->layer(id,2048).pixels; }
+            catch (const pkg::Error &) { /* The dialog labels the untextured view. */ }
+            return QJsonObject{{"name",doc.get(id,"").toObject().value("name")}};
+        },[this,ticket,id,root,live,draft,texture](const QJsonObject &layer) {
+            const auto valid=[&] {
+                return serial==ticket && !stopping && selected==id && live==nativeMode &&
+                       (!live || liveSurface->editing());
+            };
+            if (!valid()) return;
+            const auto steps=editRig(this,*draft,layer.value("name").toString(QString::number(id)),*texture,theme);
+            if (!steps || steps->isEmpty() || !valid()) return;
+            change([root,id,ops=*steps,signature=draft->expected](scene::Document &doc){
+                scene::rig::edit(doc,id,root,ops,signature);
+            });
+        });
+    });
 }
 
 void Window::showProgram(bool create)

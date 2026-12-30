@@ -144,6 +144,11 @@ QTabBar::tab:selected { background:@surface; color:@primary; border-bottom-color
 QDialog#particleDialog QPushButton#particleUp, QDialog#particleDialog QPushButton#particleDown {
   min-width:30px; max-width:30px; padding:1px 2px; }
 QDialog#programDialog QTabWidget::pane { border:1px solid @line; }
+QDialog#rigDialog QLabel#rigRamp { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #365997,stop:0.25 #369bb5,stop:0.5 #57c290,stop:0.75 #edc252,stop:1 #df5037); }
+QDialog#rigDialog QDoubleSpinBox { min-height:24px; font-size:@smallpt; }
+QDialog#rigDialog QScrollArea { border:0; }
+QDialog#rigDialog QPushButton#rigApply:enabled,
 QDialog#programDialog QPushButton#programApply:enabled,
 QDialog#programDialog QPushButton#programAdd:enabled,
 QDialog#particleDialog QPushButton#particleApply:enabled,

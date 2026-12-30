@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "gui/window.h"
+#include "gui/rigcanvas.h"
+#include "rigfixture.h"
+#include <QCryptographicHash>
 #include "native/preview.h"
 #include "gui/timelineview.h"
 #include "gui/canvas.h"
@@ -942,6 +945,201 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void rigEditor_data() { nativePreview_data(); }
+    void rigEditor()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto player=qEnvironmentVariable("WPE_TEST_RIG_PLAYER");
+        const auto source=qEnvironmentVariable("WPE_TEST_RIG_PROJECT");
+        const auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (!root.isEmpty()) QSettings().setValue("assetRoot",root);
+        QString file=source;
+        if (file.isEmpty()) {
+            QVERIFY(player.isEmpty());
+            scene::Document doc("Mesh",128,128,"#000000");
+            rigfixture::append(doc);
+            QImage solid(64,64,QImage::Format_RGBA8888);
+            solid.fill(QColor(203,166,90));
+            doc.appendAsset("materials/body.tex",scene::effectTexture(solid,false));
+            file=dir.filePath("mesh.pkg");
+            doc.save(file);
+        } else {
+            QFile package(QFileInfo(file).dir().filePath("scene.pkg"));
+            QVERIFY(package.open(QIODevice::ReadOnly));
+            QCOMPARE(QCryptographicHash::hash(package.readAll(),QCryptographicHash::Sha256).toHex(),
+                     QByteArray("8a4e90a4a4f8d7441e70e6df9f66dd98ea1684f2536df0fa883a5086022ab260"));
+        }
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        if (player.isEmpty()) {
+            w.setAttribute(Qt::WA_DontShowOnScreen);
+            w.show();
+        } else {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QVERIFY(gui::showIsolatedHost(w));
+        }
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        auto *action=act("editRig");
+        QVERIFY(action && !action->isEnabled());
+        QCOMPARE(action->shortcut(),QKeySequence("Ctrl+F11"));
+        w.open(file);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        auto *view=static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        auto *base=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        QVERIFY(tree && view && base);
+        const int row=source.isEmpty() ? 0 : 1;
+        tree->setCurrentItem(tree->topLevelItem(row));
+        QTRY_VERIFY(action->isEnabled());
+        const auto cleanup=qScopeGuard([&] {if (w.nativeActive()) w.stopNative();});
+        auto centroid=[&](bool animated) {
+            if (w.busy()) return false;
+            if (player.isEmpty()) return true;
+            if (!w.nativeActive() || w.image().isNull()) return false;
+            const auto im=w.image();
+            double x=0,y=0;
+            int n=0;
+            for (int j=0;j<im.height();++j) for (int i=im.width()/3;i<im.width()*2/3;++i) {
+                const auto c=im.pixelColor(i,j);
+                if (c.red()<150 || c.green()<145) continue;
+                n++;
+                x+=i+.5;
+                y+=j+.5;
+            }
+            if (!n) return false;
+            const double projectedArea=double(n)*960*420/(im.width()*im.height());
+            return qAbs(x/n*960/im.width()-320-(animated ? 179.70 : 160.89))<2 &&
+                   qAbs(y/n*420/im.height()-(animated ? 214.79 : 221.17))<2 &&
+                   qAbs(projectedArea-(animated ? 21183 : 22238))<500;
+        };
+        if (!player.isEmpty()) {
+            w.startNative(player);
+            QTRY_VERIFY_WITH_TIMEOUT(centroid(true),24000);
+            w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
+            QTRY_VERIFY(view->editing() && !view->direct());
+            tree->setCurrentItem(tree->topLevelItem(row));
+            QTRY_VERIFY(action->isEnabled());
+        }
+        auto exercise=[&](bool apply){
+            QTimer timer;
+            bool done=false;
+            connect(&timer,&QTimer::timeout,&w,[&] {
+                auto *d=w.findChild<QDialog *>("rigDialog");
+                if (!d || !d->isVisible()) return;
+                timer.stop();
+                const auto closer=qScopeGuard([&]{if(d->isVisible()) d->reject();});
+                auto btn=[&](const char *key){return d->findChild<QPushButton *>(key);};
+                auto spin=[&](const char *key){return d->findChild<QDoubleSpinBox *>(key);};
+                auto *board=static_cast<gui::RigCanvas *>(d->findChild<QWidget *>("rigCanvas"));
+                auto *bones=d->findChild<QTreeWidget *>("rigBones");
+                auto *accept=btn("rigApply");
+                QVERIFY(board && bones && accept && !accept->isEnabled());
+                QCOMPARE(bones->topLevelItemCount(),1);
+                QCOMPARE(bones->topLevelItem(0)->childCount(),1);
+                auto drag=[&](QPointF p,QPointF offset,Qt::MouseButton button=Qt::LeftButton){
+                    auto send=[&](QEvent::Type kind,QPointF pos,Qt::MouseButton b,Qt::MouseButtons buttons) {
+                        QMouseEvent event(kind,pos,board->mapToGlobal(pos),b,buttons,Qt::NoModifier);
+                        QApplication::sendEvent(board,&event);
+                    };
+                    send(QEvent::MouseButtonPress,p,button,button);
+                    send(QEvent::MouseMove,p+offset,Qt::NoButton,button);
+                    send(QEvent::MouseButtonRelease,p+offset,button,Qt::NoButton);
+                };
+                if (!apply) {
+                    const auto start=board->jointPoint(0);
+                    drag(start,{8,9},Qt::RightButton);
+                    QVERIFY(QLineF(board->jointPoint(0),start+QPointF(8,9)).length()<.01);
+                    QVERIFY(!accept->isEnabled());
+                    btn("rigFit")->click();
+                    if (player.isEmpty()) capture(*d,"rig-bind-"+suffix);
+                    const auto before=board->jointPoint(1);
+                    drag(before,{16,-8});
+                    QVERIFY(QLineF(board->jointPoint(1),before+QPointF(16,-8)).length()<.1);
+                    QVERIFY(accept->isEnabled());
+                    btn("rigUndo")->click();
+                    QVERIFY(!accept->isEnabled());
+                    btn("rigRedo")->click();
+                    QVERIFY(accept->isEnabled());
+                    btn("rigUndo")->click();
+                    btn("rigMesh")->click();
+                    auto *choice=d->findChild<QSpinBox *>("rigPoint");
+                    QVERIFY(choice);
+                    choice->setValue(1);
+                    const auto p=board->vertexPoint(1);
+                    drag(p,{8,-6});
+                    QVERIFY(QLineF(board->vertexPoint(1),p+QPointF(8,-6)).length()<.1);
+                    if (player.isEmpty()) capture(*d,"rig-mesh-"+suffix);
+                    btn("rigUndo")->click();
+                    auto *owner=d->findChild<QComboBox *>("rigOwner0");
+                    QVERIFY(owner);
+                    owner->setCurrentIndex(owner->currentIndex()==1 ? 2 : 1);
+                    QVERIFY(btn("rigNormalize")->isEnabled() && !accept->isEnabled());
+                    btn("rigNormalize")->click();
+                    QVERIFY(accept->isEnabled());
+                    btn("rigUndo")->click();
+                    btn("rigPaint")->click();
+                    bones->setCurrentItem(bones->topLevelItem(0)->child(0));
+                    if (player.isEmpty()) capture(*d,"rig-weight-"+suffix);
+                    spin("rigRadius")->setValue(500);
+                    drag(board->vertexPoint(0),{20,6});
+                    QVERIFY(accept->isEnabled());
+                    btn("rigUndo")->click();
+                    auto *frame=d->findChild<QSpinBox *>("rigFrameNo");
+                    frame->setValue(source.isEmpty() ? 2 : 60);
+                    QCOMPARE(board->mode,gui::RigCanvas::Frame);
+                    spin("rigPose_angle")->setValue(18);
+                    if (player.isEmpty()) capture(*d,"rig-pose-"+suffix);
+                    frame->setValue(0);
+                    QVERIFY(btn("rigTween")->isEnabled());
+                    btn("rigTween")->click();
+                    btn("rigAttach")->click();
+                    QCOMPARE(d->findChild<QTreeWidget *>("rigInstances")->topLevelItemCount(),2);
+                    btn("rigDetach")->click();
+                    QCOMPARE(d->findChild<QTreeWidget *>("rigInstances")->topLevelItemCount(),1);
+                    btn("rigCancel")->click();
+                } else {
+                    btn("rigPlay")->click();
+                    auto *visible=d->findChild<QCheckBox *>("rig_visible");
+                    QVERIFY(visible && visible->isChecked());
+                    visible->click();
+                    QVERIFY(!visible->isChecked() && accept->isEnabled());
+                    if (player.isEmpty()) capture(*d,"rig-play-"+suffix);
+                    accept->click();
+                }
+                done=true;
+            });
+            timer.start(55);
+            action->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(done,15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),24000);
+        };
+        exercise(false);
+        QVERIFY(!w.isWindowModified());
+        QTRY_VERIFY_WITH_TIMEOUT(centroid(true),18000);
+        exercise(true);
+        QTRY_VERIFY_WITH_TIMEOUT(centroid(false),24000);
+        QVERIFY(w.isWindowModified());
+        if (player.isEmpty()) QVERIFY(!base->selection()->object["animationlayers"][0]["visible"].toBool());
+        act("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(centroid(true),24000);
+        QVERIFY(!w.isWindowModified());
+        QTRY_VERIFY(act("redo")->isEnabled());
+        act("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(centroid(false),24000);
+        if (w.nativeActive()) {
+            w.stopNative();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(),18000);
+        }
     }
 
     void programEditor_data() { nativePreview_data(); }
