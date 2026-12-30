@@ -235,6 +235,12 @@ void Wallpaper::requireWeb() const
     if (!isWeb()) throw Error("Open a Web wallpaper first");
 }
 
+QJsonObject Wallpaper::webCheck() const
+{
+    requireWeb();
+    return web::check(current.assets,current.entry);
+}
+
 QJsonObject Wallpaper::webFiles() const
 {
     requireWeb();
@@ -498,6 +504,8 @@ QJsonObject Wallpaper::saveAs(const QString &directory)
 
 void Wallpaper::previewProject(const QString &directory) const
 {
+    if (isWeb() && webCheck()["blocked"].toInt())
+        throw Error("Local Web references escape this project or contain invalid paths");
     publish(directory);
 }
 } // namespace wpe::project

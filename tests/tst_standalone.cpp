@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "project/movie.h"
+#include "project/web.h"
 #include "project/wallpaper.h"
 #include "moviefixture.h"
 #include <QtTest>
@@ -251,6 +252,73 @@ private slots:
         QVERIFY(!QFile::exists(saved+"/.local/ignore.js"));
         QVERIFY(!QFile::exists(saved+"/ignore.pem"));
         QCOMPARE(result.webPage("css/main.css")["text"],text);
+    }
+
+    void webAnalysis()
+    {
+        Wallpaper w(Wallpaper::NewWeb{"工作区"});
+        QCOMPARE(w.webCheck()["counts"].toObject()["local"],2);
+        w.addWeb("start.html","<!doctype html>\n"
+                "<html><head><base href=\"pages/\">\n"
+                "<link rel=\"stylesheet\" href=\"../css/layout.css?v=2\">\n"
+                "<style>.wall { background:url('paper%20A.png') }</style>\n"
+                "<script type=\"module\" src=\"../js/app.js\"></script></head>\n"
+                "<body><!-- <img src=\"ghost.png\"> -->\n"
+                "<img src=\"case.png\"><a href=\"#Hi\">🌕</a>\n"
+                "<img src=\"missing.svg\"><img src=\"https://example.org/location?token=do-not-echo\">\n"
+                "<img src=\"data:image/png;base64,SECRET\"><script>fetch(\"data.json\")</script>\n"
+                "</body></html>");
+        w.addWeb("css/layout.css","@import \"colors.css\";\n"
+                "/* url(ghost.png) */\n"
+                "body { background: url(\"../pages/paper%20A.png#image\") }");
+        w.addWeb("css/colors.css","body { color: red; }");
+        w.addWeb("pages/paper A.png","image");
+        w.addWeb("pages/Case.png","image");
+        w.addWeb("pages/data.json","42");
+        w.addWeb("js/app.js","import {start} from './part.js';\n"
+                "const data = new URL('../pages/data.json',import.meta.url);\n"
+                "im.src = '/frame/' + k;\n"
+                "const element = fetch(\"data.json\");\n"
+                "start(); // fetch('ignored')\n"
+                "");
+        w.addWeb("js/part.js","export function start() {}");
+        w.setEntry("start.html");
+        const auto report=w.webCheck();
+        const auto counts=report["counts"].toObject();
+        const auto encoded=QJsonDocument(report).toJson(QJsonDocument::Compact);
+        QVERIFY2(!report["syntaxErrors"].toInt() && counts["local"]==9,encoded.constData());
+        for (const auto *name : {"base","fragment","missing","case","external","embedded","runtime"})
+            QVERIFY2(counts[name]==1,encoded.constData());
+        QCOMPARE(report["blocked"],0);
+        QVERIFY(!encoded.contains("do-not-echo") && !encoded.contains("SECRET"));
+        QVERIFY(!encoded.contains("ghost.png") && !encoded.contains("ignored"));
+        QVERIFY(report["notStaticallyLinked"].toArray().contains("style.css"));
+        w.addWeb("js/part.js","fetch('%2e%2e/private'); fetch('bad%XX'); fetch('file:///secret')",
+                 w.webPage("js/part.js")["sha256"].toString());
+        // fetch() uses the base of the HTML document, so one parent stays inside.
+        QCOMPARE(w.webCheck()["blocked"],2);
+        w.addWeb("js/part.js","fetch('%2e%2e/%2E%2E/secret');",w.webPage("js/part.js")["sha256"].toString());
+        QCOMPARE(w.webCheck()["blocked"],1);
+        QTemporaryDir folder;
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,w.previewProject(folder.filePath("preview")));
+        QVERIFY(!QFileInfo::exists(folder.filePath("preview")));
+        w.undo();
+        w.undo();
+        QCOMPARE(w.webCheck(),report);
+        w.previewProject(folder.filePath("preview"));
+        QCOMPARE(read(folder.filePath("preview/pages/data.json")),"42");
+        const auto source=QString::fromUtf8("<p>🌕</p>\n<script>const x = ;</script>");
+        const auto syntax=web::analyze("html",source,true);
+        const auto issues=syntax["diagnostics"].toArray();
+        QVERIFY(!issues.isEmpty());
+        QCOMPARE(issues.first().toObject()["line"],2);
+        QVERIFY(issues.first().toObject()["start"].toInt()>=source.indexOf("const"));
+        QVERIFY(!syntax["tokens"].toArray().isEmpty());
+        QVERIFY(web::analyze("json","false",false)["diagnostics"].toArray().isEmpty());
+        QVERIFY(!web::analyze("json","",false)["diagnostics"].toArray().isEmpty());
+        QVERIFY(!web::analyze("json","1,2",false)["diagnostics"].toArray().isEmpty());
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,web::analyze("python","print()",false));
+        QVERIFY_THROWS_EXCEPTION(pkg::Error,web::analyze("css",QString(web::MaxSyntax+1,'x'),false));
     }
 
     void webPages()
