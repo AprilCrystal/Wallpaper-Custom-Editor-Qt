@@ -1,6 +1,6 @@
-# WPE Tools 0.16.1 · CLI 和 MCP
+# WPE Tools 0.16.2 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **123 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **125 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -43,6 +43,28 @@ $calls = @(
 )
 $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 ```
+
+## 自定义多通道效果
+
+在同一进程先调用 `effect_program` 传入图层 `id`。返回的 `presets` 包含 `gain`、`negative` 和 `mix`，可直接用作通道对象。下例使用 PowerShell 7，从刚导出的图层创建一个先调增益再反相的效果。请把 `$target` 和 `$layer` 换成自己的工程路径和图层编号。
+
+```powershell
+$idJson = @{id = $layer} | ConvertTo-Json -Compress
+$draft = .\wpe-tools.exe --open $target effect_program $idJson | ConvertFrom-Json
+$program = @{name = '反相'; passes = @($draft.presets.gain, $draft.presets.negative)}
+$argsFx = @{id = $layer; program = $program}
+$calls = @(
+    @{name = 'scene_open'; arguments = @{input = $target}}
+    @{name = 'effect_build'; arguments = $argsFx + @{validateOnly = $true}}
+    @{name = 'effect_build'; arguments = $argsFx}
+    @{name = 'effect_stack'; arguments = @{id = $layer}}
+)
+$calls | ConvertTo-Json -Depth 12 | .\wpe-tools.exe run -
+```
+
+这段演示只打印结果，不写回磁盘。要降低亮度并导出，请在同一批请求中追加 `effect_update` 和 `project_export`。在 `effect_update` 传入图层 `id`、新效果的零基 `index`、`pass:0` 和 `parameters:{"gain":0.5}`。MCP 在同一会话使用完全相同的参数。修改已有自定义效果时先用 `effect_program` 传入 `id` 和 `index`，连同当前返回的 `expected` 一起提交。每次修改实例后重新读取版本。
+
+`program` 包含名称 `name` 和 1 至 8 项的数组 `passes`。每项使用唯一 `key`（1 至 24 位，小写字母开头，可含小写字母、数字及下划线），分辨率除数 `scale`（1、2、4、8，末项固定 1），顶点源码 `vertex`（推荐 `"auto"`）、片元源码 `fragment` 和 1 至 4 项的数组 `inputs`。以 `last` 引用上一通道，首项等同原图。以 `source` 引用原图，或填入前面某一项的键。额外槽还能填 `tex:materials/example.tex`。槽号按数组位置对应 `g_Texture0` 至 `g_Texture3`。运行时以原生播放器实际编译为准。详见[格式、限制和测量](effects.md)。
 
 ## 在效果槽中绘制遮罩
 
@@ -263,7 +285,9 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `compose_create` | 同上 | 创建原生合成层，默认复制背景 |
 | `surface_style` | id 及上述可选设置 | 修改已有纯色或合成层 |
 | `image_import` | path, name? | 添加并选中图片层。返回 `id`、`name`、包内的 `texture`、`material`、`model` 路径，以及图片 `width`、`height`、初始倍率 `scale` |
-| `effect_list` | root | 无需打开场景。返回可用模板数组 `effects`。每项含模板名 `name`、显示标题 `title` 和参数列表 `parameters` |
+| `effect_list` | root | 无需打开场景。返回 `effects`，含模板名、标题和初始化参数。扩展模板按默认值添加，`routes`、`fbos` 显示通道及缓冲，添加后在指定通道修改参数 |
+| `effect_program` | id, index? | 查询自定义效果源码、预设及工程 TEX。指定现有自定义效果的索引时返回当前版本 `expected` |
+| `effect_build` | id, program, index?, expected?, validateOnly?, trusted? | 检查、新建或修改多通道效果。只检查时不改变文档。动态交互中提交修改必须明确指定 `trusted:true` |
 | `effect_add` | id, root, name, parameters? | 为指定图片或文本层追加效果并选中该层，返回图层 `id`、从零起算的效果 `index`、模板 `name`、`effectId`、`passId`、`addedFiles` 和 `parameters` |
 
 文本的 `font` 使用 `font_list` 返回的值。读取引擎字体要同时传 `root`。也可以用 `fontPath` 导入获准嵌入的 TTF 或 OTF，最大 32 MiB。两者互斥。默认系统别名为 `systemfont_arial`。通用颜色 `color` 和 `backgroundColor` 使用 `#RRGGBB`。不透明度 `opacity` 为 0–1，`brightness` 和 `backgroundBrightness` 为 0–16。其他可选字段有 `opaqueBackground`、`pointSize`、`horizontal`（left / center / right）、`vertical`（top / center / bottom）、`letterSpacing`、`lineSpacing`、`paddingX`、`paddingY`、`limitWidth`、`maxWidth`、`limitRows`、`maxRows`、`ellipsis`。旧版单值边距要同时修改 X 和 Y 到相同值。
