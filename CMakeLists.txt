@@ -6,7 +6,7 @@ if(CMAKE_HOST_WIN32 AND IS_ABSOLUTE "${CMAKE_CXX_COMPILER}" AND
     get_filename_component(wpe_driver_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(ENV{PATH} "${wpe_driver_dir};$ENV{PATH}")
 endif()
-project(WallpaperCustomEditor VERSION 0.16.2 LANGUAGES CXX C)
+project(WallpaperCustomEditor VERSION 0.17.0 LANGUAGES CXX C)
 
 # A later Ninja invocation can have a different PATH. Apply this only to
 # toolchain subprocesses, preserving existing launchers and the user's PATH.
@@ -104,7 +104,7 @@ target_link_libraries(wpe_pkg PUBLIC Qt6::Core)
 
 include(cmake/SceneSyntax.cmake)
 add_library(wpe_scene STATIC src/scene/document.cpp src/scene/properties.cpp src/scene/conditions.cpp src/scene/definitions.cpp src/scene/bindings.cpp
-    src/scene/curves.cpp src/scene/timeline.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp
+    src/scene/curves.cpp src/scene/timeline.cpp src/scene/particles.cpp src/scene/particlefields.cpp src/scene/audio.cpp src/scene/rigformat.cpp
     src/scene/syntax.cpp src/scene/scripts.cpp src/scene/scriptsymbols.cpp src/scene/layers.cpp src/scene/jsonedit.cpp src/scene/resources.cpp src/scene/assets.cpp
     src/scene/authoring.cpp src/scene/typography.cpp src/scene/design.cpp src/scene/effects.cpp src/scene/effectroutes.cpp src/scene/effectlibrary.cpp src/scene/effectprogram.cpp src/scene/components.cpp src/scene/stack.cpp)
 target_link_libraries(wpe_scene PUBLIC wpe_pkg Qt6::Gui PRIVATE LZ4::lz4_shared wpe_syntax)
@@ -186,6 +186,11 @@ if(BUILD_TESTING)
     target_link_libraries(tst_particles PRIVATE wpe_scene Qt6::Test)
     wpe_deploy_runtime(tst_particles)
     add_test(NAME particles COMMAND tst_particles)
+    add_executable(tst_rig tests/tst_rig.cpp)
+    set_target_properties(tst_rig PROPERTIES AUTOMOC ON)
+    target_link_libraries(tst_rig PRIVATE wpe_scene Qt6::Test)
+    wpe_deploy_runtime(tst_rig)
+    add_test(NAME rig COMMAND tst_rig)
     add_executable(tst_timeline tests/tst_timeline.cpp)
     set_target_properties(tst_timeline PROPERTIES AUTOMOC ON)
     target_link_libraries(tst_timeline PRIVATE wpe_scene Qt6::Test)
