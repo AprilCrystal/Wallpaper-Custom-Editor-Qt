@@ -267,6 +267,7 @@ Obj edit(Document &doc,qint64 id,const QString &root,const Arr &steps,const QStr
 
 Obj create(Document &doc,qint64 id,const Obj &recipe,const Arr &steps,const QString &expected,bool validateOnly)
 {
+    ensure(!doc.locked(id),"图层已锁定，请先解锁。");
     const auto source=Source::open(doc,id);
     ensure(expected.isEmpty() || source.signature==expected,"图片或场景编号已更改，请重新读取图层。");
     auto draft=source.build(recipe);

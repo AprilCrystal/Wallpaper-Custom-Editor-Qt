@@ -10,6 +10,7 @@ struct Source {
     qint64 id=0,nextId=0;
     QString image,material,texture,signature,shader;
     QByteArray descriptor;
+    bool locked=false;
     QSize size,storage;
     QImage pixels;
     static Source open(Document &doc,qint64 id);

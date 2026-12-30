@@ -272,8 +272,8 @@ QString plain(QJsonValue value)
 
 Source Source::open(Document &doc,qint64 id)
 {
-    check(!doc.locked(id),"图层已锁定，请先解锁。");
     Source s;
+    s.locked=doc.locked(id);
     s.id=id;
     s.nextId=availableObjectId(doc).value_or(-1);
     const auto layer=doc.get(id,"").toObject();
@@ -328,7 +328,7 @@ Source Source::open(Document &doc,qint64 id)
 
 Obj Source::info() const
 {
-    return {{"id",id},{"image",image},{"material",material},{"texture",texture},{"shader",shader},
+    return {{"id",id},{"image",image},{"material",material},{"texture",texture},{"shader",shader},{"locked",locked},
             {"width",size.width()},{"height",size.height()},{"storageWidth",storage.width()},
             {"storageHeight",storage.height()},{"signature",signature}};
 }
@@ -344,6 +344,7 @@ Draft Source::build(const Obj &recipe) const
     draft.expected=signature;
     draft.model=Model::read(encode(plan,size,material));
     if (plan.play) draft.apply({Obj{{"op","attach"},{"clip",1}}});
+    draft.locked=locked;
     return draft;
 }
 } // namespace wpe::scene::rig
