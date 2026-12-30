@@ -607,7 +607,7 @@ QJsonArray definitions(bool mcp)
         {{"x",real},{"y",real},{"toggle",boolean},{"candidate",layer},{"timeoutMs",bounded(0,30000,0)}});
     add("native_drag", "Edit: move selected layer by canvas dx,dy and refresh. Interact: read or await a real drag.",
         {{"dx",real},{"dy",real},{"timeoutMs",bounded(0,30000,0)}});
-    add("native_pick", "Probe an aligned live edit frame by scene coordinates. List candidates with source frame/project-defaults/document/none, boundsOnly and temporary dx,dy. Does not select.",
+    add("native_pick", "Probe an aligned live edit frame by scene coordinates. List candidates with source frame/project-defaults/document/none, boundsOnly and temporary dx,dy. A non-translation includes matrix [m11,m12,m21,m22,dx,dy] from saved to displayed scene. occluded counts masked probe samples. Does not select.",
         {{"x",real},{"y",real}},{"x","y"});
     add("native_transform","Set selected layer local scales and/or rotation in degrees in one live edit and reload.",
         {{"scaleX",real},{"scaleY",real},{"rotation",real}});

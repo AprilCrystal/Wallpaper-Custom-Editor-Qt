@@ -47,7 +47,7 @@ public:
     QPolygonF handles() const;
     const QImage &currentFrame() const { return frame; }
     std::function<void(QJsonObject)> transformLayer;
-    void setHitOffset(QPointF offset);
+    void setHitTransform(const QTransform &map);
     bool cancelGesture();
     Guides guides;
     double viewScale() const { return geometry.content.width()/devicePixelRatioF()/qMax(1,geometry.scene.width()); }
@@ -88,7 +88,7 @@ private:
     std::optional<Layer> active;
     enum class Grip { None, Scale, Rotate };
     Grip grip = Grip::None;
-    QPointF hitOffset;
+    QTransform hitTransform;
     Pose draft;
     Grip gripAt(QPointF physical) const;
     QJsonObject transformAt(QPointF scenePoint);

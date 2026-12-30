@@ -160,7 +160,7 @@ QJsonObject Tools::refresh()
                         try {
                             select(hit.id);
                             outline();
-                            m_surface->setHitOffset(hit.offset);
+                            m_surface->setHitTransform(hit.correction);
                         } catch (const Error &e) { m_interactionError=QString::fromUtf8(e.what()); }
                     });
                 } catch (const Error &e) { m_interactionError=QString::fromUtf8(e.what()); }
@@ -256,7 +256,7 @@ QJsonObject Tools::interact(const QString &name, const QJsonObject &args)
         if (args.value("toggle").toBool() || !id || !selection().contains(*id))
             select(id,args.value("toggle").toBool());
         outline();
-        if ((hit.matched || hit.projected) && id==m_selected) m_surface->setHitOffset(hit.offset);
+        if ((hit.matched || hit.projected) && id==m_selected) m_surface->setHitTransform(hit.correction);
         return m_selected ? layout.at(*m_selected).state() : QJsonObject{{"selected",false}};
     }
     if (args.size()!=2 || !args.contains("dx") || !args.contains("dy") || !m_selected)

@@ -22,7 +22,7 @@ struct Layer {
     QTransform parent, world;
     QRectF rect;
     double opacity = 1;
-    bool visible = true, locked = false, moving = false;
+    bool visible = true, locked = false, moving = false, dynamicShape = false;
     QImage proxy;
     QSize nativeSize;
     QByteArray mask;
@@ -45,6 +45,8 @@ struct LivePick {
     QPointF offset;
     bool matched=false, projected=false, boundsOnly=false;
     double agreement=0;
+    int occluded=0;
+    QTransform correction; // Stored scene to the displayed scene, only for this pick.
     QJsonObject json() const;
 };
 

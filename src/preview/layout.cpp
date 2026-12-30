@@ -180,8 +180,12 @@ void Layout::update()
         const int p = index.value(l.object.value("parent").toInteger(-1), -1);
         l.parent = p < 0 ? root : layers.at(p).world;
         l.locked = l.object.value("locktransforms").toBool() || (p>=0 && layers.at(p).locked);
-        const auto origin=l.object.value("origin").toObject();
-        l.moving=origin.value("script").isString() || origin.contains("animation") || (p>=0 && layers.at(p).moving);
+        const auto driven=[&](const QString &key) {
+            const auto v=l.object.value(key).toObject();
+            return v.value("script").isString() || v.contains("animation");
+        };
+        l.dynamicShape=driven("scale") || driven("angles") || (p>=0 && layers.at(p).dynamicShape);
+        l.moving=l.dynamicShape || driven("origin") || (p>=0 && layers.at(p).moving);
         l.visible = l.pose.visible && (p < 0 || layers.at(p).visible);
         l.opacity = l.pose.opacity * (p < 0 ? 1 : layers.at(p).opacity);
         l.world = l.pose.matrix() * l.parent;

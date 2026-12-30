@@ -178,6 +178,15 @@ def assess(api,case):
                     choice=api("native_click",x=px,y=py)
                     require(choice["id"]==target and choice["canvasX"]==164,"document transform changed")
             rows[-1]["bounds"]=list(bounds)
+            for row in rows[-3:]:
+                m=row.get("affine")
+                if m:
+                    a,b,c,d,tx,ty=m
+                    cx,cy=a*164+c*180+tx,b*164+d*180+ty
+                    rx,ry=abs(a)*60+abs(c)*44,abs(b)*60+abs(d)*44
+                    box=[cx-rx,cy-ry,cx+rx,cy+ry]
+                    row["boxError"]=round(max(abs(a-b) for a,b in zip(box,bounds)),4)
+                    row["reflection"]=(a*d-b*c)<0
         check(164,180,None,"stale")
         check(605,60,None,"outside")
         require(not api("scene_status")["dirty"] and api("scene_get",id=target)==original,"picked into scene")
@@ -273,6 +282,8 @@ if __name__=="__main__":
         print({k:v for k,v in result.items() if k!="rows"})
         if not args.observe:
             require(not any(result[k] for k in ("missed","false","coverMismatch")),"incorrect selection")
+            require(all(r.get("boxError",1e6)<=3.5 and r["reflection"]==(r["case"]=="mirrored")
+                        for r in result["rows"] if r["test"]=="shape"),"incorrect transformed outline")
             require(all(not r["limited"] and (r["wanted"]!=1 or
                     (r["source"]=="frame" and r.get("error",1e6)<=3)) for r in result["rows"]),"unstable estimate")
     else:

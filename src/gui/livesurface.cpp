@@ -439,16 +439,15 @@ void LiveSurface::setSelection(const Layer *layer)
 {
     cancelGesture();
     active.reset();
-    hitOffset={};
     if (layer && !layer->locked) { active=*layer; draft=layer->pose; }
-    setHitOffset({});
+    setHitTransform({});
 }
 
-void LiveSurface::setHitOffset(QPointF offset)
+void LiveSurface::setHitTransform(const QTransform &map)
 {
-    hitOffset=offset;
+    hitTransform=map.isInvertible() ? map : QTransform{};
     selection=active && !active->rect.isEmpty()
-        ? active->imageMatrix().map(QPolygonF(active->rect)).translated(offset) : QPolygonF{};
+        ? (active->imageMatrix()*hitTransform).map(QPolygonF(active->rect)) : QPolygonF{};
     update();
 }
 
@@ -473,7 +472,7 @@ QPolygonF LiveSurface::handles() const
     const auto matrix=QTransform::fromScale(1,-1)*draft.matrix()*active->parent;
     auto points=matrix.map(QPolygonF(active->rect)).mid(0,4);
     for (auto &pt : points) {
-        pt+=delta+hitOffset;
+        pt=hitTransform.map(pt)+delta;
         pt=QPointF(pt.x()*geometry.content.width()/geometry.scene.width(),
                    pt.y()*geometry.content.height()/geometry.scene.height())+geometry.content.topLeft();
     }
@@ -504,8 +503,9 @@ QJsonObject LiveSurface::transformAt(QPointF point)
 {
     if (!active || grip==Grip::None) return {};
     draft=active->pose;
-    const auto anchor=active->anchor()+hitOffset;
-    const auto a=active->localDelta(start-anchor), b=active->localDelta(point-anchor);
+    const auto anchor=active->anchor();
+    const auto base=hitTransform.inverted();
+    const auto a=active->localDelta(base.map(start)-anchor), b=active->localDelta(base.map(point)-anchor);
     if (QLineF({},a).length()<.001 || QLineF(start,point).length()<.01) return {};
     if (grip==Grip::Scale) {
         const auto factor=qBound(.001,QLineF({},b).length()/QLineF({},a).length(),1000.);

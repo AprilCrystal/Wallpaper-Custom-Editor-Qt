@@ -324,7 +324,7 @@ Window::Window(QString style, QString mode)
                 (nativeMode && !liveSurface->editing()) || !hit.id || !canvas->sceneLayout().index.contains(*hit.id)) return;
             canvas->group.clear();
             pickLayers(hit.id,false);
-            if (nativeMode && hit.id==selected) liveSurface->setHitOffset(hit.offset);
+            if (nativeMode && hit.id==selected) liveSurface->setHitTransform(hit.correction);
             if (hit.boundsOnly) status->setText(tr("按图层边界选中    此处没有可确认的像素"));
             else if (hit.matched) status->setText(tr("按原生帧定位    选框为点击时位置"));
             else if (hit.projected) status->setText(tr("按工程投影选中    变换写入基础属性"));
@@ -335,7 +335,7 @@ Window::Window(QString style, QString mode)
         if (!toggle && !hit.matched && !hit.projected) hit.id=canvas->sceneLayout().selectedGroup(hit.id,selected);
         pickLayers(hit.id,toggle);
         if ((hit.matched || hit.projected) && hit.id==selected) {
-            liveSurface->setHitOffset(hit.offset);
+            liveSurface->setHitTransform(hit.correction);
             status->setText(hit.matched ? tr("按原生帧定位    选框为点击时位置，变换写入基础属性") :
                                           tr("按工程投影定位    变换写入基础属性"));
         } else if (selected && canvas->selection() && canvas->selection()->moving) {
