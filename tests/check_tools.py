@@ -585,7 +585,29 @@ def rig_requests(work):
     (files.parent/"wpe-package.json").write_text(json.dumps(dict(format="wpe-pkg-1",version="PKGV0024",
         entries=["scene.json","models/m.json","models/m.mdl","materials/m.json"])))
     change=[dict(op="vertex",index=2,x=2)]
+    recipe=dict(columns=4,rows=3,bones=[dict(name="根",x=0,y=-1),dict(parent=0,x=0,y=1)],
+                motions=[dict(name="形变",lastFrame=4,mode="mirror",fps=24)])
+    steps=[dict(op="frame",clip=1,bone=1,frame=4,angle=-45),
+           dict(op="tween",clip=1,bone=1,frame=0,end=4,easing="linear")]
     return {
+        "skin_new": request("scene_new",title="Mesh",width=256,height=128,background="#303030",discard=True),
+        "skin_layer": request("image_import",path="scene.png"),
+        "skin_original": request("rig_source",id=1),
+        "reject_skin_parent": request("rig_create",id=1,recipe=dict(recipe,bones=[dict(x=0,y=1,parent=0)])),
+        "reject_skin_stale": request("rig_create",id=1,recipe=recipe,expected="old"),
+        "reject_skin_badstep": request("rig_create",id=1,recipe=recipe,steps=[dict(op="vertex",index=20,x=5)]),
+        "skin_check": request("rig_create",id=1,recipe=recipe,steps=steps,validateOnly=True),
+        "skin_future": request("rig_pose",id=1,clip=1,frame=2,recipe=recipe,steps=steps),
+        "skin_before": request("rig_preview",id=1,recipe=recipe,steps=steps,metadataOnly=True),
+        "skin_empty": request("rig_list"),
+        "skin_create": request("rig_create",id=1,recipe=recipe,steps=steps),
+        "skin_now": request("rig_pose",id=1,clip=1,frame=2),
+        "skin_info": request("rig_get",id=1),
+        "reject_skin_repeat": request("rig_create",id=1,recipe=recipe),
+        "skin_undo": request("scene_undo"),
+        "skin_restore": request("rig_source",id=1),
+        "skin_redo": request("scene_redo"),
+        "skin_again": request("rig_get",id=1),
         "mesh_open": request("scene_open",input="mesh",discard=True),
         "mesh_layers": request("rig_list"),
         "mesh_info": request("rig_get",id=27),
@@ -605,6 +627,13 @@ def rig_requests(work):
 
 
 def check_authoring(results, png_hash):
+    assert results["skin_original"]==results["skin_restore"] and not results["skin_empty"]["layers"]
+    assert results["skin_check"]["wouldChange"] and not results["skin_check"]["changed"]
+    assert results["skin_check"]["sha256"]==results["skin_create"]["sha256"] and results["skin_create"]["changed"]
+    assert results["skin_future"]==results["skin_now"] and results["skin_before"]["texture"]
+    assert abs(results["skin_now"]["bones"][1]["angles"][2]+22.5)<.0001
+    assert results["skin_info"]==results["skin_again"] and results["skin_info"]["vertices"]==20
+    assert results["skin_info"]["bones"][0]["name"]=="根" and results["skin_info"]["triangles"]==24
     assert results["mesh_sheet"]["renderWidth"]==300 and not results["mesh_sheet"]["texture"]
     assert results["mesh_info"]==results["mesh_reverted"]
     assert results["mesh_pose"]["bones"]==[] and results["mesh_layers"]["layers"][0]["vertices"]==3
@@ -773,7 +802,7 @@ def check_read_root(exe, work, source):
 
 def check_catalog(advertised, calls, server=None):
     tools = {t["name"]: t for t in advertised}
-    assert len(advertised) == len(tools) == 131
+    assert len(advertised) == len(tools) == 133
     assert set(tools) == {c["name"] for c in calls}
     assert tools.pop("native_check")["inputSchema"]["required"]==["player"]
     spectrum = tools.pop("native_spectrum")["inputSchema"]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "rigfixture.h"
-#include "scene/rig.h"
+#include "scene/rigbuild.h"
 #include "scene/assets.h"
 #include "scene/authoring.h"
 #include <QtTest>
@@ -166,6 +166,118 @@ private slots:
         const QJsonArray same{QJsonObject{{"op","vertex"},{"index",2},{"x",32}}};
         QVERIFY(!edit(doc,10,{},same).value("changed").toBool());
         QCOMPARE(doc.revision(),revision);
+    }
+
+    void buildFromImage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        scene::Document doc("Mesh",256,128,"#000000");
+        QImage input(120,80,QImage::Format_RGBA8888);
+        input.fill(Qt::white);
+        const auto img=dir.filePath("Texture.png");
+        QVERIFY(input.save(img));
+        scene::importImage(doc,img);
+        const auto origin=doc.get(1,"").toObject();
+        const auto source=Source::open(doc,1);
+        QCOMPARE(source.size,input.size());
+        QCOMPARE(source.shader,"genericimage4");
+        auto b=origin;
+        b.insert("id",2);
+        doc.appendLayer(b,{});
+        auto skin=Source::open(doc,1);
+        const QJsonObject root{{"name","固定点"},{"x",-60},{"y",0}};
+        const QJsonObject tip{{"x",60},{"y",0}};
+        const QJsonObject elbow{{"x",20},{"y",-25},{"parent",0}};
+        const QJsonObject options{{"columns",4},{"rows",2},{"bones",QJsonArray{root,tip}},
+            {"motions",QJsonArray{QJsonObject{{"name","展开"},{"lastFrame",4},{"fps",30}},
+                                  QJsonObject{{"name","返回"},{"mode","mirror"},{"lastFrame",8}}}}};
+        auto test=skin.build(options);
+        QCOMPARE(test.model.count,15);
+        QCOMPARE(test.model.indices.size(),48);
+        QCOMPARE(test.model.vertex(0).uv,QVector2D(0,1));
+        QCOMPARE(test.model.vertex(14).uv,QVector2D(1,0));
+        QCOMPARE(test.model.vertex(9).bones[0],1);
+        QCOMPARE(test.model.vertex(9).weights[0],1.f);
+        QCOMPARE(test.model.vertex(7).weights[0],.5f);
+        QCOMPARE(test.model.vertex(7).weights[1],.5f);
+        QCOMPARE(test.model.bones[1].parent,0);
+        QCOMPARE(test.model.bind(1)(0,3),120.f);
+        QCOMPARE(test.model.pose(2,8).deform(test.model.vertex(7)),QVector3D());
+        QCOMPARE(test.model.clips.at(1).mode,"mirror");
+        QCOMPARE(test.instances.first().toObject()["id"].toInteger(),3);
+        auto variant=options;
+        variant.insert("play",false);
+        variant.insert("bones",QJsonArray{root,tip,elbow});
+        variant.insert("binding","rigid");
+        auto fork=skin.build(variant);
+        QCOMPARE(fork.model.bones[2].parent,0);
+        QCOMPARE(fork.model.bind(2)(0,3),80.f);
+        QVERIFY(fork.instances.isEmpty());
+        for (int i=0;i<fork.model.count;++i)
+            QCOMPARE(fork.model.vertex(i).weights[0],1.f);
+
+        const QJsonArray edits{QJsonObject{{"op","frame"},{"bone",1},{"clip",1},{"frame",4},{"y",32}},
+                              QJsonObject{{"op","tween"},{"bone",1},{"clip",1},{"frame",0},{"end",4}}};
+        QVERIFY_EXCEPTION_THROWN(create(doc,1,options,edits,source.signature),pkg::Error);
+        const auto count=doc.assets().entries().size();
+        const auto check=create(doc,1,options,edits,skin.signature,true);
+        QCOMPARE(check["newFiles"].toInt(),2);
+        QCOMPARE(doc.assets().entries().size(),count);
+        auto result=create(doc,1,options,edits,skin.signature);
+        QCOMPARE(check["sha256"],result["sha256"]);
+        QCOMPARE(doc.get(2,"").toObject(),b);
+        QCOMPARE(doc.assets().entries().size(),count+2);
+        auto draft=Draft::open(doc,1);
+        QCOMPARE(draft.model.pose(1,2).deform(draft.model.vertex(7)),QVector3D(0,8,0));
+        QVERIFY_EXCEPTION_THROWN(create(doc,1,options),pkg::Error);
+        scene::AssetCatalog(doc).requireNativeRigs();
+        doc.undo();
+        QCOMPARE(doc.get(1,"").toObject(),origin);
+        QCOMPARE(doc.assets().entries().size(),count);
+        doc.redo();
+        const auto name=dir.filePath("out.pkg");
+        doc.save(name);
+        scene::Document reopened(name);
+        QCOMPARE(reopened.get(2,"").toObject(),b);
+        QCOMPARE(Draft::open(reopened,1).info(),draft.info());
+        QCOMPARE(Source::open(reopened,2).pixels.convertToFormat(input.format()),input);
+    }
+
+    void refuseBadRecipe()
+    {
+        Source src;
+        src.material="materials/body.json";
+        src.size=QSize(130,50);
+        src.nextId=7;
+        QJsonObject joint{{"x",0},{"y",0}};
+        const QJsonArray bones{joint};
+        const QJsonObject args{{"bones",bones}};
+        QVERIFY_EXCEPTION_THROWN(src.build({}),pkg::Error);
+        QVERIFY_EXCEPTION_THROWN(src.build({{"bones",QJsonArray{QJsonObject{{"x",1}}}}}),pkg::Error);
+        auto branch=joint;
+        branch.insert("parent",1);
+        QVERIFY_EXCEPTION_THROWN(src.build({{"bones",QJsonArray{joint,branch}}}),pkg::Error);
+        branch.insert("parent",-1);
+        QVERIFY_EXCEPTION_THROWN(src.build({{"bones",QJsonArray{joint,branch}}}),pkg::Error);
+        for (auto key : {"columns","rows","unsupported"}) {
+            auto bad=args;
+            bad.insert(key,129);
+            QVERIFY_EXCEPTION_THROWN(src.build(bad),pkg::Error);
+        }
+        auto many=args;
+        QJsonArray tooMany;
+        for (int i=0;i<64;++i) tooMany.append(joint);
+        many.insert("bones",tooMany);
+        many.insert("motions",QJsonArray{QJsonObject{{"lastFrame",36000}}});
+        QVERIFY_EXCEPTION_THROWN(src.build(many),pkg::Error);
+        auto dense=args;
+        dense.insert("columns",128);
+        dense.insert("rows",128);
+        const auto grid=src.build(dense);
+        QCOMPARE(grid.model.count,129*129);
+        QCOMPARE(grid.model.indices.size(),128*128*6);
+        QCOMPARE(grid.model.vertex(grid.model.count-1).point,QVector3D(65,25,0));
     }
 
     void nativePreflight()

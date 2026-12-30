@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
-#include "rig.h"
+#include "rigbuild.h"
 #include "assets.h"
 #include "authoring.h"
 #include <QCryptographicHash>
@@ -203,7 +203,8 @@ QByteArray pointTo(const QByteArray &descriptor,const QString &path)
     const auto model=json::object(descriptor,"puppet descriptor");
     QStringList key{"puppet"};
     if (model.value("puppet").isObject()) key.append("value");
-    const auto patch=json::replacement(descriptor,key,path);
+    const auto patch=model.contains("puppet") ? json::replacement(descriptor,key,path)
+                                              : json::insertMembers(descriptor,{},{{"puppet",path}});
     auto copy=descriptor;
     copy.replace(patch.offset,patch.before.size(),patch.after);
     ensure(plain(json::object(copy,"puppet descriptor").value("puppet"))==path,"Ambiguous puppet reference");
@@ -228,19 +229,13 @@ void uniqueFiles(Document &doc,Files &next)
                "New puppet resources would change an existing reference: "+path);
     }
 }
-} // namespace
 
-Obj edit(Document &doc,qint64 id,const QString &root,const Arr &steps,const QString &expected,bool validateOnly)
+Obj saveDraft(Document &doc,Draft &draft,bool geometryChanged,bool changed,bool validateOnly)
 {
-    auto draft=Draft::open(doc,id,root);
-    ensure(expected.isEmpty() || draft.expected==expected,"Puppet changed. Read the current rig first");
-    ensure(!draft.locked,"Layer is locked");
-    const auto source=draft.model.bytes;
-    const auto playback=draft.instances;
-    draft.apply(steps);
+    const auto id=draft.id;
     verifyInstances(draft.model,draft.instances);
     Files files;
-    if (source!=draft.model.bytes) {
+    if (geometryChanged) {
         // Re-parse the exact bytes going to disk, before changing the archive.
         const auto checked=Model::read(draft.model.bytes);
         verifyInstances(checked,draft.instances);
@@ -251,12 +246,38 @@ Obj edit(Document &doc,qint64 id,const QString &root,const Arr &steps,const QStr
         files.insert(draft.image,draft.descriptor);
         uniqueFiles(doc,files);
     }
-    const bool changed=source!=draft.model.bytes || playback!=draft.instances;
     if (!validateOnly && changed)
         doc.commitRig(id,draft.image,draft.instances,files);
     return {{"id",id},{"changed",changed && !validateOnly},{"wouldChange",changed},{"validateOnly",validateOnly},
             {"image",draft.image},{"file",draft.file},{"newFiles",files.size()},{"sha256",hash(draft.model.bytes)},
             {"instances",draft.instances}};
+}
+} // namespace
+
+Obj edit(Document &doc,qint64 id,const QString &root,const Arr &steps,const QString &expected,bool validateOnly)
+{
+    auto draft=Draft::open(doc,id,root);
+    ensure(expected.isEmpty() || draft.expected==expected,"Puppet changed. Read the current rig first");
+    ensure(!draft.locked,"Layer is locked");
+    const auto source=draft.model.bytes;
+    const auto playback=draft.instances;
+    draft.apply(steps);
+    return saveDraft(doc,draft,source!=draft.model.bytes,source!=draft.model.bytes || playback!=draft.instances,validateOnly);
+}
+
+Obj create(Document &doc,qint64 id,const Obj &recipe,const Arr &steps,const QString &expected,bool validateOnly)
+{
+    const auto source=Source::open(doc,id);
+    ensure(expected.isEmpty() || source.signature==expected,"图片或场景编号已更改，请重新读取图层。");
+    auto draft=source.build(recipe);
+    if (!steps.isEmpty()) draft.apply(steps);
+    auto result=saveDraft(doc,draft,true,true,validateOnly);
+    result.insert("source",source.info());
+    result.insert("vertices",draft.model.count);
+    result.insert("triangles",draft.model.indices.size()/3);
+    result.insert("bones",draft.model.bones.size());
+    result.insert("motions",draft.model.clips.size());
+    return result;
 }
 } // namespace wpe::scene::rig
 

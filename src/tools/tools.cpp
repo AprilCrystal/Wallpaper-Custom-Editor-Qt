@@ -17,7 +17,7 @@
 #include "scene/components.h"
 #include "scene/particles.h"
 #include "scene/audio.h"
-#include "scene/rig.h"
+#include "scene/rigbuild.h"
 
 #include <QCryptographicHash>
 #include <QPainter>
@@ -124,9 +124,31 @@ QJsonArray definitions(bool mcp)
             {"blend",unit},{"visible",boolean},{"additive",boolean},{"blendin",boolean},{"blendout",boolean},
             {"blendtime",between(0,3600)}}}};
     const QJsonObject rigSteps{{"type","array"},{"items",rigStep},{"minItems",1},{"maxItems",4096}};
-    QJsonObject rigArgs{{"id",id},{"root",file},{"steps",rigSteps}};
+    const QJsonObject segments{{"type","integer"},{"minimum",1},{"maximum",128}};
+    const auto jointCoordinate=between(-100000,100000);
+    const QJsonObject boneSpec{{"type","object"},{"required",QJsonArray{"x","y"}},{"additionalProperties",false},
+        {"properties",QJsonObject{{"name",file},{"x",jointCoordinate},{"y",jointCoordinate},
+            {"parent",QJsonObject{{"type","integer"},{"minimum",-1},{"maximum",62}}}}}};
+    const QJsonObject motionSpec{{"type","object"},{"additionalProperties",false},
+        {"properties",QJsonObject{{"name",file},{"fps",between(1,240)},
+            {"lastFrame",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",36000}}},
+            {"mode",QJsonObject{{"type","string"},{"enum",QJsonArray{"loop","single","mirror"}}}}}}};
+    const QJsonObject recipeSpec{{"type","object"},{"required",QJsonArray{"bones"}},{"additionalProperties",false},
+        {"properties",QJsonObject{
+            {"columns",segments},{"rows",segments},{"play",boolean},
+            {"binding",QJsonObject{{"type","string"},{"enum",QJsonArray{"smooth","rigid"}}}},
+            {"bones",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",64},{"items",boneSpec}}},
+            {"motions",QJsonObject{{"type","array"},{"minItems",1},{"maxItems",16},{"items",motionSpec}}}}}};
+    add("rig_source","Validate a regular packaged image and return its content size, texture and source signature.",
+        {{"id",id}},{"id"});
+    add("rig_create","Convert an image to a private native mesh. The grid defaults to 12 by 8 cells. Bones use "
+        "absolute centred coordinates, Y up. The first is the root. Later parents default to the previous index. "
+        "Use smooth or rigid binding. Motion IDs start at 1, each defaults to 30 fps and lastFrame 60. "
+        "The first motion is active unless play=false. Optional steps share one undo. Expected uses rig_source.",
+        {{"id",id},{"recipe",recipeSpec},{"steps",rigSteps},{"expected",file},{"validateOnly",boolean}},{"id","recipe"});
+    QJsonObject rigArgs{{"id",id},{"root",file},{"steps",rigSteps},{"recipe",recipeSpec}};
     add("rig_get","Inspect puppet hierarchy, mesh counts, motions and playback instances with original bindings. "
-        "Optional steps preview uncommitted changes. Bind matrices are column-major.",rigArgs,{"id"});
+        "Optional recipe previews image conversion. Steps preview pending edits. Bind matrices are column-major.",rigArgs,{"id"});
     add("rig_edit","Apply a batch to one layer. Use model-space vertex index, up to 4 influences for weights, "
         "bone and stroke points for paint, or local bind/frame XY, angle (degrees) and scale. Tween frame to end. "
         "Use clip and instance IDs from rig_get, not array positions. Optional expected checks its signature.",
@@ -890,6 +912,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     scene::ObjectId id;
     if (args.contains("id"))
         id = args.value("id").toInteger();
+    if (name=="rig_source") return scene::rig::Source::open(*m_doc,*id).info();
+    if (name=="rig_create" && args.value("validateOnly").toBool())
+        return scene::rig::create(*m_doc,*id,args.value("recipe").toObject(),args.value("steps").toArray(),
+                                  args.value("expected").toString(),true);
     if (name=="rig_list" || name=="rig_get" || name=="rig_pose" || name=="rig_mesh" ||
         (name=="rig_edit" && args.value("validateOnly").toBool())) {
         const auto root=args.contains("root") ? path(args.value("root").toString()) : m_renderer->assetRoot;
@@ -897,7 +923,9 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         const auto steps=args.value("steps").toArray();
         if (name=="rig_edit")
             return scene::rig::edit(*m_doc,*id,root,steps,args.value("expected").toString(),true);
-        auto draft=scene::rig::Draft::open(*m_doc,*id,root);
+        auto draft=args.contains("recipe")
+            ? scene::rig::Source::open(*m_doc,*id).build(args.value("recipe").toObject())
+            : scene::rig::Draft::open(*m_doc,*id,root);
         if (!steps.isEmpty()) draft.apply(steps);
         const int clip=args.value("clip").toInt(-1), frame=args.value("frame").toInt();
         if (name=="rig_pose") return draft.pose(clip,frame);
@@ -972,7 +1000,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                       name=="compose_create" || name=="surface_style";
     const bool component=design || name=="asset_restore" || name=="media_replace" ||
                          name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" ||
-                         name=="particle_edit" || name=="rig_edit" || name.startsWith("component_");
+                         name=="particle_edit" || name=="rig_edit" || name=="rig_create" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
@@ -985,6 +1013,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             if (m_surface && !args.value("trusted").toBool()) throw Error("Only preview trusted shader code");
             result=scene::program::build(*m_doc,*id,args.value("program").toObject(),
                                          args.value("index").toInt(-1),args.value("expected").toString());
+            select(id);
+        } else if (name=="rig_create") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            result=scene::rig::create(*m_doc,*id,args.value("recipe").toObject(),args.value("steps").toArray(),
+                                      args.value("expected").toString());
             select(id);
         } else if (name=="rig_edit") {
             if (m_mask) throw Error("Finish the mask draft first");
@@ -1182,7 +1215,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
                 preview.pixels=overlay;
             }
         } else if (name=="rig_preview") {
-            auto draft=scene::rig::Draft::open(*m_doc,*id,m_renderer->assetRoot);
+            const auto root=args.contains("root") ? path(args.value("root").toString()) : m_renderer->assetRoot;
+            auto draft=args.contains("recipe")
+                ? scene::rig::Source::open(*m_doc,*id).build(args.value("recipe").toObject())
+                : scene::rig::Draft::open(*m_doc,*id,root);
             if (args.contains("steps")) draft.apply(args.value("steps").toArray());
             QImage texture;
             if (args.value("texture").toBool(true)) texture=m_renderer->layer(*id,2048).pixels;
