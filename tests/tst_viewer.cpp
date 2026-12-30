@@ -6,6 +6,8 @@
 #include "moviefixture.h"
 #include "gui/rigcanvas.h"
 #include "rigfixture.h"
+#include "audioinputfixture.h"
+#include "gui/effectpanel.h"
 #include <QCryptographicHash>
 #include "native/preview.h"
 #include "gui/timelineview.h"
@@ -2217,6 +2219,104 @@ private slots:
             w.stopNative();
             QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(),18000);
         }
+    }
+
+    void audioInput_data() { nativePreview_data(); }
+    void audioInput()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        scene::Document doc("Spectrum",640,360,"#101519");
+        audiofixture::add(doc,{{"combos",QJsonObject{{"SOURCE",0}}}});
+        doc.exportProject(dir.filePath("meters"),"packed","Spectrum");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.show();
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        w.open(dir.filePath("meters/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        QVERIFY(tree && tree->topLevelItemCount()>0);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTRY_VERIFY(act("editEffects")->isEnabled());
+        act("editEffects")->trigger();
+        auto combo=[&](){return w.findChild<QComboBox *>("spectrumSource");};
+        auto clear=[&](){return w.findChild<QPushButton *>("clearSpectrum");};
+        auto source=[&](){return combo() && combo()->isVisible() && combo()->isEnabled() && !w.busy();};
+        auto invoke=[&](int i){
+            auto *box=combo();
+            box->setCurrentIndex(i);
+            emit box->activated(i);
+        };
+        auto inspect=[&](const QString &state) {
+            QTimer poll;
+            bool done=false;
+            connect(&poll,&QTimer::timeout,&w,[&] {
+                auto *d=w.findChild<QDialog *>("audioDialog");
+                if (!d || !d->isVisible()) return;
+                poll.stop();
+                auto guard=qScopeGuard([&]{d->reject();});
+                auto *sources=d->findChild<QTreeWidget *>("audioSources");
+                QVERIFY(sources && sources->topLevelItemCount()==1);
+                QCOMPARE(sources->topLevelItem(0)->text(1),state);
+                done=true;
+            });
+            poll.start(50);
+            act("editAudio")->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(done,10000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(source(),8000);
+        QVERIFY(!w.findChild<QComboBox *>("combo_SOURCE"));
+        QCOMPARE(combo()->currentIndex(),-1);
+        QCOMPARE(combo()->placeholderText(),QString("未绑定"));
+        QVERIFY(clear() && !clear()->isEnabled());
+        QVERIFY(!w.findChild<QPushButton *>("viewSpectrum")->isEnabled());
+        QVERIFY(w.findChild<QPushButton *>("importSpectrum")->isEnabled());
+        const auto suffix=layout+"-"+theme;
+        if (layout=="classic") capture(w,"audio-input-"+suffix);
+        inspect("未绑定");
+        QTRY_VERIFY(source());
+        const auto row=combo()->findData("materials/meters.tex");
+        QVERIFY(row>0);
+        invoke(row);
+        QTRY_VERIFY(source() && w.isWindowModified() && clear()->isEnabled());
+        QCOMPARE(combo()->currentData().toString(),QString("materials/meters.tex"));
+        QVERIFY(w.findChild<QPushButton *>("viewSpectrum")->isEnabled());
+        QVERIFY(!w.findChild<QComboBox *>("inputTextures"));
+        if (layout=="studio") capture(w,"audio-input-"+suffix);
+        inspect("外部纹理");
+        QTRY_VERIFY(source());
+        invoke(0);
+        QTRY_VERIFY(source() && combo()->currentIndex()==0 && clear()->isEnabled());
+        QTRY_VERIFY(w.findChild<QLabel *>("spectrumHint")->text().contains("已保留"));
+        clear()->click();
+        QTRY_VERIFY(source() && !clear()->isEnabled());
+        act("undo")->trigger();
+        QTRY_VERIFY(source() && clear()->isEnabled() && combo()->currentIndex()==0);
+        act("undo")->trigger();
+        QTRY_VERIFY(source() && combo()->currentIndex()==row);
+        act("undo")->trigger();
+        QTRY_VERIFY(source() && combo()->currentIndex()==-1 && !w.isWindowModified());
+        act("redo")->trigger();
+        QTRY_VERIFY(source() && combo()->currentIndex()==row && clear()->isEnabled());
+        w.findChild<QPushButton *>("viewSpectrum")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),8000);
+        scene::Document controlled("Controlled",640,360,"#101519");
+        audiofixture::add(controlled,{}, {},true);
+        const auto stack=scene::effectStack(controlled,1);
+        gui::EffectPanel panel;
+        panel.display(stack);
+        QVERIFY(!panel.findChild<QComboBox *>("spectrumSource")->isEnabled());
+        QVERIFY(!panel.findChild<QPushButton *>("importSpectrum")->isEnabled());
+        QVERIFY(!panel.findChild<QPushButton *>("clearSpectrum")->isEnabled());
     }
 
     void audioEditor_data() { nativePreview_data(); }

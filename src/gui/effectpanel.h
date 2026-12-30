@@ -12,6 +12,7 @@ class QCheckBox;
 class QPushButton;
 
 namespace wpe::gui {
+QString spectrumLabel(const QJsonObject &input);
 QString effectParameterLabel(const QString &key);
 QString chooseComponent(QWidget *parent, const QJsonArray &items);
 
@@ -26,6 +27,7 @@ public:
 private:
     void selectEffect();
     void showPass();
+    void spectrum(QVBoxLayout *box,const QJsonObject &input);
     void edit(const QString &op, QJsonObject options={});
     void fields(QVBoxLayout *box, const QJsonObject &params, bool particle);
     QJsonObject data;

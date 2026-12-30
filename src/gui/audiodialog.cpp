@@ -337,7 +337,7 @@ std::optional<QJsonObject> editAudio(QWidget *parent,const Obj &state,scene::Obj
         {"script","脚本"},{"inputs","脚本参数"},{"unsupported","只读"}};
     const QMap<QString,QString> category{{"effect","效果"},{"script","脚本"},{"particle","粒子"}};
     const QMap<QString,QString> states{{"off","已关闭"},{"declared","已声明"},{"configured","已配置"},
-                                       {"external-requested","外部输入"}};
+                                       {"external-requested","外部输入"},{"external-bound","外部纹理"}};
     QTreeWidgetItem *initial=nullptr;
     int rank=-1;
     const auto choices=state.value("targets").toArray();
@@ -367,13 +367,17 @@ std::optional<QJsonObject> editAudio(QWidget *parent,const Obj &state,scene::Obj
         if (type=="effect") extra=effectParameterLabel(item.value("shader").toString().section('/',-1));
         if (type=="particle") extra=item.value("element").toString();
         const auto name=text+"   "+extra+"   ·   "+item.value("name").toString().left(128);
-        const auto mode=item.value("visible")==false ? QString("已隐藏") : states.value(status);
+        const auto input=item.value("audioInput").toObject();
+        const auto signal=input.isEmpty() || status=="off" ? states.value(status) : spectrumLabel(input);
+        const auto mode=item.value("visible")==false ? QString("已隐藏") : signal;
         auto *entry=new QTreeWidgetItem(sources,{name,mode});
         entry->setData(0,Qt::UserRole,item);
-        const auto tip=(name+"\n"+states.value(status)+"    "+item.value("file").toString()).toHtmlEscaped();
+        const auto path=input.value("entry").toString(input.value("texture").toString());
+        const auto tip=(name+"\n"+signal+"    "+item.value("file").toString()+
+            (path.isEmpty() ? QString() : "\n"+path)).toHtmlEscaped();
         entry->setToolTip(0,tip);
         entry->setToolTip(1,tip);
-        if (status=="configured") ++configured;
+        if (status=="configured" || status=="external-bound") ++configured;
     }
     for (const auto &v : state.value("issues").toArray()) {
         const auto issue=v.toObject();
@@ -382,7 +386,7 @@ std::optional<QJsonObject> editAudio(QWidget *parent,const Obj &state,scene::Obj
         entry->setData(0,Qt::UserRole,issue);
     }
     count->setText(QString("共 %1 项    已配置 %2").arg(sources->topLevelItemCount()).arg(configured));
-    count->setToolTip("只统计声明了响应模式或编辑器绑定的项目。脚本与着色器的实际行为以原生播放为准。");
+    count->setToolTip("已配置包含响应模式、外部纹理和编辑器绑定。脚本与着色器的实际行为以原生播放为准。");
     QObject::connect(filter,&QLineEdit::textChanged,&d,[=](const QString &text){
         for (auto *tree : {targets,sources}) {
             QTreeWidgetItem *firstMatch=nullptr;

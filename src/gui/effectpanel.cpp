@@ -74,6 +74,17 @@ void row(QVBoxLayout *box,const QString &key,QWidget *input)
 }
 } // namespace
 
+QString spectrumLabel(const QJsonObject &input)
+{
+    const auto reason=input.value("reason").toString();
+    if (reason=="route") return "通道路由";
+    if (reason=="runtime") return "渲染目标";
+    if (!input.value("editable").toBool()) return "动态绑定";
+    if (input.value("mode")=="internal") return "引擎频谱";
+    if (input.value("binding")=="project") return "外部纹理";
+    return input.value("binding")=="unresolved" ? "未定位" : "未绑定";
+}
+
 QString effectParameterLabel(const QString &key)
 {
     return label(key);
@@ -232,7 +243,7 @@ void EffectPanel::display(const QJsonObject &stack)
 void EffectPanel::edit(const QString &op, QJsonObject args)
 {
     args.insert("index",effects->currentRow());
-    if (op=="effect_update" || op=="effect_mask" || op=="paint_mask") args.insert("pass",passes->currentIndex());
+    if (op=="effect_update" || op=="effect_mask" || op=="effect_audio_source" || op=="paint_mask") args.insert("pass",passes->currentIndex());
     submit(op,args);
 }
 
@@ -306,6 +317,74 @@ void EffectPanel::fields(QVBoxLayout *box, const QJsonObject &params, bool parti
     }
 }
 
+void EffectPanel::spectrum(QVBoxLayout *box,const QJsonObject &input)
+{
+    const auto enabled=input.value("editable").toBool();
+    const auto overridden=input.value("overridden").toBool();
+    const auto engine=input.value("mode")=="internal";
+    const auto current=input.value("entry").toString();
+    auto *list=choice();
+    list->setObjectName("spectrumSource");
+    list->addItem("引擎频谱",QString());
+    const auto summary=spectrumLabel(input);
+    list->setPlaceholderText(summary);
+    for (const auto &v : data.value("audioTextures").toArray()) {
+        const auto entry=v.toString();
+        auto stem=entry.section('/',-1).chopped(4);
+        if (stem.size()>13) stem=stem.left(6)+"…"+stem.right(5);
+        list->addItem(stem,entry);
+        list->setItemData(list->count()-1,entry.toHtmlEscaped(),Qt::ToolTipRole);
+    }
+    list->setCurrentIndex(!enabled ? -1 : engine ? 0 : current.isEmpty() ? -1 : list->findData(current));
+    list->setToolTip((engine || current.isEmpty() ? summary : current).toHtmlEscaped());
+    list->setEnabled(enabled);
+    connect(list,&QComboBox::activated,this,[this,list,engine,current](int i){
+        if (i==0 && !engine) edit("effect_audio_source",{{"mode","internal"}});
+        if (i>0 && (engine || list->currentData().toString()!=current))
+            edit("effect_audio_source",{{"mode","external"},{"texture",list->currentData().toString()}});
+    });
+    row(box,"SOURCE",list);
+    auto *buttons=new QHBoxLayout;
+    buttons->setSpacing(3);
+    auto *addData=new QPushButton("导入…");
+    addData->setAccessibleName("导入频谱数据图");
+    addData->setObjectName("importSpectrum");
+    addData->setEnabled(enabled);
+    addData->setToolTip("读取本地图片作为槽 1 的纹理，保留 RGBA 通道。建议使用无损 PNG。");
+    connect(addData,&QPushButton::clicked,this,[this] {
+        const auto path=QFileDialog::getOpenFileName(this,"选择频谱数据图",{},"图像 (*.png *.bmp *.jpg *.jpeg)");
+        if (!path.isEmpty()) edit("effect_audio_source",{{"mode","external"},{"path",path}});
+    });
+    auto *view=new QPushButton("查看");
+    view->setObjectName("viewSpectrum");
+    view->setEnabled(!current.isEmpty());
+    view->setToolTip("在 TEX 侧栏查看槽 1 的数据图");
+    connect(view,&QPushButton::clicked,this,[this,current]{
+        if (browseTexture) browseTexture(current);
+    });
+    auto *clear=new QPushButton("清除");
+    clear->setAccessibleName("清除频谱绑定");
+    clear->setObjectName("clearSpectrum");
+    clear->setToolTip("移除本通道的纹理覆盖并切回引擎频谱。保留工程中的 TEX。");
+    clear->setEnabled(enabled && (overridden || input.contains("explicitFlag")));
+    connect(clear,&QPushButton::clicked,this,[this]{edit("effect_audio_source",{{"mode","clear"}});});
+    buttons->addWidget(addData,1);
+    buttons->addWidget(view,1);
+    buttons->addWidget(clear,1);
+    box->addLayout(buttons);
+    auto *hint=new QLabel;
+    hint->setWordWrap(true);
+    hint->setTextFormat(Qt::PlainText);
+    hint->setObjectName("spectrumHint");
+    if (!enabled) hint->setText(summary+"控制槽 1，当前只读。");
+    else if (engine) hint->setText(overridden ? "已保留槽 1 的纹理，可随时切回。" : "可选择工程 TEX 或导入频谱数据图。");
+    else if (current.isEmpty()) hint->setText("外部输入"+summary+"，请选择工程 TEX、导入数据图或切回引擎频谱。");
+    else hint->setText(overridden ? "槽 1 使用工程纹理，切回引擎频谱会保留绑定。" : "槽 1 使用材质默认纹理。");
+    if (!current.isEmpty()) hint->setToolTip(current.toHtmlEscaped());
+    box->addWidget(hint);
+    box->addSpacing(4);
+}
+
 void EffectPanel::showPass()
 {
     if (auto *old=scroll->takeWidget()) old->deleteLater();
@@ -333,6 +412,7 @@ void EffectPanel::showPass()
         auto *hint=new QLabel(data.contains("id") ? "此图层尚无效果" : "请先选择图层");
         box->addWidget(hint);
     }
+    const auto audio=pass.value("audioInput").toObject();
     auto *sources=choice();
     sources->setObjectName("inputTextures");
     sources->setAccessibleName("图层底图和当前通道输入");
@@ -342,6 +422,7 @@ void EffectPanel::showPass()
         if (index>=0 && (index!=effects->currentRow() || source.value("pass").toInt()!=passes->currentIndex())) continue;
         if (!source.contains("codec")) continue;
         const auto entry=source.value("entry").toString();
+        if (index>=0 && slot==1 && !audio.isEmpty() && audio.value("entry")==entry) continue;
         const auto kind=source.value("codec")=="MP4" ? "视频" : "贴图";
         const auto full=entry.section('/',-1).chopped(4);
         const auto name=full.size()>7 ? QString("…")+full.right(6) : full;
@@ -362,17 +443,19 @@ void EffectPanel::showPass()
         });
         inputs->addWidget(view);
         box->addLayout(inputs);
-        if (!pass.value("bindings").toObject().isEmpty()) {
-            auto *note=new QLabel("绑定参数显示基础值，播放时由脚本或用户属性控制。");
-            note->setWordWrap(true);
-            box->addWidget(note);
-        }
     } else delete sources;
+    if (!pass.value("bindings").toObject().isEmpty()) {
+        auto *note=new QLabel("绑定参数显示基础值，播放时由脚本或用户属性控制。");
+        note->setWordWrap(true);
+        box->addWidget(note);
+    }
+    if (!audio.isEmpty()) spectrum(box,audio);
     fields(box,pass.value("parameters").toObject(),false);
     const auto choices=pass.value("options").toObject();
     for (auto it=choices.begin(); it!=choices.end(); ++it) {
-        auto *combo=choice();
         const auto key=it.key();
+        if (key=="SOURCE" && !audio.isEmpty()) continue;
+        auto *combo=choice();
         const auto options=it.value().toObject();
         combo->setObjectName("combo_"+key);
         if (key=="AUDIOPROCESSING") {
