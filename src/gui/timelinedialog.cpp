@@ -166,6 +166,7 @@ private:
     QTimer delay;
     Preview shown;
     Obj shownRequest;
+    bool stopping=false;
     QTimer timer;
     QElapsedTimer clock;
     double initialTime=0;
@@ -518,6 +519,7 @@ void TimelineDialog::buildPlayer()
     connect(stop,&QPushButton::clicked,this,[this]{
         follow->setChecked(false);
         if (busy) {
+            stopping=true;
             host.cancel();
             nativeInfo->setText("正在停止…");
         } else run(true);
@@ -538,7 +540,7 @@ void TimelineDialog::buildPlayer()
     connect(trust,&QCheckBox::toggled,this,[this](bool on){
         if (!on) {
             follow->setChecked(false);
-            if (busy) host.cancel();
+            if (busy) { stopping=true; host.cancel(); }
             else if (session) run(true);
         }
         refreshPlayer();
@@ -751,7 +753,7 @@ Obj TimelineDialog::command(const QString &op,const QString &path) const
 bool TimelineDialog::execute(const Array &batch,QString preferred,std::optional<double> after,
                              QSet<TimelineView::Key> keys)
 {
-    if (busy || batch.isEmpty() || locked) return false;
+    if (closeWhenReady>=0 || batch.isEmpty() || locked) return false;
     endPlayback();
     try {
         if (steps().size()+batch.size()>tl::MaxSteps)
@@ -785,7 +787,7 @@ bool TimelineDialog::execute(const Array &batch,QString preferred,std::optional<
 
 void TimelineDialog::setHistory(int to)
 {
-    if (to<0 || to>=history.size() || busy) return;
+    if (to<0 || to>=history.size() || closeWhenReady>=0) return;
     endPlayback();
     position=to;
     const auto &entry=history.at(to);
@@ -933,9 +935,12 @@ void TimelineDialog::refreshPlayer()
     follow->setEnabled(can);
     stabilize->setEnabled(can && !busy);
     seek->setEnabled(!busy && !request.isEmpty());
-    stop->setEnabled(busy || session);
+    stop->setEnabled(!stopping && (busy || session));
     openFrame->setEnabled(!shown.pixels.isNull() && !busy && request==shownRequest);
-    if (busy) return;
+    if (busy) {
+        if (request!=shownRequest) picture->setText("等待取帧");
+        return;
+    }
     if (request!=shownRequest || !can || request.isEmpty()) {
         picture->setText("等待取帧");
         if (!host.unavailable.isEmpty()) nativeInfo->setText(host.unavailable);
@@ -966,6 +971,7 @@ void TimelineDialog::run(bool close)
     if (!close && request.isEmpty()) return;
     delay.stop();
     busy=true;
+    stopping=close;
     refreshPlayer();
     apply->setEnabled(false);
     stop->setEnabled(!close);
@@ -974,6 +980,9 @@ void TimelineDialog::run(bool close)
     host.request(request,[this,weak,request,close](const Preview &preview,const QString &error) {
         if (!weak) return;
         busy=false;
+        // Cancellation may arrive after the worker has already captured a frame.
+        const bool stopAfterRequest=stopping && !close;
+        stopping=false;
         session=close ? !error.isEmpty() : error.isEmpty();
         if (closeWhenReady>=0) {
             auto result=closeWhenReady;
@@ -986,6 +995,7 @@ void TimelineDialog::run(bool close)
             if (session) return finish(result);
             return done(result);
         }
+        if (stopAfterRequest && session) return run(true);
         if (!error.isEmpty() || close) {
             follow->setChecked(false);
             shownRequest={};

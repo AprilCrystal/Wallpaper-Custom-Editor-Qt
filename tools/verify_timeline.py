@@ -126,6 +126,13 @@ def offline(args):
                     require(anim["options"]["length"] == 48 and anim["options"]["fps"] == 24 and
                             anim["c0"][-1]["frame"] == 36 and anim["c0"][-1]["value"] == .25 and
                             anim["c0"][-1]["front"]["magic"], "invalid draft")
+                    frozen = anim["c0"][-1]
+                    edit = steps+[
+                        dict(op="move", keys=[dict(channel=0, frame=36)], offset=-5, **params),
+                        dict(op="paste", keys=[dict(channel=0, frame=33, snapshot=frozen)], **params)]
+                    trial = api("timeline_get", steps=edit, **params)["animation"]["c0"]
+                    require(trial[1:] == [dict(frozen, frame=31), dict(frozen, frame=33)], "move left, paste")
+                    api("timeline_get", steps=edit+[edit[-1]], fail=True, **params)
                     if not isinstance(layer[key], dict):
                         layer[key] = {"value": layer[key]}
                     layer[key]["animation"] = anim
@@ -176,7 +183,7 @@ def author(api, mode, name=""):
     return ref
 
 
-def red_marker(im):
+def red_marker(im, width=24):
     r, g, b = im.split()
     box = r.point(lambda value: 255 if value > 127 else 0).getbbox()
     if box is None:
@@ -194,7 +201,8 @@ def red_marker(im):
                 rgb = im.getpixel((x,y))
                 require(rgb[0] == rgb[1] == rgb[2] <= 64, "unexpected color in client corner")
     x1, y1, x2, y2 = box
-    require(abs((y1+y2)*180/im.height-180) < 1 and abs((x2-x1)*640/im.width-24) < 2, "square geometry")
+    require(abs((y1+y2)*180/im.height-180) < 1 and abs((x2-x1)*640/im.width-width) < 2,
+            f"wrong native marker geometry, width {(x2-x1)*640/im.width} expected {width}")
     return (x1+x2)*320/im.width
 
 
@@ -204,6 +212,7 @@ def seek_frames(api):
     api("scene_save", output="before.pkg")
     before = api("scene_status")
     stats = []
+    child = dict(id=ref["id"], path="/scale")
     cases = [
         ([], [0, 15.5, 30, 35.75, 60, 10]),
         ([dict(**ref, op="key", channel=0, frame=0, interpolation="smooth"),
@@ -211,7 +220,10 @@ def seek_frames(api):
         ([dict(**ref, op="key", channel=0, frame=60, interpolation="step")], [59, 59.5, 60]),
         ([dict(**ref, op="options", relative=True, name='Track "ユ"'),
           dict(**ref, op="key", channel=0, frame=0, front=dict(x=.5, y=40)),
-          dict(**ref, op="key", channel=0, frame=60, back=dict(x=-.5, y=-40))], [15, 45])
+          dict(**ref, op="key", channel=0, frame=60, back=dict(x=-.5, y=-40))], [15, 45]),
+        ([dict(**child, op="create", mode="single", length=60, fps=40),
+          dict(**child, op="key", channel=0, frame=60, value=3),
+          dict(**child, op="link", parent=ref["path"])], [45, 15, 30, 0])
     ]
     try:
         previous = ""
@@ -219,11 +231,14 @@ def seek_frames(api):
             options = dict(steps=steps) if steps else {}
             window = None
             for i, f in enumerate(positions):
-                requested = dict(**ref, **options, frame=f)
-                expected = api("timeline_sample", **requested)["values"][0]
+                linked = kind == 4
+                requested = dict(**(child if linked else ref), **options, frame=f)
+                expected = api("timeline_sample", **ref, **options, frame=f)["values"][0]
+                width = 24*api("timeline_sample", **requested)["values"][0] if linked else 24
                 print("seek", kind, f, flush=True)
                 result = api("timeline_seek", **requested, stabilize=True, keepOpen=True, trusted=True, output="shot.png")
                 clock = result["timeline"]
+                require(clock["path"] == requested["path"] and clock["rootPath"] == ref["path"], "wrong group")
                 sent = f+.0001 if 0 < f < 60 and f == int(f) else f
                 require(clock["commandFrame"] == sent and clock["requestedFrame"] == f, "wrong seek adjustment")
                 require(result["sourceMatch"] and clock["frameConfirmed"] and clock["receipt"] == i+1 and
@@ -235,11 +250,11 @@ def seek_frames(api):
                 path = api.root/"shot.png"
                 verify_png(path, result)
                 with Image.open(path) as image:
-                    actual = red_marker(image.convert("RGB"))
+                    actual = red_marker(image.convert("RGB"), width)
                 path.unlink()
                 require(actual is not None and abs(actual-expected) <= 1, f"marker mismatch at {f}: {actual} vs {expected}")
                 stats.append(dict(case=kind, frame=f, actual=round(actual, 4), expected=round(expected, 4),
-                                  reused=bool(i), ms=result["elapsedMs"]))
+                                  width=round(width, 4), reused=bool(i), ms=result["elapsedMs"]))
                 previous = window
     finally:
         api("native_stop")

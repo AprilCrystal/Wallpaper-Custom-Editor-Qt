@@ -93,7 +93,8 @@ private:
     int active=-1,scroll=0,end=60;
     double scale=1,first=0,cursorFrame=0,low=0,high=1;
     bool autoFit=true,snapping=true,locked=false,curveVisible=true;
-    QSet<Key> selected,original,clipboard;
+    QSet<Key> selected,original;
+    QMap<Key,QJsonObject> clipboard;
     QPointF start,mouse;
     int baseFrame=0,offset=0,initialScroll=0;
     double initialTime=0,draggedValue=0;

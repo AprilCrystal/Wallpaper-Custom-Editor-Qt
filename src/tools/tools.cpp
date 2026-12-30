@@ -157,12 +157,13 @@ QJsonArray definitions(bool mcp)
     const QJsonObject changes{{"type","array"},{"items",opSpec},{"minItems",1},{"maxItems",256}};
     const QJsonObject axis{{"type","integer"},{"minimum",0},{"maximum",3}};
     const QJsonObject frameNumber{{"type","integer"},{"minimum",0},{"maximum",scene::timeline::MaxLength}};
-    const QJsonObject keyRef{{"type","object"},{"properties",QJsonObject{{"frame",frameNumber},{"channel",axis}}},
+    const QJsonObject keyRef{{"type","object"},{"properties",QJsonObject{{"frame",frameNumber},{"channel",axis},
+        {"snapshot",QJsonObject{{"type","object"},{"additionalProperties",true}}}}},
         {"required",QJsonArray{"channel","frame"}},{"additionalProperties",false}};
     const QJsonObject tangent{{"type","object"},{"properties",QJsonObject{{"enabled",boolean},{"x",between(-1,1)},{"y",real}}},
         {"required",QJsonArray{"x","y"}},{"additionalProperties",false}};
     const QJsonObject action{{"type","object"},{"properties",QJsonObject{
-        {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"create","options","key","move","copy","delete","link","unlink","remove"}}}},
+        {"op",QJsonObject{{"type","string"},{"enum",QJsonArray{"create","options","key","move","copy","paste","delete","link","unlink","remove"}}}},
         {"id",id},{"path",pointer},{"channel",axis},{"frame",frameNumber},{"value",real},{"name",str},
         {"parent",pointer},{"fps",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",scene::timeline::MaxFps}}},
         {"length",QJsonObject{{"type","integer"},{"minimum",1},{"maximum",scene::timeline::MaxLength}}},
@@ -181,7 +182,7 @@ QJsonArray definitions(bool mcp)
     add("timeline_sample","Sample the data curve at a possibly fractional frame. Does not execute scripts or render native pixels.",
         {{"id",id},{"path",pointer},{"frame",between(0,scene::timeline::MaxLength*1000.)},{"steps",commands}},{"id","path","frame"});
     add("timeline_edit","Apply one undoable batch. create/options use frame length and fps. key takes channel, frame and stored value. "
-        "move/copy use keys and signed offset. delete takes keys. link uses a same-layer parent pointer. No implicit collision replacement.",
+        "move/copy use keys and signed offset. paste uses keys with destination channel, frame and original snapshot. delete takes keys. link uses a same-layer parent pointer. No implicit collision replacement.",
         {{"steps",commands}},{"steps"});
     add("script_list","List attached SceneScripts, source fingerprints and field paths. Does not execute scripts.",{{"id",id}});
     add("script_targets","List supported property targets, including existing script, animation and control flags.",
@@ -375,7 +376,7 @@ bool matches(const QString &type, const QJsonValue &v)
     if (type == "string") return v.isString();
     if (type == "object") return v.isObject();
     if (type == "array") return v.isArray();
-    if (type == "integer") return v.toInteger(-1) >= 0;
+    if (type == "integer") return v.isDouble() && double(v.toInteger()) == v.toDouble();
     if (type == "boolean") return v.isBool();
     if (type == "number") return v.isDouble();
     if (type == "null") return v.isNull();
@@ -390,6 +391,7 @@ void validate(const QJsonObject &schema, const QJsonObject &args)
     }
     const auto properties = schema.value("properties").toObject();
     for (auto it = args.begin(); it != args.end(); ++it) {
+        if (!properties.contains(it.key()) && schema.value("additionalProperties").toBool()) continue;
         const auto spec = properties.contains(it.key()) ? properties.value(it.key()).toObject()
                                                         : schema.value("additionalProperties").toObject();
         const auto type = spec.value("type");

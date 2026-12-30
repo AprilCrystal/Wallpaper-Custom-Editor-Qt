@@ -1000,6 +1000,19 @@ private slots:
                 mouse(QEvent::MouseButtonRelease,b,mods);
             };
             auto at=v->keyPosition(0,30);
+            const auto near20=v->keyPosition(0,20)*.45+v->keyPosition(0,21)*.55;
+            mouse(QEvent::MouseButtonPress,at);
+            mouse(QEvent::MouseMove,near20);
+            QTest::keyClick(v,Qt::Key_Escape);
+            mouse(QEvent::MouseButtonRelease,near20);
+            QCOMPARE(v->time(),30.);
+            QVERIFY(!button("timelineApply")->isEnabled());
+            drag(at,near20);
+            QCOMPARE(v->time(),20.);
+            button("timelineUndo")->click();
+            drag(at,near20,Qt::ShiftModifier);
+            QCOMPARE(v->time(),21.);
+            button("timelineUndo")->click();
             drag(at,v->keyPosition(0,33));
             QCOMPARE(v->time(),33.);
             QCOMPARE(value->value(),326.);
@@ -1027,6 +1040,15 @@ private slots:
             button("timelineUndo")->click();
             drag(v->keyPosition(0,30),v->keyPosition(0,30));
             v->copySelection();
+            v->removeSelection();
+            QVERIFY(v->currentKey().isEmpty());
+            f->setValue(36);
+            v->pasteSelection();
+            QCOMPARE(v->currentKey()["value"].toDouble(),326.);
+            QCOMPARE(v->currentKey()["front"].toObject()["y"].toDouble(),54.);
+            button("timelineUndo")->click();
+            button("timelineUndo")->click();
+            QCOMPARE(v->currentKey()["value"].toDouble(),326.);
             f->setValue(36);
             v->pasteSelection();
             QCOMPARE(v->currentKey()["value"].toDouble(),326.);
@@ -1077,6 +1099,14 @@ private slots:
                     f->setValue(target.first);
                     QVERIFY(button("timelineSeek")->isEnabled());
                     button("timelineSeek")->click();
+                    QVERIFY(!button("timelineApply")->isEnabled());
+                    if (target.first==30.) {
+                        // The immutable request remains valid while local history changes.
+                        button("timelineUndo")->click();
+                        QCOMPARE(value->value(),326.);
+                        button("timelineRedo")->click();
+                        QCOMPARE(value->value(),352.);
+                    }
                     QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),30000);
                     QVERIFY2(!image->pixmap().isNull(),qPrintable(state->text()));
                     const auto shot=image->pixmap().toImage();
@@ -1115,6 +1145,26 @@ private slots:
         QCOMPARE(canvas->selection()->object,before);
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
+        QCOMPARE(canvas->selection()->object,changed);
+        bool cancelled=false;
+        QTimer::singleShot(80,&w,[&] {
+            auto *d=w.findChild<QDialog *>("timelineDialog");
+            QVERIFY(d);
+            auto closeEditor=qScopeGuard([&]{if (d->isVisible()) d->done(QDialog::Rejected);});
+            d->findChild<QDoubleSpinBox *>("timelineFrame")->setValue(30);
+            d->findChild<QDoubleSpinBox *>("timelineValue")->setValue(123);
+            d->findChild<QPushButton *>("timelineWrite")->click();
+            QVERIFY(d->findChild<QPushButton *>("timelineApply")->isEnabled());
+            QTimer::singleShot(0,d,[&] {
+                if (auto *box=w.findChild<QMessageBox *>()) {
+                    cancelled=true;
+                    box->button(QMessageBox::Discard)->click();
+                }
+            });
+            d->findChild<QPushButton *>("timelineCancel")->click();
+        });
+        act("editTimeline")->trigger();
+        QVERIFY(cancelled && !w.busy());
         QCOMPARE(canvas->selection()->object,changed);
     }
 

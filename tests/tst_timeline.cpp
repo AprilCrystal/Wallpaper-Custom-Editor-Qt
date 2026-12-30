@@ -97,6 +97,27 @@ private slots:
         QCOMPARE(x(d,60),310.);
     }
 
+    void pasteKeySnapshots()
+    {
+        Draft d(sampleData());
+        d.apply({edit("create"),key(4,100,0,"smooth")});
+        auto snapshot=d.animation(origin)["c0"].toArray().last().toObject();
+        snapshot.insert("future",Object{{"x",8}});
+        auto paste=[](int frame,Object snapshot) {
+            return edit("paste","/origin",{{"keys",Array{Object{{"channel",0},{"frame",frame},{"snapshot",snapshot}}}}});
+        };
+        d.apply({edit("delete","/origin",{{"keys",Array{ref(4)}}}),paste(33,snapshot)});
+        QCOMPARE(x(d,33),100.);
+        const auto before=d.animation(origin);
+        snapshot.insert("frame",33);
+        QCOMPARE(before["c0"].toArray().last().toObject(),snapshot);
+        QVERIFY_EXCEPTION_THROWN(d.apply({paste(22,snapshot),paste(33,snapshot)}),pkg::Error);
+        QVERIFY_EXCEPTION_THROWN(d.apply({paste(61,snapshot)}),pkg::Error);
+        snapshot.insert("front",Object{{"enabled",true},{"x",-2},{"y",0}});
+        QVERIFY_EXCEPTION_THROWN(d.apply({paste(28,snapshot)}),pkg::Error);
+        QCOMPARE(d.animation(origin),before);
+    }
+
     void moveSetsAtomically()
     {
         Draft d(sampleData());

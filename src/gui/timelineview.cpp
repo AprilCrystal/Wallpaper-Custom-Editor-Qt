@@ -464,17 +464,31 @@ void TimelineView::removeSelection()
 
 void TimelineView::copySelection()
 {
-    clipboard=selected;
+    if (selected.isEmpty()) return;
+    clipboard.clear();
+    for (const auto &key : std::as_const(selected)) clipboard.insert(key,find(key.first,key.second));
     notify();
     if (message && !clipboard.isEmpty()) message(QString("已复制 %1 个关键帧，移动游标后按 Ctrl+V").arg(clipboard.size()));
 }
 
 void TimelineView::pasteSelection()
 {
-    if (clipboard.isEmpty()) return;
-    int origin=end;
-    for (const auto &ref : std::as_const(clipboard)) origin=qMin(origin,ref.second);
-    moveSelection(clipboard,qRound(cursorFrame)-origin,"copy");
+    if (clipboard.isEmpty() || locked || !edit) return;
+    int origin=tl::MaxLength;
+    for (auto i=clipboard.cbegin();i!=clipboard.cend();++i) origin=qMin(origin,i.key().second);
+    const int by=qRound(cursorFrame)-origin;
+    QMap<QString,QJsonArray> groups;
+    QSet<Key> target;
+    for (auto i=clipboard.cbegin();i!=clipboard.cend();++i) {
+        const auto [r,f]=i.key();
+        const auto &row=lines.at(r);
+        groups[row.path].append(Op{{"channel",row.axis},{"frame",f+by},{"snapshot",i.value()}});
+        target.insert({r,f+by});
+    }
+    QJsonArray steps;
+    for (auto i=groups.cbegin();i!=groups.cend();++i)
+        steps.append(Op{{"op","paste"},{"id",id},{"path",i.key()},{"keys",i.value()}});
+    edit(steps,qRound(cursorFrame),target);
 }
 
 void TimelineView::nudge(int frames)
@@ -724,6 +738,7 @@ void TimelineView::keyPressEvent(QKeyEvent *e)
     if (e->key()==Qt::Key_Escape && gesture!=None) {finish(); return;}
     if (active<0 || gesture!=None) return QWidget::keyPressEvent(e);
     if (e->matches(QKeySequence::Copy)) return copySelection();
+    if (e->matches(QKeySequence::Cut) && !locked) {copySelection(); return removeSelection();}
     if (e->matches(QKeySequence::Paste)) return pasteSelection();
     if (e->matches(QKeySequence::SelectAll)) {
         selected.clear();

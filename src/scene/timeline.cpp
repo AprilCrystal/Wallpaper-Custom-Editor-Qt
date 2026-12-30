@@ -465,6 +465,31 @@ void Draft::step(const Object &s)
         auto keys=byFrame(a.value(c).toArray());
         keys.insert(frame,makeKey(keys.value(frame),s,frame));
         a.insert(c,ordered(keys));
+    } else if (op=="paste") {
+        fields(s,common+QStringList{"keys"});
+        // A copied key can be moved, edited or deleted before a later paste.
+        // Preserve its exact handles and unrecognised fields, then validate
+        // the whole resulting animation just like any other edit in put().
+        const auto entries=s.value("keys").toArray();
+        ensure(!entries.isEmpty() && entries.size()<=MaxKeys,"Invalid keyframe clipboard size");
+        const auto o=option(a);
+        const int end=o.value("length").toInt()-int(o.value("wraploop").toBool());
+        QMap<int,KeyMap> channels;
+        for (const auto &entry : entries) {
+            const auto ref=entry.toObject();
+            fields(ref,{"channel","frame","snapshot"});
+            const int axis=integer(ref.value("channel"),0,count-1,"channel");
+            const int dest=integer(ref.value("frame"),0,end,"paste position");
+            auto snapshot=ref.value("snapshot").toObject();
+            integer(snapshot.value("frame"),0,MaxLength,"copied frame");
+            ensure(!snapshot.value("virtual").toBool(),"Cannot paste a virtual end key");
+            if (!channels.contains(axis)) channels.insert(axis,byFrame(a.value(channel(axis)).toArray()));
+            auto &destinations=channels[axis];
+            ensure(!destinations.contains(dest),"A keyframe already occupies the destination");
+            snapshot.insert("frame",dest);
+            destinations.insert(dest,snapshot);
+        }
+        for (auto i=channels.cbegin();i!=channels.cend();++i) a.insert(channel(i.key()),ordered(i.value()));
     } else if (op=="move" || op=="copy" || op=="delete") {
         auto allowed=common+QStringList{"keys"};
         if (op!="delete") allowed.append("offset");
