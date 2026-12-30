@@ -375,7 +375,8 @@ void Document::change(const QStringList &path, const QJsonValue &value, const QS
 }
 
 void Document::commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
-                      const QString &label, const QMap<QString, QByteArray> *files, bool structural)
+                      const QString &label, const QMap<QString, QByteArray> *files, bool structural,
+                      const pkg::FilePayloads &streams)
 {
     if (patches.isEmpty()) return;
     // Every span addresses the original bytes. Applying from right to left
@@ -393,11 +394,12 @@ void Document::commit(const QStringList &path, const QJsonValue &expected, QList
         throw Error("Ambiguous or non-round-trippable JSON property");
     const int i = path.first() == "objects" ? (path.size()==1 ? -2 : path[1].toInt()) : -1;
     std::optional<pkg::Archive::Tail> tail;
-    if (files) tail.emplace(m_archive->prepareAppend(*files, size));
+    if (files) tail.emplace(m_archive->prepareAppend(*files, size,streams));
     m_history.push(new Edit(*this, std::move(patches), structural ? -3 : i, label, std::move(tail)));
 }
 
-void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteArray> &files)
+void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteArray> &files,
+                           const pkg::FilePayloads &streams)
 {
     const auto id = integerId(object.value("id"));
     if (m_order.contains(id)) throw Error("Duplicate object ID: " + QString::number(id));
@@ -406,7 +408,7 @@ void Document::appendLayer(const QJsonObject &object, const QMap<QString, QByteA
     if (object.contains("parent")) order(integerId(object.value("parent")));
     auto patch = json::appendObject(m_raw, {"objects"}, object);
     commit({"objects", QString::number(m_nodes.size())}, object, {patch},
-           "Add layer " + QString::number(id), &files);
+           "Add layer " + QString::number(id), &files,false,streams);
 }
 
 void Document::appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files)
@@ -572,6 +574,13 @@ void Document::save(const QString &newPackage)
     m_history.setClean();
 }
 
+void Document::protectSource(const QString &inputDirectory)
+{
+    if (!m_inputDirectory.isEmpty() || inputDirectory.isEmpty() || m_newTitle.isEmpty())
+        throw Error("Cannot change the source directory");
+    m_inputDirectory=inputDirectory;
+}
+
 QJsonObject Document::exportProject(const QString &newDirectory, const QString &format,
                                     const QString &title, const QByteArray &previewPng)
 {
@@ -594,6 +603,19 @@ QJsonObject Document::exportProject(const QString &newDirectory, const QString &
         for (const auto &effect : layer.toObject().value("effects").toArray()) {
             if (effect.toObject().value("file")=="effects/wpe/Simple_Audio_Bars/effect.json")
                 general.insert("supportsaudioprocessing", true);
+        }
+    }
+    // Derive this from the actual TEX index, including a reopened standalone
+    // package. Existing video control flags and unknown bits survive.
+    if (!general.value("supportsvideo").toBool()) {
+        for (const auto &entry : m_archive->entries()) {
+            if (!entry.path.endsWith(".tex",Qt::CaseInsensitive) || entry.size<87) continue;
+            const auto header=m_archive->readRange(entry.path,0,26);
+            if (header.startsWith(QByteArray("TEXV0005\0TEXI0001\0",18)) && (header[22]&32)) {
+                general.insert("supportsvideo",true);
+                general.insert("supportsvideoflags",general.value("supportsvideoflags").toInt()|1);
+                break;
+            }
         }
     }
     metadata.insert("general", general);

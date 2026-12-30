@@ -16,7 +16,7 @@ int main(int argc, char **argv)
     parser.addOption({"layout", "studio or classic", "name", preferences.value("layout", "studio").toString()});
     parser.addOption({"theme", "dark, light or system", "name", preferences.value("theme", "dark").toString()});
     parser.addOption({"light", "Use the light palette"});
-    parser.addPositionalArgument("input", "Scene PKG, project.json, exported project directory or workspace", "[input]");
+    parser.addPositionalArgument("input", "Scene PKG, MP4, Video or Scene project.json, exported project directory or workspace", "[input]");
     parser.process(app);
     const auto layout = parser.value("layout");
     const auto mode = parser.isSet("light") ? QString("light") : parser.value("theme");

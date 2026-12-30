@@ -33,6 +33,7 @@ public:
     ~Window() override;
     void open(const QString &path);
     void importPicture(const QString &path);
+    void importVideo(const QString &path);
     bool busy() const { return m_busy; }
     const QImage &image() const { return nativeMode ? liveFrame.pixels : m_preview.pixels; }
     bool nativeActive() const { return nativeMode; }
@@ -128,7 +129,7 @@ private:
     scene::ObjectId requestedStack;
     quint64 stackTicket=0;
     QAction *undoAction, *redoAction, *saveAction, *exportAction, *soloAction, *assetAction, *clearRoot, *projectionAction;
-    QAction *newAction, *importAction, *effectAction;
+    QAction *newAction, *importAction, *videoAction, *effectAction;
     QString assetRoot;
     bool exclusive = false;
     Canvas *canvas;

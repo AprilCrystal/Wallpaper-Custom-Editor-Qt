@@ -5,6 +5,8 @@
 #include "scene/authoring.h"
 #include "scene/effects.h"
 #include <QAction>
+#include <QProcess>
+#include "preview/media.h"
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QDialog>
@@ -830,6 +832,70 @@ private slots:
         QTest::addColumn<QString>("theme");
         QTest::newRow("studio-dark") << QString("studio") << QString("dark");
         QTest::newRow("classic-light") << QString("classic") << QString("light");
+    }
+
+    void videoLayer_data() { nativePreview_data(); }
+    void videoLayer()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto helper=QCoreApplication::applicationDirPath()+"/ffmpeg.exe";
+        if (!QFileInfo::exists(helper)) QSKIP("Requires a deployed FFmpeg");
+        QTemporaryDir dir;
+        scene::Document source(fixture(dir));
+        QVERIFY(Renderer(source).scene(0).pixels.save(dir.filePath("lake.png")));
+        QProcess encoder;
+#ifdef Q_OS_WIN
+        encoder.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
+            args->flags|=CREATE_NO_WINDOW;
+        });
+#endif
+        const auto movie=dir.filePath("暮色湖湾.mp4");
+        encoder.start(helper,{"-v","error","-nostdin","-loop","1","-framerate","20",
+            "-i",dir.filePath("lake.png"),"-vf","hue=h=30*t","-an","-frames:v","24",
+            "-pix_fmt","yuv420p","-threads","2","-c:v","libx264",movie});
+        QVERIFY(encoder.waitForFinished(20000));
+        QCOMPARE(encoder.exitCode(),0);
+        const auto meta=dir.filePath("project.json");
+        pkg::writeNewFile(meta,json({{"type","video"},{"file","暮色湖湾.mp4"}}));
+        gui::Window w(layout,theme);
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280,820);
+        w.show();
+        auto action=[&](const char *name){return w.findChild<QAction *>(name);};
+        QVERIFY(action("importVideo")->isEnabled());
+        w.open(meta);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        auto *tree=w.findChild<QTreeWidget *>("layers");
+        QCOMPARE(tree->topLevelItemCount(),1);
+        QCOMPARE(tree->currentItem(),tree->topLevelItem(0));
+        QVERIFY(action("addEffect")->isEnabled());
+        QVERIFY(action("undo")->isEnabled());
+        QCOMPARE(w.image().size(),QSize(1280,720));
+        const auto first=w.image();
+        capture(w,"video-"+layout+"-"+theme);
+        w.importVideo(movie);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        QCOMPARE(tree->topLevelItemCount(),2);
+        action("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        QCOMPARE(tree->topLevelItemCount(),1);
+        action("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        QCOMPARE(tree->topLevelItemCount(),2);
+        const auto broken=dir.filePath("broken.mp4");
+        pkg::writeNewFile(broken,"truncated");
+        w.importVideo(broken);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        QCOMPARE(tree->topLevelItemCount(),2);
+        QCOMPARE(w.image(),first);
+        const auto copy=dir.filePath("check.pkg");
+        w.savePackage(copy);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),15000);
+        scene::Document doc(copy);
+        Renderer renderer(doc);
+        QCOMPARE(renderer.scene(0).pixels,first);
+        QVERIFY(renderer.layer(2,0,0,700).pixels!=first);
     }
 
     void projectedCamera_data() { nativePreview_data(); }

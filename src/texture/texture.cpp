@@ -94,8 +94,10 @@ public:
                 const auto size = dimensions();
                 const int compression = number(), target = number(), stored = number();
                 const int expanded = compression ? target : stored;
-                check((compression == 0 || compression == 1) && stored > 0 && stored <= MaxBlock
-                      && stored <= end - pos && expanded > 0 && expanded <= MaxBlock,
+                const bool plainMovie=info.codec=="MP4" && !compression && levels==1 && count==1;
+                const auto limit=plainMovie ? MaxMovie : MaxBlock;
+                check((compression == 0 || compression == 1) && stored > 0 && stored <= limit
+                      && stored <= end - pos && expanded > 0 && expanded <= limit,
                       "Invalid TEX mip range");
                 if (level == 0) info.pages.append({size, levels, pos, stored, expanded, bool(compression)});
                 pos += stored;
@@ -111,6 +113,10 @@ public:
 
 QImage decode(pkg::Archive &archive, const Info &info, const Page &page, QRect rect, int timeMs)
 {
+    if (info.codec=="MP4" && !page.compressed) {
+        const auto image=videoFrame(archive,info.entry,page,timeMs);
+        return image.rect()==rect ? image : image.copy(rect);
+    }
     auto data = archive.readRange(info.entry, page.offset, page.stored);
     if (page.compressed) {
         QByteArray raw(page.expanded, Qt::Uninitialized);

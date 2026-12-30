@@ -5,6 +5,7 @@
 #include "assetdialog.h"
 #include "projectiondialog.h"
 #include "preview/projection.h"
+#include "preview/media.h"
 #include "exportdialog.h"
 #include "createdialog.h"
 #include "effectpanel.h"
@@ -60,6 +61,7 @@ public:
 struct Reply {
     QString path, error, editError;
     QString newTitle;
+    bool videoImported=false;
     bool structural = false;
     std::optional<QList<qint64>> newSelection;
     QJsonObject history;
@@ -82,7 +84,7 @@ struct Reply {
 };
 
 namespace {
-QIcon thumbnail(const QImage &image)
+QIcon thumbnail(const QImage &image,bool video=false)
 {
     QPixmap pixmap(96, 58);
     QPainter painter(&pixmap);
@@ -95,6 +97,14 @@ QIcon thumbnail(const QImage &image)
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(QRect((96 - target.width()) / 2, (58 - target.height()) / 2,
                             target.width(), target.height()), image);
+    if (video) {
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0,0,0,180));
+        painter.drawRoundedRect(QRectF(3,28,31,27),3,3);
+        painter.setBrush(Qt::white);
+        painter.drawPolygon(QPolygonF{{13,32},{28,41.5},{13,51}});
+    }
     painter.end();
     return QIcon(pixmap);
 }
@@ -334,6 +344,7 @@ Window::Window(QString style, QString mode)
     menus();
     tools->insertAction(tools->actions().at(1), newAction);
     tools->addAction(importAction);
+    tools->addAction(videoAction);
     tools->addAction(componentAction);
     tools->addAction(effectAction);
     tools->addAction(saveAction);
@@ -400,7 +411,7 @@ Window::Window(QString style, QString mode)
     panel->widget()->setEnabled(false);
     for (auto *b : {exportPng, fit, one}) b->setEnabled(false);
     controls->setEnabled(false);
-    canvas->display({}, tr("Ctrl+N 新建场景    ·    Ctrl+O 打开项目\n\n也可拖入 project.json 或 scene.pkg"));
+    canvas->display({}, tr("Ctrl+N 新建场景    ·    Ctrl+O 打开项目\n\n也可拖入 MP4、project.json 或 scene.pkg"));
     openButton->setFocus();
 }
 
@@ -482,6 +493,14 @@ void Window::menus()
         if (!file.isEmpty()) importPicture(file);
     });
     importAction->setObjectName("importImage");
+    videoAction=layerMenu->addAction(tr("导入视频…"),QKeySequence("Ctrl+Alt+V"),this,[this] {
+        const auto path=QFileDialog::getOpenFileName(this,tr("导入视频图层"),{},
+            tr("视频与视频工程 (*.mp4 project.json);;视频 (*.mp4);;视频工程 (project.json)"));
+        if (!path.isEmpty()) importVideo(path);
+    });
+    videoAction->setObjectName("importVideo");
+    videoAction->setToolTip(tr("导入 MP4 或视频壁纸。没有打开场景时按视频尺寸新建。"));
+    videoAction->setIconText(tr("导入视频"));
     componentAction=layerMenu->addAction(tr("添加原生组件…"),QKeySequence("Ctrl+Shift+I"),this,&Window::addComponent);
     componentAction->setIconText("组件…");
     componentAction->setObjectName("addComponent");
@@ -1045,8 +1064,8 @@ void Window::stopNative(const QString &reason)
 void Window::choose()
 {
     if (!openButton->isEnabled()) return;
-    const auto path = QFileDialog::getOpenFileName(this, tr("打开项目或场景包"), m_path,
-        tr("项目或场景包 (project.json *.pkg);;项目 (project.json);;场景包 (*.pkg)"));
+    const auto path = QFileDialog::getOpenFileName(this, tr("打开项目、场景包或视频"), m_path,
+        tr("项目、场景包或视频 (project.json *.pkg *.mp4);;项目 (project.json);;场景包 (*.pkg);;视频 (*.mp4)"));
     if (!path.isEmpty()) open(path);
 }
 
@@ -1591,6 +1610,7 @@ void Window::updateActions()
     const bool ready = !m_busy && !nativeMode && !m_path.isEmpty();
     newAction->setEnabled(!m_busy && !nativeMode);
     importAction->setEnabled(ready && !editor->hasDraft());
+    videoAction->setEnabled(!m_busy && !nativeMode && !editor->hasDraft());
     const auto *layer = canvas->selection();
 
     const bool canPlay = !stopping && (nativeMode || (ready && !editor->hasDraft()));
@@ -1766,6 +1786,17 @@ void Window::importPicture(const QString &path)
     status->setText(tr("正在导入图片…"));
 }
 
+void Window::importVideo(const QString &path)
+{
+    if (!videoAction->isEnabled() || path.isEmpty()) return;
+    if (m_path.isEmpty()) {
+        open(path);
+        return;
+    }
+    change([path](scene::Document &doc) { VideoInput::read(path).insert(doc); });
+    status->setText(tr("正在检查并导入视频图层…"));
+}
+
 void Window::showEffects()
 {
     inspectorAction->setChecked(true);
@@ -1896,7 +1927,13 @@ void Window::load(const QString &path, Command command, Factory create)
         Reply reply;
         try {
             if (!path.isEmpty()) {
-                auto doc = create ? create() : std::make_unique<scene::Document>(path);
+                auto opened=create ? OpenedDocument{create(),{}} : openEditable(path);
+                auto doc=std::move(opened.document);
+                if (!opened.conversion.isEmpty()) {
+                    reply.newTitle=opened.conversion.value("name").toString();
+                    reply.newSelection=QList<qint64>{opened.conversion.value("id").toInteger()};
+                    reply.videoImported=reply.structural=true;
+                }
                 auto renderer = std::make_unique<Renderer>(*doc);
                 renderer->assetRoot=fonts;
                 renderer->textures.setLimit(mib);
@@ -1940,8 +1977,8 @@ void Window::load(const QString &path, Command command, Factory create)
             limit->setEnabled(true);
             if (!path.isEmpty() && !reply.error.isEmpty()) {
                 auto explanation = reply.error;
-                if (explanation.startsWith("Unsupported video project"))
-                    explanation = tr("这是视频壁纸，请在 Wallpaper Engine 中播放。WPE 当前编辑场景壁纸。");
+                if (explanation.contains("MP4") || explanation.contains("Video project"))
+                    explanation=tr("视频导入失败，请检查同目录 MP4 文件、编码和大小。  ")+explanation;
                 else if (explanation.startsWith("Unsupported web project"))
                     explanation = tr("这是网页壁纸，请在 Wallpaper Engine 中打开。WPE 当前编辑场景壁纸。");
                 status->setText(tr("打开失败    ") + explanation);
@@ -1994,7 +2031,10 @@ void Window::apply(Reply reply)
             const auto thumb = reply.thumbnails.value((*i)->data(0, Qt::UserRole).toLongLong());
             if (!thumb.isNull()) {
                 (*i)->setData(0, Qt::UserRole + 1, {});
-                (*i)->setIcon(0, thumbnail(thumb));
+                const auto key=(*i)->data(0,Qt::UserRole).toLongLong();
+                const bool video=reply.preview.meta.value("videoLayers").toArray().contains(key);
+                (*i)->setIcon(0, thumbnail(thumb,video));
+                if (video) (*i)->setToolTip(0,tr("视频图层    Ctrl+L 按毫秒查看    F5 原生播放"));
             }
         }
         m_id.reset();
@@ -2072,7 +2112,7 @@ void Window::apply(Reply reply)
         auto *item = m_id ? layers->currentItem() : entries->currentItem();
         if (item) {
             item->setData(0, Qt::UserRole + 1, {});
-            item->setIcon(0, thumbnail(reply.preview.pixels));
+            item->setIcon(0, thumbnail(reply.preview.pixels,meta.value("codec")=="MP4"));
         }
     }
     if (!reply.path.isEmpty() || !problems->count()) issues->setChecked(false);
@@ -2121,14 +2161,18 @@ void Window::apply(Reply reply)
         if (!reply.path.isEmpty() || !reply.thumbnails.isEmpty()) {
             auto *item = layerItems.value(*selected);
             const auto thumb = reply.thumbnails.value(*selected);
-            if (item && !thumb.isNull()) item->setIcon(0, thumbnail(thumb));
+            if (item && !thumb.isNull()) item->setIcon(0, thumbnail(thumb,meta.value("videoLayers").toArray().contains(*selected)));
         }
     }
     if (!reply.editError.isEmpty()) {
         status->setText(tr("编辑失败    ") + reply.editError);
         status->setToolTip(reply.editError.toHtmlEscaped());
+    } else if (reply.videoImported) {
+        status->setText(tr("已用原视频新建场景    F5 原生播放    Ctrl+Shift+E 导出独立项目"));
+    } else if (composite && selected && meta.value("videoLayers").toArray().contains(*selected)) {
+        status->setText(tr("视频图层    Ctrl+L 按毫秒查看    F5 原生播放"));
     } else if (composite && objectCount == 0) {
-        status->setText(tr("按 Ctrl+I 导入图片，或将图片拖到画布上"));
+        status->setText(tr("Ctrl+I 导入图片    Ctrl+Alt+V 导入视频    也可拖入画布"));
     } else if (reply.structural && canvas->selection() &&
                !canvas->selection()->object.value("effects").toArray().isEmpty()) {
         status->setText(tr("图层含原生效果    按 F5 查看动态预览"));
@@ -2209,6 +2253,9 @@ void Window::dropEvent(QDropEvent *event)
                 return;
             }
             importPicture(path);
+        } else if (path.endsWith(".mp4",Qt::CaseInsensitive)) {
+            if (!videoAction->isEnabled()) return;
+            importVideo(path);
         } else open(path);
         event->acceptProposedAction();
     }

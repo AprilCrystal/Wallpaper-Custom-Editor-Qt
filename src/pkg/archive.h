@@ -2,6 +2,8 @@
 #pragma once
 
 #include <QFile>
+#include <QTemporaryFile>
+#include <memory>
 #include <QList>
 #include <QMap>
 #include <QString>
@@ -19,6 +21,16 @@ struct Entry {
     quint32 offset; // Relative to the first byte following the complete index.
     quint32 size;
 };
+
+// Imported videos keep a small TEX header and a private, seekable copy of
+// the original media. Undo and redo share this immutable payload.
+struct FilePayload {
+    QByteArray prefix;
+    std::shared_ptr<QTemporaryFile> file;
+    qint64 length=0;
+    qint64 size() const { return prefix.size()+length; }
+};
+using FilePayloads=QMap<QString,FilePayload>;
 
 // A validated index and one read-only handle. Payloads are streamed on demand.
 // All operations report invalid inputs and I/O failures by throwing Error.
@@ -41,9 +53,12 @@ public:
         Archive &owner;
         QList<Entry> entries;
         QMap<QString, QByteArray> files;
+        FilePayloads streams;
         quint64 before = 0, after = 0;
     };
-    Tail prepareAppend(const QMap<QString, QByteArray> &files, qint64 sceneBytes);
+    Tail prepareAppend(const QMap<QString, QByteArray> &files, qint64 sceneBytes,
+                       const FilePayloads &streams = {});
+    QString stagedMedia(const QString &entry,qint64 offset,qint64 length) const;
     quint64 assetVersion() const { return m_assetVersion; }
 
     void copyEntry(const QString &path, QIODevice &destination);
@@ -66,6 +81,7 @@ private:
     QString m_version;
     QList<Entry> m_entries;
     QMap<QString, QByteArray> m_memory;
+    FilePayloads m_streams;
     quint64 m_assetVersion = 0, m_serial = 0;
     qint64 m_dataStart = 0;
 };

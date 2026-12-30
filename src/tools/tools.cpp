@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 #include "tools.h"
 #include "preview/projection.h"
+#include "preview/media.h"
 #include <QScopedValueRollback>
 #include "gui/window.h"
 #include "scene/assets.h"
@@ -48,6 +49,8 @@ QJsonArray definitions(bool mcp)
                      "Explicit discard is required to replace an unsaved document.",
         {{"title", file}, {"width", dimension}, {"height", dimension}, {"background", color}, {"discard", boolean}},
         {"title", "width", "height", "background"});
+    add("video_import","Import a local MP4 or Video project as a new editable image layer, preserving the original MP4 stream.",
+        {{"path",file},{"name",str}},{"path"});
     add("image_import", "Import a local PNG, JPEG or BMP as a new selected layer. Omit name for the file stem.",
         {{"path", file}, {"name", str}}, {"path"});
     add("effect_list", "List available native effect templates and parameters from an explicit local assets root.",
@@ -91,7 +94,7 @@ QJsonArray definitions(bool mcp)
         {{"metadataOnly",boolean},{"output",file},{"overlay",boolean}});
     add("mask_apply","Commit the mask to the target slot in one undoable edit and close the draft.");
     add("mask_cancel","Discard the draft without changing the document.");
-    add("scene_open", "Open a PKG, workspace, exported project directory or project.json. Auto-detect metadata or specify project.",
+    add("scene_open", "Open a PKG, workspace, exported project directory or project.json. A local MP4 or Video project creates a new Scene. Auto-detect metadata or specify project.",
         {{"input", file}, {"project", file}, {"discard", boolean}}, {"input"});
     add("scene_status", "Get document versions, counts, dirty state and undo/redo availability.");
     add("scene_tree", "List ordered nodes with parent/children IDs and roots.");
@@ -442,6 +445,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             return {{"closed", true}};
         }
         QString filename;
+        QJsonObject conversion;
         std::unique_ptr<scene::Document> document;
         if (name == "scene_new") {
             filename = args.value("title").toString().trimmed();
@@ -451,7 +455,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             const auto project = args.contains("project") ? path(args.value("project").toString()) : QString();
             const auto source = input();
             filename = QFileInfo(source).fileName();
-            document = std::make_unique<scene::Document>(source, project);
+            auto opened=openEditable(source,project);
+            document=std::move(opened.document);
+            conversion=opened.conversion;
+            if (!conversion.isEmpty()) filename=conversion.value("name").toString();
         }
         auto renderer = std::make_unique<Renderer>(*document);
         stopNative();
@@ -459,9 +466,11 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
         m_renderer = std::move(renderer);
         m_mask.reset();
         m_doc = std::move(document);
-        select({});
+        select(conversion.isEmpty() ? scene::ObjectId{} : scene::ObjectId(conversion.value("id").toInteger()));
         m_zoom=1; m_pan={};
-        return m_doc->status();
+        auto result=m_doc->status();
+        if (!conversion.isEmpty()) result.insert("videoLayer",conversion);
+        return result;
     }
     if (!m_doc)
         throw Error("Open or create a scene first");
@@ -540,7 +549,7 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
     if (name=="scene_projection")
         return projectDefaults(*m_doc,args.contains("root") ? path(args.value("root").toString()) : QString()).report;
     if (name=="effect_stack") return m_renderer->effectStack(*id);
-    const bool component=name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
+    const bool component=name=="video_import" || name=="camera_edit" || name=="mask_apply" || name.startsWith("effect_") || name=="particle_update" || name.startsWith("component_");
     if (component && m_surface && (!m_surface->editing() || stale()))
         throw Error("Enter a current live edit view first");
     if (name == "image_import" || component || name == "scene_undo" || name == "scene_redo") {
@@ -551,6 +560,10 @@ QJsonObject Tools::call(const QString &name, const QJsonObject &args)
             result=m_mask->status();
             result.insert("changed",m_mask->apply(*m_doc));
             m_mask.reset();
+        } else if (name=="video_import") {
+            if (m_mask) throw Error("Finish the mask draft first");
+            result=VideoInput::read(path(args.value("path").toString())).insert(*m_doc,args.value("name").toString());
+            select(result.value("id").toInteger());
         } else if (name=="camera_edit") {
             if (m_mask) throw Error("Finish the mask draft first");
             result=editCamera(*m_doc,args);

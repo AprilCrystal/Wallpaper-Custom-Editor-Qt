@@ -370,6 +370,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
     const auto scaling = QTransform::fromScale(double(size.width()) / canvas.width(),
                                               double(size.height()) / canvas.height());
     QJsonObject fonts;
+    QJsonArray videoLayers;
     int drawn = 0, hidden = 0, solids = 0, texts = 0, failed = 0;
     qsizetype done = 0;
     for (const auto &state : std::as_const(layout.layers)) {
@@ -398,6 +399,7 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
                 continue;
             }
             if (onLayer) onLayer(id, p);
+            if (p.meta.value("codec")=="MP4") videoLayers.append(id);
             const bool isText = p.meta.value("codec") == "text";
             if (isText) {
                 const auto source=p.meta.value("fontSource").toString();
@@ -430,6 +432,6 @@ Preview Renderer::scene(int edge, const std::function<void(int)> &progress, cons
             {{"width", canvas.width()}, {"height", canvas.height()}, {"drawn", drawn},
              {"textures", drawn - solids - texts}, {"texts", texts}, {"fontSources",fonts}, {"hidden", hidden}, {"failed", failed}, {"issues", issues},
              {"issueSummary",summary(issues)},{"mode", useProjectDefaults ? "project-defaults" : "static-defaults"},
-             {"projection",evaluated.report}}};
+             {"projection",evaluated.report},{"videoLayers",videoLayers}}};
 }
 } // namespace wpe

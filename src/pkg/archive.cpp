@@ -326,15 +326,16 @@ Archive::Archive(const QString &version, const QByteArray &initialScene) : m_ver
     m_memory.insert(name, initialScene);
 }
 
-Archive::Tail Archive::prepareAppend(const QMap<QString, QByteArray> &files, qint64 sceneBytes)
+Archive::Tail Archive::prepareAppend(const QMap<QString, QByteArray> &files, qint64 sceneBytes,
+                                      const FilePayloads &streams)
 {
-    check(files.size() <= MaxEntries - m_entries.size(), "Too many PKG entries");
+    check(files.size()+streams.size() <= MaxEntries - m_entries.size(), "Too many PKG entries");
     check(sceneBytes >= 0 && sceneBytes <= MaxPayload, "Invalid scene length");
     Tail tail(*this);
     PathTable table;
     qint64 offset = 0, sceneDelta = 0;
     for (const auto &entry : std::as_const(m_entries)) {
-        if (!files.isEmpty()) table.add(entry.path);
+        if (!files.isEmpty() || !streams.isEmpty()) table.add(entry.path);
         offset += entry.size;
         if (entry.path == "scene.json") sceneDelta = sceneBytes - entry.size;
     }
@@ -349,9 +350,19 @@ Archive::Tail Archive::prepareAppend(const QMap<QString, QByteArray> &files, qin
         tail.entries.append(Entry{it.key(), quint32(offset), quint32(it.value().size())});
         offset += it.value().size();
     }
+    for (auto it=streams.cbegin();it!=streams.cend();++it) {
+        table.add(it.key());
+        checkProjectEntry(it.key());
+        const auto &blob=it.value();
+        check(blob.file && blob.file->isOpen() && blob.length>0 && blob.file->size()==blob.length &&
+              blob.length<=limit-offset && blob.size()<=limit-offset,"Invalid or oversized staged media");
+        tail.entries.append(Entry{it.key(),quint32(offset),quint32(blob.size())});
+        offset+=blob.size();
+    }
+    tail.streams=streams;
     tail.files = files;
     tail.before = m_assetVersion;
-    tail.after = files.isEmpty() ? tail.before : ++m_serial;
+    tail.after = files.isEmpty() && streams.isEmpty() ? tail.before : ++m_serial;
     return tail;
 }
 
@@ -361,11 +372,13 @@ void Archive::Tail::apply(bool forward) const
     if (forward) {
         owner.m_entries.append(entries);
         owner.m_memory.insert(files);
+        owner.m_streams.insert(streams);
         owner.m_assetVersion = after;
     } else {
         for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
             owner.m_entries.removeLast();
             owner.m_memory.remove(it->path);
+            owner.m_streams.remove(it->path);
         }
         owner.m_assetVersion = before;
     }
@@ -376,6 +389,13 @@ void Archive::copy(const Entry &entry, QIODevice &destination)
     const auto it = m_memory.constFind(entry.path);
     if (it != m_memory.cend()) {
         writeBytes(destination, it.value().constData(), it.value().size());
+        return;
+    }
+    const auto stream=m_streams.constFind(entry.path);
+    if (stream!=m_streams.cend()) {
+        check(stream->file->size()==stream->length && stream->file->seek(0),"Staged video size changed");
+        writeBytes(destination,stream->prefix.constData(),stream->prefix.size());
+        transfer(*stream->file,destination,stream->length);
         return;
     }
     check(m_file.seek(m_dataStart + entry.offset), "Cannot seek to: " + entry.path);
@@ -407,6 +427,14 @@ QByteArray Archive::readEntry(const QString &path, qint64 limit)
     throw Error("Entry not found: " + path);
 }
 
+QString Archive::stagedMedia(const QString &entry,qint64 offset,qint64 length) const
+{
+    const auto it=m_streams.constFind(entry);
+    if (it==m_streams.cend() || offset!=it->prefix.size() || length!=it->length) return {};
+    check(it->file->size()==it->length,"Staged video size changed");
+    return it->file->fileName();
+}
+
 QByteArray Archive::readRange(const QString &path, qint64 start, qint64 length)
 {
     for (const auto &entry : std::as_const(m_entries)) {
@@ -416,6 +444,18 @@ QByteArray Archive::readRange(const QString &path, qint64 start, qint64 length)
               "Read outside entry: " + path);
         const auto it = m_memory.constFind(path);
         if (it != m_memory.cend()) return it.value().mid(start, length);
+        const auto stream=m_streams.constFind(path);
+        if (stream!=m_streams.cend()) {
+            QByteArray bytes;
+            const qint64 n=stream->prefix.size();
+            if (start<n) bytes=stream->prefix.mid(start,length);
+            if (bytes.size()==length) return bytes;
+            check(stream->file->size()==stream->length && stream->file->seek(qMax<qint64>(0,start-n)),
+                  "Staged video unavailable");
+            bytes+=stream->file->read(length-bytes.size());
+            check(bytes.size()==length,"Short staged video read");
+            return bytes;
+        }
         check(m_file.seek(m_dataStart + entry.offset + start), "Cannot seek to: " + path);
         const auto bytes = m_file.read(length);
         check(bytes.size() == length, "Short read: " + path);

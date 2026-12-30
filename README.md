@@ -4,7 +4,9 @@ WPE 是用 C++ 和 Qt 6 开发的独立 Windows 壁纸编辑器。双击 `WPE.ex
 
 ## 当前进度
 
-**WPE 0.11.1 支持原生组件、效果参数、顺序和遮罩绘制，共 81 个 CLI 和 MCP 工具。** 新建场景后按 `Ctrl+I` 导入 PNG、JPEG 或 BMP，选中图片层，按 `Ctrl+Shift+F` 从指定的本机资产库添加效果并设置参数。每次导入和添加都支持撤销与重做。
+**WPE 0.11.2 支持视频图层、原生组件、效果参数、顺序和遮罩绘制，共 82 个 CLI 和 MCP 工具。** 新建场景后按 `Ctrl+I` 导入 PNG、JPEG 或 BMP，选中图片层，按 `Ctrl+Shift+F` 从指定的本机资产库添加效果并设置参数。每次导入和添加都支持撤销与重做。
+
+用「打开」选择 MP4、Video 的 project.json 或项目目录，按编码尺寸创建新场景。用「导入视频」或 Ctrl+Alt+V 追加视频层。已有工程中拖入 MP4 也会追加。Ctrl+L 单层预览可按毫秒取帧，F5 使用原生播放器，Ctrl+Shift+E 导出独立 Scene。见[视频图层和限制](docs/video-layers.md)。
 
 按 `Ctrl+Shift+I` 从手动选择的 Wallpaper Engine 资产库添加粒子、鼠标拖尾、跟随光晕或音频条。选中图层后按 `F7` 打开效果面板。按回车应用参数，在「编辑」模式下自动重载原生画面。点「绘制遮罩」编辑强度和流向。静态画布的预览说明已合并，按 Ctrl+D 查看。详见[阶段 11 实测](docs/phase11.md)、[组件与遮罩操作](docs/authoring.md)和[阶段 10 实测](docs/phase10.md)。
 

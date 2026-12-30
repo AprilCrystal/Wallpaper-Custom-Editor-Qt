@@ -43,7 +43,8 @@ public:
     // Complete subtree operations are validated and recorded as a single edit.
     QList<qint64> arrange(const QList<qint64> &selection, const QString &operation, const QString &name = {});
     bool locked(qint64 id) const;
-    void appendLayer(const QJsonObject &layer, const QMap<QString, QByteArray> &files);
+    void appendLayer(const QJsonObject &layer, const QMap<QString, QByteArray> &files,
+                     const pkg::FilePayloads &streams = {});
     void appendEffect(qint64 id, const QJsonObject &effect, const QMap<QString, QByteArray> &files);
     void editComponent(qint64 id, const QString &key, const QJsonValue &value,
                        const QMap<QString, QByteArray> &files = {});
@@ -58,6 +59,8 @@ public:
     // Publish a separate project without changing this document's save point.
     QJsonObject exportProject(const QString &newDirectory, const QString &format,
                               const QString &title, const QByteArray &previewPng = {});
+    // Conversions create a fresh scene but must not publish inside the source.
+    void protectSource(const QString &inputDirectory);
     bool dirty() const { return !m_history.isClean(); }
     pkg::Archive &assets() const { return *m_archive; }
 
@@ -76,7 +79,8 @@ private:
     QStringList resolve(ObjectId id, const QString &pointer, bool edit = false) const;
     void change(const QStringList &path, const QJsonValue &value, const QString &label);
     void commit(const QStringList &path, const QJsonValue &expected, QList<json::Patch> patches,
-                const QString &label, const QMap<QString, QByteArray> *files = nullptr, bool structural = false);
+                const QString &label, const QMap<QString, QByteArray> *files = nullptr, bool structural = false,
+                const pkg::FilePayloads &streams = {});
     void apply(const QList<json::Patch> &patches, bool forward, int layer,
                const std::optional<pkg::Archive::Tail> &tail);
 

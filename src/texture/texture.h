@@ -50,5 +50,8 @@ private:
 };
 
 QImage decodeBlocks(int format, const QByteArray &data, QSize page, QRect rect);
+inline constexpr qint64 MaxMovie=1024LL*1024*1024;
+QSize inspectMovie(const QString &localSnapshot);
+QImage videoFrame(pkg::Archive &archive,const QString &entry,const Page &page,int timeMs);
 QImage videoFrame(const QByteArray &mp4, QSize size, int timeMs);
 } // namespace wpe::texture
