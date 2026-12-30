@@ -139,7 +139,7 @@ with os.add_dll_directory(str(root)):
         log = temp / "viewer.txt"
         try:
             run(tools / "tst_viewer.exe", "-platform", "windows", "edit", "projectExport", "badPlayer", "blockBrokenParticles",
-                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "refreshEffectProxies",
+                "imageInputs", "authoring", "pickList", "propertyDialog", "controlDesign", "scriptEditor", "timelineEditor", "particleEditor", "refreshEffectProxies",
                 "-o", str(log) + ",txt")
         finally:
             if log.exists():

@@ -7,6 +7,8 @@
 #include "scene/authoring.h"
 #include "scene/effects.h"
 #include "scene/components.h"
+#include "scene/particles.h"
+#include "scene/assets.h"
 #include <QAction>
 #include <QProcess>
 #include "preview/media.h"
@@ -938,6 +940,189 @@ private slots:
         act("redo")->trigger();
         QTRY_VERIFY(!w.busy());
         open(.62,false);
+    }
+
+    void particleEditor_data() { nativePreview_data(); }
+    void particleEditor()
+    {
+        QFETCH(QString,layout);
+        QFETCH(QString,theme);
+        const auto suffix=layout+"-"+theme;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto fmt=QSettings::defaultFormat();
+        const auto reset=qScopeGuard([&]{QSettings::setDefaultFormat(fmt);});
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        const auto player=qEnvironmentVariable("WPE_TEST_PARTICLE_NATIVE");
+        auto root=qEnvironmentVariable("WPE_TEST_ASSETS");
+        if (root.isEmpty()) {
+            QVERIFY(player.isEmpty());
+            root=dir.filePath("assets");
+            QVERIFY(QDir().mkpath(root+"/materials/particle"));
+            QVERIFY(QDir().mkpath(root+"/particles"));
+            pkg::writeNewFile(root+"/particles/example.json",R"({"material":"materials/particle/halo.json",
+              "maxcount":120,"starttime":0,"emitter":[{"name":"sphererandom","rate":8}],
+              "initializer":[{"name":"lifetimerandom"},{"name":"sizerandom"},{"name":"velocityrandom"},{"name":"colorrandom"}],
+              "operator":[{"name":"movement","gravity":"0 0 0"},{"name":"alphafade"}]})");
+            pkg::writeNewFile(root+"/materials/particle/halo.json",R"({"passes":[{"shader":"sample"}]})");
+            const auto base=root+"/scenes/particleelementpreviews/boxrandom/particles";
+            QVERIFY(QDir().mkpath(base));
+            pkg::writeNewFile(base+"/new_particle_system.json",R"({"emitter":[{"name":"boxrandom","rate":7}]})");
+        }
+        QSettings().setValue("assetRoot",root);
+        scene::Document doc("Particle",640,360,"#000000");
+        const auto id=scene::addComponent(doc,root,"particle-basic").value("id").toInteger();
+        const QJsonArray setup=QJsonDocument::fromJson(R"([
+          {"op":"set","section":"emitter","index":0,"values":{"distancemin":0,"distancemax":0,"rate":12,"controlpoint":1}},
+          {"op":"set","section":"controlpoint","index":1,"values":{"offset":"96 42 0"}},
+          {"op":"set","section":"initializer","index":0,"values":{"min":0.55,"max":0.55}},
+          {"op":"set","section":"initializer","index":1,"values":{"min":22,"max":22}},
+          {"op":"set","section":"initializer","index":2,"values":{"min":"0 0 0","max":"0 0 0"}},
+          {"op":"set","section":"initializer","index":3,"values":{"min":"255 0 0","max":"255 0 0"}},
+          {"op":"remove","section":"operator","index":1}
+        ])").array();
+        scene::particles::edit(doc,id,root,setup);
+        const auto before=doc.get(id,"").toObject();
+        scene::AssetCatalog(doc,root).requireNativeParticles();
+        doc.exportProject(dir.filePath("original"),"packed","Particle");
+        gui::Window w(layout,theme);
+        w.resize(1190,734);
+        if (player.isEmpty()) {
+            w.setAttribute(Qt::WA_DontShowOnScreen);
+            w.show();
+        } else {
+            QCOMPARE(qEnvironmentVariableIntValue("WPE_TEST_UNATTENDED"),1);
+            QVERIFY(gui::showIsolatedHost(w));
+        }
+        auto act=[&](const char *key){return w.findChild<QAction *>(key);};
+        auto *open=act("editParticles");
+        QVERIFY(open && !open->isEnabled());
+        QCOMPARE(open->shortcut(),QKeySequence("Ctrl+F10"));
+        w.open(dir.filePath("original/project.json"));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),10000);
+        auto *list=w.findChild<QTreeWidget *>("layers");
+        auto *canvas=static_cast<gui::Canvas *>(w.findChild<QGraphicsView *>("canvas"));
+        auto *view=static_cast<gui::LiveSurface *>(w.findChild<QWidget *>("nativeSurface"));
+        QVERIFY(list && canvas && view);
+        list->setCurrentItem(list->topLevelItem(0));
+        QTRY_VERIFY(open->isEnabled());
+        const auto cleanup=qScopeGuard([&] { if (w.nativeActive()) w.stopNative(); });
+        auto correct=[&](int x) {
+            if (w.busy()) return false;
+            if (player.isEmpty()) return true;
+            if (!w.nativeActive() || w.image().isNull()) return false;
+            const auto im=w.image().convertToFormat(QImage::Format_RGB32);
+            QRect region;
+            for (int y=0;y<im.height();++y) {
+                const auto *line=reinterpret_cast<const QRgb *>(im.constScanLine(y));
+                for (int i=0;i<im.width();++i)
+                    if (qRed(line[i])-qMax(qGreen(line[i]),qBlue(line[i]))>=34)
+                        region|=QRect(i,y,1,1);
+            }
+            if (region.isEmpty()) return false;
+            const auto pos=QRectF(region).center();
+            return qAbs(pos.x()*640/im.width()-x)<1.5 && qAbs(pos.y()*360/im.height()-138)<1.5;
+        };
+        if (!player.isEmpty()) {
+            w.startNative(player);
+            QTRY_VERIFY_WITH_TIMEOUT(correct(416),22000);
+            w.findChild<QComboBox *>("nativeModeSwitch")->setCurrentIndex(1);
+            QTRY_VERIFY(view->editing() && !view->direct());
+            list->setCurrentItem(list->topLevelItem(0));
+            QTRY_VERIFY(open->isEnabled());
+        }
+        act("editEffects")->trigger();
+        auto *launch=w.findChild<QPushButton *>("openParticleEditor");
+        QTRY_VERIFY(launch && launch->isVisible() && launch->isEnabled());
+        auto exercise=[&](bool cancel) {
+            QTimer poll;
+            bool done=false;
+            connect(&poll,&QTimer::timeout,&w,[&] {
+                auto *d=w.findChild<QDialog *>("particleDialog");
+                if (!d || !d->isVisible()) return;
+                poll.stop();
+                const auto guard=qScopeGuard([&]{if(d->isVisible()) d->reject();});
+                auto *tree=d->findChild<QTreeWidget *>("particleTree");
+                auto *templates=d->findChild<QComboBox *>("particlePresets");
+                auto b=[&](const char *name){return d->findChild<QPushButton *>(name);};
+                auto input=[&](QString key){return d->findChild<QLineEdit *>("particleValue_"+key);};
+                QVERIFY(tree && templates && b("particleApply") && input("rate"));
+                QVERIFY(!b("particleApply")->isEnabled());
+                auto *emitter=tree->currentItem();
+                QCOMPARE(emitter->data(0,Qt::UserRole+1).toString(),"emitter");
+                QCOMPARE(input("rate")->text(),QString(cancel ? "26" : "12"));
+                if (cancel) {
+                    input("rate")->setText("40");
+                    b("particleCancel")->click();
+                    done=true;
+                    return;
+                }
+                input("rate")->setText("-1");
+                tree->setCurrentItem(tree->topLevelItem(0));
+                QCOMPARE(tree->currentItem(),emitter);
+                b("particleReset")->click();
+                QVERIFY(input("rate") && input("rate")->text()=="12");
+                templates->setCurrentIndex(templates->findData("boxrandom"));
+                QVERIFY(templates->currentIndex()>=0);
+                b("particleAdd")->click();
+                QCOMPARE(tree->currentItem()->parent()->childCount(),2);
+                b("particleUp")->click();
+                QCOMPARE(tree->currentItem()->data(0,Qt::UserRole+2).toInt(),0);
+                b("particleRemove")->click();
+                QVERIFY(input("rate") && input("rate")->text()=="12");
+                b("particleDuplicate")->click();
+                b("particleUndo")->click();
+                b("particleRedo")->click();
+                b("particleUndo")->click();
+                auto *system=tree->topLevelItem(1);
+                auto *emitters=system->child(0);
+                QCOMPARE(emitters->childCount(),1);
+                tree->setCurrentItem(emitters->child(0));
+                input("rate")->setText("26");
+                QTest::keyClick(input("rate"),Qt::Key_Return);
+                auto *points=system->child(4);
+                tree->setCurrentItem(points->child(1));
+                QVERIFY(input("offset") && input("offset")->text()=="96 42 0");
+                input("offset")->setText("-96 42 0");
+                tree->setCurrentItem(emitters->child(0));
+                QVERIFY(b("particleApply")->isEnabled());
+                if (player.isEmpty()) {
+                    tree->scrollToTop();
+                    QTest::qWait(90);
+                    capture(*d,"particles-"+suffix);
+                }
+                b("particleApply")->click();
+                done=true;
+            });
+            poll.start(55);
+            if (cancel) open->trigger();
+            else launch->click();
+            QTRY_VERIFY_WITH_TIMEOUT(done,8000);
+            QTRY_VERIFY_WITH_TIMEOUT(!w.busy(),20000);
+        };
+        exercise(false);
+        QVERIFY(w.isWindowModified());
+        QTRY_VERIFY_WITH_TIMEOUT(correct(224),20000);
+        if (player.isEmpty()) {
+            QVERIFY(canvas->selection());
+            const auto after=canvas->selection()->object;
+            QVERIFY(before["particle"]!=after["particle"]);
+            exercise(true);
+            QCOMPARE(canvas->selection()->object,after);
+        }
+        QTRY_VERIFY(act("undo")->isEnabled());
+        act("undo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(correct(416),20000);
+        QVERIFY(!w.isWindowModified());
+        if (player.isEmpty()) QCOMPARE(canvas->selection()->object,before);
+        act("redo")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(correct(224),20000);
+        QVERIFY(w.isWindowModified());
+        if (w.nativeActive()) {
+            w.stopNative();
+            QTRY_VERIFY_WITH_TIMEOUT(!w.nativeActive() && !w.busy(),18000);
+        }
     }
 
     void timelineEditor_data() { nativePreview_data(); }

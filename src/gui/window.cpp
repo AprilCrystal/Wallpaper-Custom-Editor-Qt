@@ -10,6 +10,8 @@
 #include "propertydesign.h"
 #include "scriptdialog.h"
 #include "timelinedialog.h"
+#include "particledialog.h"
+#include "scene/particles.h"
 #include "preview/projection.h"
 #include "preview/media.h"
 #include "exportdialog.h"
@@ -239,6 +241,7 @@ Window::Window(QString style, QString mode)
             return;
         }
     };
+    effectsPanel->particles=[this]{showParticleEditor();};
     effectsPanel->add=[this]{ chooseEffect(); };
     effectsPanel->submit=[this](const QString &op,const QJsonObject &args){
         if (!selected || selected!=requestedStack || !effectsPanel->isEnabled()) return;
@@ -574,6 +577,10 @@ void Window::menus()
     stackAction=layerMenu->addAction(tr("编辑效果与遮罩"),QKeySequence("F7"),this,&Window::showEffects);
     stackAction->setObjectName("editEffects");
     layers->addAction(stackAction);
+    particleAction=layerMenu->addAction(tr("粒子系统…"),QKeySequence("Ctrl+F10"),this,&Window::showParticleEditor);
+    particleAction->setObjectName("editParticles");
+    particleAction->setToolTip(tr("编辑所选图层的粒子系统和实例参数"));
+    layers->addAction(particleAction);
     effectAction = layerMenu->addAction(tr("添加效果…"), QKeySequence("Ctrl+Shift+F"), this, &Window::chooseEffect);
     effectAction->setObjectName("addEffect");
     effectAction->setToolTip(tr("选中图片或文本图层后添加 Wallpaper Engine 效果"));
@@ -1946,6 +1953,7 @@ void Window::updateActions()
     timelineAction->setEnabled(scriptAction->isEnabled());
     componentAction->setEnabled(allowHistory && !editor->hasDraft() && !m_id && m_entry.isEmpty());
     stackAction->setEnabled(editable);
+    particleAction->setEnabled(writable && !m_busy && layer->object.value("particle").isString());
     inspectorTabs->setTabEnabled(1,!editor->hasDraft());
     effectsPanel->setEnabled(((adjusting && !effectChanges.isEmpty() && layer && selected) || editable) &&
                              !layer->locked && layer->id==*selected && requestedStack==selected &&
@@ -2212,6 +2220,25 @@ void Window::designLayer(const QString &kind,scene::ObjectId id)
         change([owner=worker,kind,id,args=*chosen](scene::Document &doc) {
             const auto result=scene::designLayer(doc,kind,id,args);
             owner->newSelection=QList<qint64>{result.value("id").toInteger()};
+        });
+    });
+}
+
+void Window::showParticleEditor()
+{
+    if (!particleAction->isEnabled() || !selected || m_busy) return;
+    const auto id=*selected;
+    const auto root=assetRoot;
+    runJob([id,root](scene::Document &doc) {
+        return QJsonObject{{"state",scene::particles::inspect(doc,id,root)},
+                           {"name",doc.get(id,"").toObject().value("name")}};
+    },[this,id,root](const QJsonObject &reply) {
+        if (selected!=id || stopping || (nativeMode && !liveSurface->editing())) return;
+        const auto state=reply.value("state").toObject();
+        const auto result=editParticles(this,reply.value("name").toString(),state);
+        if (!result || result->isEmpty() || selected!=id || stopping || (nativeMode && !liveSurface->editing())) return;
+        change([id,root,steps=*result,sig=state.value("signature").toString()](scene::Document &doc) {
+            scene::particles::edit(doc,id,root,steps,sig);
         });
     });
 }

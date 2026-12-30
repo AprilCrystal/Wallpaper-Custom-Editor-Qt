@@ -59,6 +59,7 @@ private:
     void createScene();
     void chooseEffect();
     void addComponent();
+    void showParticleEditor();
     void designLayer(const QString &kind,scene::ObjectId id={});
     void showEffects();
     void openMask(const QJsonObject &request);
@@ -138,7 +139,7 @@ private:
     EffectPanel *effectsPanel;
     QTabBar *inspectorTabs;
     QWidget *propertyPage;
-    QAction *componentAction, *stackAction, *styleAction, *replaceAction;
+    QAction *componentAction, *particleAction, *stackAction, *styleAction, *replaceAction;
     QList<QAction *> createLayerActions;
     QPushButton *createLayerButton;
     scene::ObjectId requestedStack;

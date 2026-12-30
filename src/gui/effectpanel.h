@@ -19,7 +19,7 @@ public:
     explicit EffectPanel(QWidget *parent=nullptr);
     void display(const QJsonObject &stack);
     std::function<void(QString,QJsonObject)> submit;
-    std::function<void()> add;
+    std::function<void()> add,particles;
     std::function<void(const QString &)> browseTexture;
 private:
     void selectEffect();
@@ -31,7 +31,7 @@ private:
     QListWidget *effects;
     QCheckBox *visible, *follow;
     QComboBox *passes;
-    QPushButton *up, *down, *remove, *insert;
+    QPushButton *up, *down, *remove, *insert, *particleButton;
     QScrollArea *scroll;
 };
 } // namespace wpe::gui

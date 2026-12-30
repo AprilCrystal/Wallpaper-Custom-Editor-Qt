@@ -117,6 +117,10 @@ EffectPanel::EffectPanel(QWidget *parent) : QWidget(parent)
     follow->setToolTip("使用 Wallpaper Engine 的 cursorWorldPosition，仅限未绑定位置的根图层");
     connect(follow,&QCheckBox::clicked,this,[this](bool on){submit("component_follow",{{"enabled",on}});});
     box->addWidget(follow);
+    particleButton=new QPushButton("粒子系统…    Ctrl+F10");
+    particleButton->setObjectName("openParticleEditor");
+    connect(particleButton,&QPushButton::clicked,this,[this]{if (particles) particles();});
+    box->addWidget(particleButton);
     effects=new QListWidget;
     effects->setObjectName("effectStack");
     effects->setTextElideMode(Qt::ElideRight);
@@ -190,6 +194,7 @@ void EffectPanel::display(const QJsonObject &stack)
         if (same && !previous.isUndefined() && e.value("id")==previous) pos=effects->count()-1;
     }
     const bool particle=!data.value("particle").toObject().isEmpty();
+    particleButton->setVisible(particle);
     effects->setVisible(!particle || !list.isEmpty());
     for (auto *b : {insert,up,down,remove}) b->setVisible(!particle || !list.isEmpty());
     effects->setCurrentRow(added ? effects->count()-1 : qMin(pos,effects->count()-1));

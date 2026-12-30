@@ -141,6 +141,11 @@ QTabBar::tab { color:@secondary; padding:6px 10px; border:1px solid @line;
                border-top:2px solid @line; background:@control; font-size:@smallpt; }
 QTabBar::tab:selected { background:@surface; color:@primary; border-bottom-color:@surface;
                        border-top-color:@action; font-weight:500; }
+QDialog#particleDialog QPushButton#particleUp, QDialog#particleDialog QPushButton#particleDown {
+  min-width:30px; max-width:30px; padding:1px 2px; }
+QDialog#particleDialog QPushButton#particleApply:enabled,
+QDialog#particleDialog QPushButton#particleAdd:enabled { background:@selection; color:@accent; border-color:@action; }
+QDialog#particleDialog QLabel#particleError { color:@hint; font-size:@smallpt; }
 QDialog#assetDialog QTreeView { background:@control; border:1px solid @line;
     selection-background-color:@selection; selection-color:@accent; }
 QDialog#assetDialog QTreeView::item { padding:3px 5px; min-height:24px; }
