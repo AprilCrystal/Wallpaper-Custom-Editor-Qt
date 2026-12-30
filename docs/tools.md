@@ -1,6 +1,6 @@
-# WPE Tools 0.17.0 · CLI 和 MCP
+# WPE Tools 0.17.1 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **131 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **133 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -166,6 +166,27 @@ $calls | ConvertTo-Json -Depth 8 | .\wpe-tools.exe run -
 | `session` | 每行接收一个 `{"name":"scene_status","arguments":{}}` 形式的请求，返回带 `result` 或 `error` 的 JSON。出错仍可继续 |
 | `mcp` | 启动 stdio 服务，标准输出仅发送 JSON-RPC，断开即结束会话 |
 
+## 给普通图片添加骨架
+
+在两种布局中选中普通图片，按 `Ctrl+Shift+F11`，设置横纵网格数。单击图像增添关节，拖动或用方向键微调，右键平移。选中某个关节再单击就能为它添加子骨骼。可调整父级、查看初始权重、修改动作列表。在窗口内撤销单步或取消全部，确定后整次创建记作场景的一步。再按 `Ctrl+F11` 细调动作和权重。
+
+下面的调用数组适用于已打开的场景，假设图层 1 是一张普通图片。实际使用时可将第一步返回的 `signature` 填入 `rig_create.expected`。传入 `validateOnly:true` 只检查，不修改工程。
+
+```json
+[
+  {"name":"rig_source","arguments":{"id":1}},
+  {"name":"rig_create","arguments":{"id":1,
+    "recipe":{"columns":12,"rows":8,"binding":"smooth",
+      "bones":[{"name":"固定端","x":-40,"y":0},{"name":"自由端","parent":0,"x":40,"y":0}],
+      "motions":[{"name":"摆动","fps":30,"lastFrame":30,"mode":"mirror"}]},
+    "steps":[{"op":"frame","clip":1,"bone":1,"frame":30,"angle":20},
+             {"op":"tween","clip":1,"bone":1,"frame":0,"end":30,"easing":"smooth"}]}},
+  {"name":"rig_preview","arguments":{"id":1,"clip":1,"frame":15,"output":"motion.png"}}
+]
+```
+
+`recipe` 的关节坐标以图片中心为原点，Y 向上。根节点索引 0，后续节点的 `parent` 默认指向前一个。初始绑定可选 `smooth` 或 `rigid`。动作 ID 从 1 开始，播放方式可选 `loop`、`mirror` 和 `single`。省略动作列表会创建一个 30 fps、末帧 60 的循环动作。默认播放第一项，`play:false` 仅创建数据。给四个只读工具传同一份 `recipe` 和 `steps` 可先检查待生成的网格。
+
 ## 编辑已有骨骼动画
 
 选中图层，按 `Ctrl+F11` 打开骨骼与网格。也可在一个 CLI 会话或 MCP 连接里先用 `rig_list` 找到图层，再从 `rig_get` 读取动作和播放实例。下例假设图层 ID 为 10，动作 ID 为 45，有两根骨骼，末帧至少是 12。将这些编号换成所选模型的实际值。帧号、骨骼和顶点从 0 开始。旋转单位为度，位移以模型坐标表示，子骨骼位置相对于父骨骼。
@@ -260,15 +281,17 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
 
-### 骨骼与变形网格（6 个）
+### 骨骼与变形网格（8 个）
 
 | 工具名 | 参数 | 用途 |
 | --- | --- | --- |
+| `rig_source` | id | 检查普通图层，读取有效尺寸、存储尺寸和来源签名 |
+| `rig_create` | id、recipe、steps?、expected?、validateOnly? | 建立私有骨架网格并应用可选的初始编辑，整批撤销 |
 | `rig_list` | root? | 查看带骨骼模型和纯网格的图层，单列当前无法编辑的模型 |
-| `rig_get` | id、root?、steps? | 读取绑定矩阵、模型摘要、动作、播放实例和签名 |
-| `rig_pose` | id、root?、steps?、clip?、frame? | 读取某一帧的骨骼局部变换及关节位置，省略动作时查看绑定姿态 |
-| `rig_mesh` | id、root?、steps?、clip?、frame?、start?、triangleStart?、limit? | 分页列出顶点、UV、权重与变形后的位置。两个分页起点独立使用，每页上限 2048 |
-| `rig_preview` | id、root?、steps?、clip?、frame?、bone?、vertex?、weights?、wire?、texture?、joints?、theme?、zoom?、panX?、panY?、width?、height?、output?、metadataOnly? | 静态网格、骨骼与权重图。theme 可选 dark 或 light，默认 800 × 600 |
+| `rig_get` | id、root?、recipe?、steps? | 读取绑定矩阵、模型摘要、动作、播放实例和签名 |
+| `rig_pose` | id、root?、recipe?、steps?、clip?、frame? | 读取某一帧的骨骼局部变换及关节位置，省略动作时查看绑定姿态 |
+| `rig_mesh` | id、root?、recipe?、steps?、clip?、frame?、start?、triangleStart?、limit? | 分页列出顶点、UV、权重与变形后的位置。两个分页起点独立使用，每页上限 2048 |
+| `rig_preview` | id、root?、recipe?、steps?、clip?、frame?、bone?、vertex?、weights?、wire?、texture?、joints?、theme?、zoom?、panX?、panY?、width?、height?、output?、metadataOnly? | 静态网格、骨骼与权重图。theme 可选 dark 或 light，默认 800 × 600 |
 | `rig_edit` | id、root?、steps、expected?、validateOnly? | 对所选图层应用 1–4096 个步骤。传入签名可防止覆盖已经改变的模型，整批撤销或重做 |
 
 ### 音频响应（3 个）
@@ -456,7 +479,7 @@ MCP 使用与其他文件操作相同的路径限制。位于工作区外的图�
 | 工具名 | 参数 | 返回或行为 |
 | --- | --- | --- |
 | `asset_list` | id?, root? | 省略 ID 时检查整个场景。返回 `layers`、`links`、`counts`、`issues`、`libraryEnabled`。每层列出特征 `kinds` 、脚本位置 `scriptPointers` 和读取光标的脚本位置 `cursorPointers` |
-| `media_replace` | id, path | 单层替换 PNG、JPEG、BMP、MP4 或 Video 工程。保留变换和其他共享引用，返回原模型、新模型、材质、贴图、像素尺寸和媒体类型 |
+| `media_replace` | id, path | 单层替换 PNG、JPEG、BMP、MP4 或 Video 工程。保留变换和其他共享引用，返回原模型、新模型、材质、贴图、像素尺寸和媒体类型。已有骨骼仅允许换静态图片，保留网格、权重、动作与原选框，返回 preservedRig=true |
 | `asset_check` | id?, root? | 在 `asset_list` 基础上返回 `missingAssets`，含路径、分类、格式、所有受影响层 ID、锁定层 ID、能否补入和原因。仅查单层时仍列出所有共用者 |
 | `asset_restore` | target, path, root | 指定 `asset_check` 返回的包内缺失路径、用户选择的输入文件和引擎资产目录。重新检查后仅新增文件，不改引用。可撤销 |
 | `asset_extract` | id, output, root? | 导出一层的 `asset.json` 和 `files/`，返回 `id`、实际文件数 `files`、资源字节数 `bytes`、来源计数 `counts` 和诊断 `issues` |
