@@ -29,7 +29,7 @@ struct Entry {
 
 QString token();
 QString sessionOf(const QString &key);
-QString makeRoot(const QString &directory);
+QString makeRoot(const QString &directory,Recovery::Kind kind=Recovery::Kind::Scene);
 QString startSession(const QString &root,Lock &lock);
 Lock acquire(const QString &root,const QString &session);
 QString payload(const QString &root,const QString &session,const QString &id);

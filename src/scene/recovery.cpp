@@ -27,7 +27,8 @@ struct Recovery::Impl {
     QString root,session,title,source,origin,metadata;
     QString failure,historyError,latest;
     int interval=0;
-    QPointer<Document> doc;
+    Kind kind=Kind::Scene;
+    Binding model;
     journal::Lock lock;
     journal::Assets cache;
     QList<QString> automatic;
@@ -54,7 +55,7 @@ struct Recovery::Impl {
     }
     bool pending() const
     {
-        return doc && doc->dirty() && (!saved || *saved!=doc->editStamp());
+        return model.owner && model.dirty() && (!saved || *saved!=model.stamp());
     }
     void trim(int keep)
     {
@@ -95,22 +96,22 @@ struct Recovery::Impl {
     QJsonObject snapshot(bool automaticSave)
     {
         check();
-        if (!doc) throw Error("Open a document before creating a recovery point");
+        if (!model.owner) throw Error("Open a document before creating a recovery point");
         if (session.isEmpty()) session=journal::startSession(root,lock);
-        const bool reused=journal::reusable(root,session,cache,doc->assetVersion());
+        const auto version=model.version();
+        const bool reused=journal::reusable(root,session,cache,version);
         journal::Entry entry;
         entry.header={{"key",session+"-"+journal::token()},{"utcMs",QDateTime::currentMSecsSinceEpoch()},
-                      {"stamp",qint64(doc->editStamp())},{"objects",doc->m_nodes.size()},
+                      {"stamp",qint64(model.stamp())},{"store",Recovery::folder(kind)},
                       {"title",title},{"source",source},{"sourceStamp",origin},
                       {"automatic",automaticSave},{"reused",reused}};
         if (!metadata.isEmpty()) entry.header.insert("metadata",metadata);
-        entry.image={doc->m_raw,doc->m_project ? jsonBytes(*doc->m_project) : QByteArray{},
-                     jsonBytes(doc->m_originalControls),doc->m_inputDirectory,doc->m_newTitle};
         pkg::Archive::Snapshot data;
+        model.capture(entry,data,reused);
         if (reused) entry.assets=cache;
         else {
-            data=doc->assets().snapshot(doc->m_raw.size());
-            entry.assets={journal::token(),{},doc->assetVersion(),data.bytes,0};
+            if (!data.write || data.bytes<16) throw Error("Invalid recovery payload");
+            entry.assets={journal::token(),{},version,data.bytes,0};
         }
         if (!automaticSave) return accept(journal::write(root,std::move(entry),data.write));
         auto write=[path=root,entry=std::move(entry),writer=std::move(data.write)]() mutable {
@@ -122,7 +123,15 @@ struct Recovery::Impl {
     }
 };
 
-Recovery::Recovery(Resolve resolver) : d(std::make_unique<Impl>(std::move(resolver))) {}
+Recovery::Recovery(Resolve resolver,Kind kind) : d(std::make_unique<Impl>(std::move(resolver))) {d->kind=kind;}
+Recovery::Kind Recovery::kind() const { return d->kind; }
+
+QString Recovery::folder(Kind kind)
+{
+    if (kind==Kind::Video) return QStringLiteral(".wpe-video-v1");
+    if (kind==Kind::Web) return QStringLiteral(".wpe-web-v1");
+    return QStringLiteral(".wpe-local-v1");
+}
 Recovery::~Recovery() { finish(); }
 
 bool Recovery::configured() const { return !d->root.isEmpty(); }
@@ -132,13 +141,13 @@ void Recovery::configure(const QString &directory,int seconds)
 {
     if (seconds!=0 && (seconds<5 || seconds>3600)) throw Error("Use 0 or an interval of 5 to 3600 seconds");
     if (directory.isEmpty()) throw Error("Specify a local directory");
-    const auto root=journal::makeRoot(local(directory));
+    const auto root=journal::makeRoot(local(directory),kind());
     if (configured() && d->root!=root) {
-        auto doc=d->doc;
+        auto model=d->model;
         const auto title=d->title,source=d->source,project=d->metadata;
         finish();
         d->root=root;
-        if (doc) attach(*doc,title,source,project);
+        if (model.owner) bind(std::move(model),title,source,project);
     }
     d->root=root;
     d->interval=seconds;
@@ -147,8 +156,27 @@ void Recovery::configure(const QString &directory,int seconds)
 
 void Recovery::attach(Document &document,const QString &title,const QString &source,const QString &project)
 {
+    if (kind()!=Kind::Scene) throw Error("Select the Scene recovery store");
+    Binding provider;
+    provider.owner=&document;
+    provider.dirty=[&document]{return document.dirty();};
+    provider.stamp=[&document]{return document.editStamp();};
+    provider.version=[&document]{return document.assetVersion();};
+    provider.capture=[&document](journal::Entry &entry,pkg::Archive::Snapshot &data,bool reused) {
+        entry.header.insert("objects",document.m_nodes.size());
+        entry.image={document.m_raw,document.m_project ? jsonBytes(*document.m_project) : QByteArray{},
+                     jsonBytes(document.m_originalControls),document.m_inputDirectory,document.m_newTitle};
+        if (!reused) data=document.assets().snapshot(document.m_raw.size());
+    };
+    bind(std::move(provider),title,source,project);
+}
+
+void Recovery::bind(Binding binding,const QString &title,const QString &source,const QString &project)
+{
+    if (!binding.owner || !binding.dirty || !binding.stamp || !binding.version || !binding.capture)
+        throw Error("Invalid document binding");
     finish(true);
-    d->doc=&document;
+    d->model=std::move(binding);
     d->title=title.left(1024);
     if (d->title.isEmpty()) d->title="WPE";
     if (!source.isEmpty()) {
@@ -165,7 +193,7 @@ void Recovery::finish(bool discardAutomatic)
 {
     d->collect();
     try {
-        if (discardAutomatic || (d->doc && !d->doc->dirty())) d->clearAutomatic();
+        if (discardAutomatic || (d->model.owner && !d->model.dirty())) d->clearAutomatic();
         if (!d->session.isEmpty()) journal::tidy(d->root,d->session,d->lock);
     } catch (const Error &e) { d->failure=QString::fromUtf8(e.what()); }
     d->lock.reset();
@@ -175,7 +203,7 @@ void Recovery::finish(bool discardAutomatic)
     d->saved.reset();
     d->latest.clear();
     d->timer.invalidate();
-    d->doc.clear();
+    d->model={};
     d->source.clear();
     d->metadata.clear();
     d->origin.clear();
@@ -189,9 +217,9 @@ void Recovery::poll()
         if (d->job.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
         d->collect();
     }
-    if (!configured() || !d->doc) return;
+    if (!configured() || !d->model.owner) return;
     try {
-        if (!d->doc->dirty()) d->clearAutomatic();
+        if (!d->model.dirty()) d->clearAutomatic();
         if (!d->interval || !d->pending()) {
             d->timer.invalidate();
             return;
@@ -230,25 +258,35 @@ QJsonArray Recovery::list() const
     return journal::list(d->root,d->session,d->resolve);
 }
 
-std::unique_ptr<Document> Recovery::restore(const QString &key,QString *label)
+void Recovery::read(const QString &key,const Reader &reader)
 {
     d->collect();
     auto other=d->access(key);
     const auto e=journal::read(d->root,key);
-    const auto data=journal::payload(d->root,journal::sessionOf(key),e.assets.id);
-    auto workspace=std::make_unique<QTemporaryDir>();
-    if (!workspace->isValid()) throw Error(workspace->errorString());
-    const auto package=workspace->filePath("scene.pkg");
-    pkg::Archive::restoreSnapshot(data,e.assets.bytes,e.assets.hash,e.image.scene,package);
-    if (!e.image.project.isEmpty())
-        pkg::writeNewFile(workspace->filePath("project.json"),e.image.project);
-    auto doc=std::make_unique<Document>(package);
-    doc->m_workspace=std::move(workspace);
-    doc->m_originalControls=json::object(e.image.controls,"original controls");
-    if (!e.image.inputDirectory.isEmpty()) doc->m_inputDirectory=journal::protectedPath(e.image.inputDirectory);
-    doc->m_newTitle=e.image.newTitle;
-    doc->m_history.resetClean();
-    if (label) *label=e.header.value("title").toString();
+    if (e.header.value("store").toString(folder(Kind::Scene))!=folder(kind()))
+        throw Error("Recovery point belongs to another project type");
+    reader(e,journal::payload(d->root,journal::sessionOf(key),e.assets.id));
+}
+
+std::unique_ptr<Document> Recovery::restore(const QString &key,QString *label)
+{
+    if (kind()!=Kind::Scene) throw Error("Select the Scene recovery store");
+    std::unique_ptr<Document> doc;
+    read(key,[&](const journal::Entry &e,const QString &data) {
+        auto workspace=std::make_unique<QTemporaryDir>();
+        if (!workspace->isValid()) throw Error(workspace->errorString());
+        const auto package=workspace->filePath("scene.pkg");
+        pkg::Archive::restoreSnapshot(data,e.assets.bytes,e.assets.hash,e.image.scene,package);
+        if (!e.image.project.isEmpty())
+            pkg::writeNewFile(workspace->filePath("project.json"),e.image.project);
+        doc=std::make_unique<Document>(package);
+        doc->m_workspace=std::move(workspace);
+        doc->m_originalControls=json::object(e.image.controls,"original controls");
+        if (!e.image.inputDirectory.isEmpty()) doc->m_inputDirectory=journal::protectedPath(e.image.inputDirectory);
+        doc->m_newTitle=e.image.newTitle;
+        doc->m_history.resetClean();
+        if (label) *label=e.header.value("title").toString();
+    });
     return doc;
 }
 

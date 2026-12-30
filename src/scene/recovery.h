@@ -3,15 +3,31 @@
 
 #include "document.h"
 #include <functional>
+#include <QPointer>
 
 namespace wpe::scene {
+namespace journal { struct Entry; }
 
 // All public methods run on the document's owner thread. No timers, stdin
 // handles or widgets are owned here. Hosts drive poll() on their event loop.
 class Recovery final {
 public:
     using Resolve = std::function<QString(const QString &)>;
-    explicit Recovery(Resolve resolver={});
+    enum class Kind { Scene, Video, Web };
+    // Documents stay on their owning Qt thread. An asynchronous writer
+    // receives only immutable bytes and separately owned stream readers.
+    struct Binding {
+        QPointer<QObject> owner;
+        std::function<bool()> dirty;
+        std::function<quint64()> stamp,version;
+        std::function<void(journal::Entry &,pkg::Archive::Snapshot &,bool)> capture;
+    };
+    using Reader=std::function<void(const journal::Entry &,const QString &)>;
+    explicit Recovery(Resolve resolver={},Kind kind=Kind::Scene);
+    Kind kind() const;
+    static QString folder(Kind kind);
+    void bind(Binding binding,const QString &title,const QString &source={},const QString &project={});
+    void read(const QString &key,const Reader &reader);
     ~Recovery();
     Recovery(const Recovery &)=delete;
     Recovery &operator=(const Recovery &)=delete;

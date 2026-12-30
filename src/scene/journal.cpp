@@ -274,11 +274,11 @@ QString localPath(const QString &file)
     return path;
 }
 
-QString makeRoot(const QString &directory)
+QString makeRoot(const QString &directory,Recovery::Kind kind)
 {
     const auto base=localPath(directory);
     pkg::checkInputDirectory(base);
-    const auto name=QStringLiteral(".wpe-local-v1");
+    const auto name=Recovery::folder(kind);
     const auto root=QDir(base).filePath(name);
     if (QDir(base).mkdir(name)) {
         pkg::checkInputDirectory(root);
