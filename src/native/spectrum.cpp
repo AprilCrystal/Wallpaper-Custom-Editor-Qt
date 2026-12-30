@@ -117,7 +117,10 @@ QJsonObject SpectrumProbe::decode(const QImage &image) const
         if (!std::isfinite(value) || value<0) return {};
         channels[i%3].append(value);
     }
-    return {{"sequence",qint64(sequence)},{"seconds",seconds},
+    QJsonArray stereo;
+    for (int i=0;i<bands;++i)
+        stereo.append((channels[0].at(i).toDouble()+channels[1].at(i).toDouble())*.5);
+    return {{"sequence",qint64(sequence)},{"seconds",seconds},{"stereo",stereo},
             {"left",channels[0]},{"right",channels[1]},{"average",channels[2]}};
 }
 

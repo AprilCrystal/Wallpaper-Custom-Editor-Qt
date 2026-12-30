@@ -82,6 +82,15 @@ def effects(api, layer, rows, total):
     require(api("scene_get",id=id_)["value"]["effects"]==before["effects"],"failed edit changed layer")
     api("effect_batch",id=id_,steps=steps)
     require(api("scene_get",id=id_)["value"]["effects"]==layer["effects"],"unexpected effect changes")
+    for row in rows:
+        if "mode" not in row:
+            continue
+        path = f'/effects/{row["index"]}/passes/{row["pass"]}/constantshadervalues/'
+        config = dict(bands=16,first=2,last=4,channel="stereo",aggregate="peak",gain=1,low=0,high=1)
+        for key in ("frequencymin","frequencymax"):
+            api("audio_bind",id=id_,path=path+key,response=config,fail=True)
+        total["protectedBandPairs"] += 1
+        break
     api("scene_undo")
     require(api("scene_get",id=id_)["value"]["effects"]==before["effects"],"effect undo")
     api("scene_redo")

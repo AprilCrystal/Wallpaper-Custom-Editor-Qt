@@ -23,8 +23,11 @@ void check(bool ok,const QString &message)
 QString num(double n) {return QString::number(n,'g',17);}
 bool scalar(const QString &path)
 {
-    return path=="/alpha" || path=="/brightness" ||
-           (path.startsWith("/effects/") && path.contains("/constantshadervalues/"));
+    if (path=="/alpha" || path=="/brightness") return true;
+    if (!path.startsWith("/effects/") || !path.contains("/constantshadervalues/")) return false;
+    // Native audio band endpoints form an ordered integer pair. Driving
+    // either independently with a floating point mapping is not safe.
+    return !path.endsWith("/frequencymin") && !path.endsWith("/frequencymax");
 }
 
 Arr bounds(const QString &path,const Arr &effects)
@@ -161,7 +164,7 @@ QString source(const Obj &response)
     const auto channel=response.value("channel").toString(),method=response.value("aggregate").toString();
     check(bands==16 || bands==32 || bands==64,"Expected 16, 32 or 64 audio bands");
     check(first>=0 && first<=last && last<bands,"Invalid audio band range");
-    check(channel=="average" || channel=="left" || channel=="right","Unknown audio channel");
+    check(channel=="average" || channel=="stereo" || channel=="left" || channel=="right","Unknown audio channel");
     check(method=="peak" || method=="mean","Unknown audio aggregation");
     for (const auto &key : {"low","high","gain"}) {
         const auto v=response.value(key);
@@ -170,10 +173,13 @@ QString source(const Obj &response)
     const auto gain=response.value("gain").toDouble();
     check(gain>=0 && gain<=100,"Gain must be between zero and 100");
     const auto low=num(response.value("low").toDouble()),high=num(response.value("high").toDouble());
+    // The engine-provided average at 16/32 bands can differ from the
+    // operation applied by the native bar shader to the two channel arrays.
+    const auto sample=channel=="stereo" ? QString("(data.left[i] + data.right[i]) * 0.5") : QString("data[i]");
     auto code=QStringLiteral(R"JS('use strict';
 const buffers = engine.registerAudioBuffers(engine.AUDIO_RESOLUTION_%1);
 export function update(value) {
-    const data = buffers.%2;
+    const data = %2;
     let level = 0;
     for (let i = %3; i <= %4; ++i) {
         %5
@@ -181,8 +187,8 @@ export function update(value) {
     const mix = Math.max(0, Math.min(1, level * %6 / %7));
     return (%8) * (1 - mix) + (%9) * mix;
 }
-)JS").arg(bands).arg(channel).arg(first).arg(last)
-        .arg(method=="peak" ? "level = Math.max(level, data[i]);" : "level += data[i];")
+)JS").arg(bands).arg(channel=="stereo" ? QString("buffers") : "buffers."+channel).arg(first).arg(last)
+        .arg(method=="peak" ? "level = Math.max(level, "+sample+");" : "level += "+sample+";")
         .arg(num(gain)).arg(method=="peak" ? 1 : last-first+1).arg(low,high);
     return QString::fromLatin1(Prefix)+QString::fromUtf8(QJsonDocument(response).toJson(QJsonDocument::Compact))+'\n'+code;
 }

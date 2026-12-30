@@ -78,7 +78,7 @@ public:
         setAccessibleName("Wallpaper Engine 频谱。拖动选择频段，也可以用起点和终点输入。");
     }
     int bands=32,first=0,last=3;
-    QString channel="average";
+    QString channel="stereo";
     std::function<void(int,int)> rangeChanged;
     std::function<void(const QString &)> hover;
     void clear()
@@ -93,7 +93,7 @@ public:
     void push(const Obj &row)
     {
         current=row;
-        for (const auto key : {"left","right","average"}) {
+        for (const auto key : {"left","right","average","stereo"}) {
             const auto values=row.value(key).toArray();
             auto &high=peaks[key];
             if (high.size()!=bands) high=QList<double>(bands,0.);
@@ -120,7 +120,7 @@ private:
         if (!hover) return;
         if (i<0 || current.isEmpty()) {hover({});return;}
         const auto n=[&](const char *key) {return QString::number(current.value(key).toArray().at(i).toDouble(),'f',4);};
-        hover(QString("频段 %1    左 %2    右 %3    平均 %4").arg(i).arg(n("left"),n("right"),n("average")));
+        hover(QString("频段 %1    左 %2    右 %3    均值 %4    引擎 %5").arg(i).arg(n("left"),n("right"),n("stereo"),n("average")));
     }
     void mousePressEvent(QMouseEvent *e) override
     {
@@ -249,7 +249,9 @@ std::optional<QJsonObject> editAudio(QWidget *parent,const Obj &state,scene::Obj
     resolution->setCurrentIndex(1);
     auto *channel=new QComboBox;
     channel->setObjectName("audioChannel");
-    channel->addItem("双声道平均","average");
+    channel->addItem("左右均值","stereo");
+    channel->addItem("引擎平均","average");
+    channel->setToolTip("左右均值与原生音频条相同。引擎平均直接读取 AudioBuffers.average，低分辨率时可能不同。");
     channel->addItem("左声道","left");
     channel->addItem("右声道","right");
     auto *read=action("audioRead","读取频谱");

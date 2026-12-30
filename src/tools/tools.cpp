@@ -110,13 +110,13 @@ QJsonArray definitions(bool mcp)
     const QJsonObject audioOptions{{"type",QJsonArray{"object","null"}},{"additionalProperties",false},
         {"properties",QJsonObject{
             {"bands",QJsonObject{{"type","integer"},{"enum",QJsonArray{16,32,64}}}},
-            {"channel",QJsonObject{{"type","string"},{"enum",QJsonArray{"average","left","right"}}}},
+            {"channel",QJsonObject{{"type","string"},{"enum",QJsonArray{"average","stereo","left","right"}}}},
             {"aggregate",QJsonObject{{"type","string"},{"enum",QJsonArray{"peak","mean"}}}},
             {"first",bandIndex},{"last",bandIndex},{"gain",between(0,100)},
             {"low",between(-10000,10000)},{"high",between(-10000,10000)}}},
         {"required",QJsonArray{"bands","channel","first","last","gain","low","high","aggregate"}}};
     add("audio_bind","Attach a native AudioBuffers response to a numeric target from audio_list. "
-        "Select inclusive bands. Map silence to low and full scale to high. response:null removes only an intact WPE binding.",
+        "Select inclusive bands. stereo is (left+right)/2 as in native bars, average uses engine.average. Map silence to low and full scale to high. response:null removes only an intact WPE binding.",
         {{"id",id},{"path",pointer},{"response",audioOptions},{"expectedHash",file}},{"id","path","response"});
     add("particle_templates","List standalone emitter, initializer, operator and renderer presets from the chosen assets.",
         {{"root",file}},{"root"});

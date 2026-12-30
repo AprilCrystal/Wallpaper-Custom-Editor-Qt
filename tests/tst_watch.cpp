@@ -45,6 +45,11 @@ private slots:
         const auto layer=doc.get(1,"");
         const QJsonObject setup{{"bands",32},{"first",1},{"last",3},{"channel","average"},
                                 {"gain",2.25},{"low",.2},{"high",1},{"aggregate","peak"}};
+        auto stereo=setup;
+        stereo.insert("channel","stereo");
+        const auto combined=scene::audio::source(stereo);
+        QVERIFY(combined.contains("data.left[i] + data.right[i]"));
+        QCOMPARE(scene::audio::settings(combined),stereo);
         const auto source=scene::audio::source(setup);
         QCOMPARE(scene::audio::settings(source),setup);
         QVERIFY(scene::audio::settings(source+"\n").isEmpty());
@@ -140,6 +145,7 @@ private slots:
             QCOMPARE(result.value("left").toArray().last(),2);
             QCOMPARE(result.value("right").toArray().last(),0);
             QCOMPARE(result.value("average").toArray().last(),1);
+            QCOMPARE(result.value("stereo").toArray().last(),1);
             image.setPixelColor(20,image.height()-1-int(.5*image.height()/rows),Qt::black);
             QVERIFY(probe.decode(image).isEmpty());
             bytes[25]=1;

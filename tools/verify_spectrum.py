@@ -24,6 +24,8 @@ def check_sequence(r, bands, count):
         for key in CHANNELS:
             require(len(item[key]) == bands and all(math.isfinite(v) and v >= 0 for v in item[key]),
                     "invalid buffer layout")
+        require(len(item["stereo"]) == bands and all(x == (a+b)/2 for x,a,b in
+            zip(item["stereo"],item["left"],item["right"])), "inconsistent stereo mean")
     return r["samples"]
 
 
