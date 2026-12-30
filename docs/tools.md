@@ -1,6 +1,6 @@
-# WPE Tools 0.18.0 · CLI 和 MCP
+# WPE Tools 0.19.0 · CLI 和 MCP
 
-`wpe-tools.exe` 的 CLI 和 MCP 共用 **143 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
+`wpe-tools.exe` 的 CLI 和 MCP 共用 **155 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
 [项目导出与重开](export.md) · [画布编辑与回归验证](canvas.md) · [资产查找与导出](assets.md) · [贴图预览](preview.md)
 
@@ -307,7 +307,39 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ## 工具清单
 
-参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、恢复与最近项目的管理操作、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+参数后的问号表示可选。对象 ID 为非负整数，使用 `scene_tree` 或 `image_import` 返回的 ID，不能用列表序号替代。额外字段、缺少必填项和类型错误都会导致调用失败。除包操作、新建、打开和关闭文档、独立壁纸工具及其原生取帧、恢复与最近项目的管理操作、`effect_list`、`component_list`、`canvas_guides`、`native_spectrum`、`native_status` 和 `native_stop` 外，均需先打开或创建场景。
+
+### 独立 Video 壁纸（12 个）
+
+这组工具与场景共用进程，各自保留当前文档和历史。单独打开视频工程也能使用。桌面入口为 **文件 → 编辑视频工程**（Ctrl+Shift+V）。想叠加场景组件时，仍可用 Ctrl+Alt+V 或 `scene_open` 转成场景图层。
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `wallpaper_open` | input, discard? | 打开本机 MP4、Video 工程目录或 project.json，只读取。新 MP4 会生成未保存的独立文档。切换前须保存未提交的修改或显式丢弃 |
+| `wallpaper_status` | 无 | 查看工程元数据、用户属性、原片和结果的尺寸、字节数、SHA-256、时长、帧数、音轨、范围与历史 |
+| `wallpaper_update` | title?, description?, tags?, values? | 至少提供一项。tags 是字符串数组，values 是已有工程属性键到值的映射。整次更新可一步撤销 |
+| `wallpaper_cover` | path? 或 remove? | 选择与扩展名匹配的 PNG、JPG、JPEG、BMP 或 GIF，或传 remove=true 移除。保留导入文件的原字节 |
+| `wallpaper_replace` | path | 换用另一份 MP4 并重置范围，导出时沿用原工程相对路径 |
+| `wallpaper_trim` | inMs, outMs, audioTrack? | 从原片选取左闭右开区间。音轨 -2 全部保留（默认），-1 静音，0 为第一条。全片及全部音轨恢复原文件 |
+| `wallpaper_preview` | view?, timeMs?, maxEdge?, output?, metadataOnly? | 默认 video 读取结果，也可选 source 原片或 cover 封面首帧。时间相对于选中的视频，末尾回退时另报 seekMs。最长边默认 1600，0 保留原尺寸。输出方式与 scene_preview 一致 |
+| `wallpaper_undo` / `wallpaper_redo` | 无 | 仅操作独立壁纸文档 |
+| `wallpaper_save` | output | 输出到源工程之外的全新目录。导出保留工程内的媒体相对路径，移除原工坊发布标识 |
+| `wallpaper_play` | trusted, width?, height?, CLI 另需 player | 仅限已信任的本机项目，要求 trusted=true。视频可能播放声音。MCP 需服务启动者授权播放器。用 native_status 和 native_frame 读取独立窗口，native_stop 关闭后再编辑 |
+| `wallpaper_close` | discard? | 关闭独立壁纸。未保存时需 discard=true 或先另存 |
+
+同一 `wpe-tools.exe session` 的逐行输入示例。替换实际路径，先确保输出目录不存在。
+
+```jsonl
+{"name":"wallpaper_open","arguments":{"input":"D:/Input/movie.mp4"}}
+{"name":"wallpaper_status","arguments":{}}
+{"name":"wallpaper_update","arguments":{"title":"海湾日落","tags":["海岸"],"values":{"schemecolor":"0.11 0.24 0.38"}}}
+{"name":"wallpaper_trim","arguments":{"inMs":1000,"outMs":3000,"audioTrack":-1}}
+{"name":"wallpaper_preview","arguments":{"timeMs":500,"output":"cut.png"}}
+{"name":"wallpaper_save","arguments":{"output":"new-video"}}
+{"name":"wallpaper_close","arguments":{}}
+```
+
+裁切要求可读取时长、单一视频轨、至多 8 条音轨且没有额外类型轨道。剪辑会重编码，返回的实际时长由帧边界决定。取帧与编码、原生验证和限制详见 [独立壁纸工程](standalone.md)。
 
 ### 恢复与最近项目（10 个）
 
