@@ -20,3 +20,36 @@
 工程内字体优先，损坏或不可读时给出独立状态。未选择引擎目录时保留“待指定”，已安装的系统字体别名与临时系统替代分开统计。注册工程字体只用于当次检查或排版，同一路径按组处理，退出后卸载。主字体覆盖扫描原文，实际绘制和检查共用 Qt 行布局，只统计截断和省略后的可见行。忽略空白、控制符和选择符的单独字形，缺字样本保留补充平面码点，字形与 Unicode 码点数量不必相同。对无存档字符串的脚本层只列绑定，不执行脚本。
 
 工作室深色、经典浅色均以 Qt 6.12.1 在 Windows 150% 显示比例验收。834 × 536 和 620 × 405 逻辑像素实测检索、空结果、只看问题、定位隐藏图层和文档未修改。两张实窗已收到用户“通过，保留这版”的反馈。示例中的 StationDisplay.ttf 是特意缺失的测试引用。
+
+## 0.20.2 原生对照
+
+以 1,024 × 1,024 的专用场景放置 16 个独立文字标记，白字、暗绿色背景和黑色画布三者分开测量。12 张图包含八种字体、单行到三行、正负字距与行距、三种水平和垂直锚点组合。每次使用同一播放器的一个命名窗口，连续六帧相同才记录。只在本地使用引擎资产和系统字体。
+
+- 静态字号按实测采用每 72 磅对应 300 个场景像素，绕基线补偿 Qt 整数栅格字号。初测显示行高和字形锚点有不同的度量。对可用的 [OpenType hhea 表](https://learn.microsoft.com/en-us/typography/opentype/spec/hhea) 检查版本、长度、单位、升部、降部和行距后独立求值。Consolas 的 Windows 升部与 hhea 相差明显，8bitOperator 的行距使两者单行背景高度相差约 46 像素。异常表回到 Qt 排版度量。
+- 行背景计入最后一行的额外行距。下边锚点按最后一行基线和降部定位，中心锚点按升部和前面各行的高度定位。横向按字形可见右边界对齐，末尾有空格时保留前进宽度。以上均为本机控制图推断，不是官方格式保证。
+- 以同一批 192 个原生标记为基准，初始静态度量取自 0.20.1 单行图和调整字号前的 0.20.2 多行、附加及负间距图。下表中心按二值包围盒计算欧氏距离，边缘取最大绝对坐标差。IoU 按字形二值像素的交集除以并集计算。
+
+| 指标 | 调整前 | 调整后 |
+| --- | ---: | ---: |
+| 字形中心偏差中位数 | 2.236 px | 0.500 px |
+| 字形中心偏差 P90 | 6.483 px | 1.118 px |
+| 字形中心偏差最大值 | 14.080 px | 1.581 px |
+| 字形边缘最大差 | 27 px | 2 px |
+| 背景边缘最大差 | 56 px | 2 px |
+| 字形 IoU 中位数 | 0.4574 | 0.8137 |
+
+最小 IoU 为 0.5051，出现在 8 磅、底部右对齐的 Segment7 数字。小字号、不同栅格器、描边、阴影、脚本动态字符串、混排和跨主机后备字体仍需原生核对。调整不替换字符串，不改已有字号和绑定，未编辑图层不会被重新排版写回。
+
+## 复现
+
+使用 Python 3、NumPy 和 Pillow。前三个变量指向本机选定的命令行程序、引擎资产和工坊样本目录，播放器必须已运行。各报告在已创建的 build 子目录中选新文件名。
+
+```powershell
+python -B tools/verify_fonts.py --exe $cli --assets $assets --source $samples --report build/font-audit.json
+python -B tools/verify_font_alignment.py --exe $cli --assets $assets --report build/font-layout.json
+./tools/verify_serial.ps1 -Player $player -Exe $cli -Suite fonts -CheckOnly
+./tools/verify_serial.ps1 -Player $player -Exe $cli -Suite fonts -Report build/native-fonts.json
+./tools/verify_serial.ps1 -Player $player -Exe $cli -Suite surfaces -Report build/native-surfaces.json
+```
+
+串行脚本用[命名互斥量](https://learn.microsoft.com/en-us/dotnet/api/system.threading.mutex)覆盖整轮采样，对专用测试进程、播放器身份和[属于该进程的预览窗口](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumwindows)做前后检查。只读检查不会启动预览。另一个进程持锁时，第二个只读检查实测已在启动前拒绝。互斥只覆盖使用该脚本的测试，不试图阻止用户操作其他程序。
