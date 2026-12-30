@@ -1,4 +1,4 @@
-# WPE Tools 0.19.1 · CLI 和 MCP
+# WPE Tools 0.19.2 · CLI 和 MCP
 
 `wpe-tools.exe` 的 CLI 和 MCP 共用 **165 个工具**。每个进程独立维护当前文档、画布选择、撤销历史、贴图缓存和原生预览窗口。桌面窗口与命令行进程之间通过保存的文件交换内容。使用便携包时，请解压整个目录并保留随附的 EXE、DLL 和插件。
 
@@ -375,6 +375,19 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 
 ### 恢复与最近项目（10 个）
 
+本节十个操作均可加 `type`。默认 `scene`，还可选 `video` 或 `web`。每类独立配置目录、间隔和最近列表。配置独立工程时省略类型会落到场景存储。两个独立类型共用一个编辑窗口，切换类型时须保护当前未保存修改，另一个场景会话不被替换。
+
+独立工程的 `recovery_check` 不接收 `root`，返回文档摘要、资源数以及网页工程的 `references` 统计。恢复后用 `wallpaper_save` 另存。以下请求在同一个连接中执行，`directory` 使用预先建好的独立可写目录。
+
+```jsonl
+{"name":"recovery_configure","arguments":{"type":"web","directory":"state","intervalSeconds":120}}
+{"name":"web_new","arguments":{"title":"海岸晨光"}}
+{"name":"recovery_save","arguments":{"type":"web"}}
+{"name":"recovery_list","arguments":{"type":"web"}}
+```
+
+将返回的 `key` 与同一 `type` 传给 `recovery_check` 或 `recovery_restore`。实际工程先另存当前修改再切换。
+
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
 | `recovery_configure` | `directory, intervalSeconds` | 指定本地父目录。秒数为 5 至 3600，设 0 仅关闭自动写入 |
@@ -385,7 +398,7 @@ MCP 成功时，`result.content[0].text` 是 JSON 文本。使用 2025-06-18 或
 | `recovery_restore` | `key, discard?` | 校验后作为未保存副本打开。放弃当前未保存内容须传 `discard=true` |
 | `recovery_remove` | `key, confirm` | 仅在 `confirm=true` 时删除指定恢复点，同时清理没有其他恢复点引用的备份资源。无法撤销 |
 | `recent_list` | 无 | 返回 `projects`。按当前权限核对路径，最多 20 项。另传的工程描述文件随包成对记录 |
-| `recent_open` | `key, discard?` | 校验后按原打开方式重开，Video 和 MP4 转成 Scene。未保存内容保护同上 |
+| `recent_open` | `key, discard?` | 校验后按原打开方式重开。默认类型将 Video 和 MP4 转成 Scene，`type=video` 或 `web` 保留独立类型。未保存内容保护同上 |
 | `recent_forget` | `key` | 从列表移出此项，保留磁盘文件 |
 
 ### 骨骼与变形网格（8 个）
