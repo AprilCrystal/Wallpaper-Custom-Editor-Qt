@@ -44,3 +44,15 @@
 Windows x64 ZIP 共 69,066,298 字节，SHA-256 为 `BD40A8266829C5353767C2D4AF530B19F86CED795E4A4E47DACB5BE993605531`。核对解压后的 138 个文件，包含 32 个 DLL。只保留 Windows 系统 PATH 时，5 个程序通过启动检查，离屏窗口的 30 个非系统模块均来自解压目录。复测工作室深色、经典浅色、跟随系统启动，35 项 Qt 实窗测试通过。12 组 CTest、143 个共用工具、两次专用测试进程中断、31 Scene 及 15 Video 逐项验证通过。686 个 TEX 首帧和 25 个内嵌视频的末帧像素一致。
 
 解压版再次使用已在运行的播放器串行测得 CLI、MCP 各 54 帧。三组网格的轮廓交并比均为 1，受测颜色与中心偏差为 0。只对上述小工程的指定测量有效。当前没有第二台未安装开发工具的 Windows 主机可供实测，干净 PATH 与模块来源检查的证据限于本机。两套布局的 Ctrl+Shift+O 最近项目与恢复窗口均已获用户确认保留。
+
+## 0.19.2 · 独立壁纸的恢复设计
+
+现有 Scene 恢复已具备会话锁、分段校验和原子提交，独立工程沿用此机制。新模块开始前补读下列实现。仅参考处理顺序和界面行为，不复制代码，不增加运行依赖。
+
+| 项目和路径 | 许可 | 取舍 |
+| --- | --- | --- |
+| [VS Code 1.107.0 · workingCopyBackupService.ts](https://github.com/microsoft/vscode/blob/1.107.0/src/vs/workbench/services/workingCopy/common/workingCopyBackupService.ts#L236-L289) | MIT | 按文档版本判断是否已保存，当前文档写入排队，发布成功才标记已备份。新编辑不能被上一份异步保存的完成信号覆盖。 |
+| [Shotcut 25.05.11 · mainwindow.cpp](https://github.com/mltframework/shotcut/blob/v25.05.11/src/mainwindow.cpp#L1695-L1757) | GPL-3.0-or-later | 区分残留副本与原工程，恢复由用户主动选择，防止同时操作同一份备份。视频另行保留未剪辑源和当前剪辑结果。 |
+| [Kdenlive 24.12.0 · documentchecker.cpp](https://github.com/KDE/kdenlive/blob/v24.12.0/src/doc/documentchecker.cpp#L726-L769) | GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL | 检查时标明缺失资源及归属。Web 只进行目录内静态解析，恢复时不联网，不在磁盘上猜测替换文件。 |
+
+需要验证三类独立数据，避免恢复时混淆 Scene、Video 与 Web。对未保存的网页保留源码和二进制资源。视频恢复后仍能从原片重新选段，当前输出无需重复编码。关闭编辑器、原文件移走、同时运行的会话、内容损坏和仅修改元数据都要单独测试。恢复不执行脚本，不播放媒体，原生验证使用重新打开的自建副本。
